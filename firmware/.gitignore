@@ -1,0 +1,17 @@
+build/
+dist/
+*.[hH][eE][xX]
+*.[bB][iI][nN]
+*.elf
+*.map
+*.o
+*.a
+*.dfu
+*.uf2
+*.dmp
+*.rom
+*.img
+*.[eE][xX][eE]
+*.[zZ][iI][pP]
+*.7[zZ]
+*.[rR][aA][rR]

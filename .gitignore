@@ -1,0 +1,5 @@
+# Local workspace and analysis
+/.agent
+.DS_Store
+__pycache__/
+*.py[cod]

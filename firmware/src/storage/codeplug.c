@@ -1,0 +1,174 @@
+#include "codeplug.h"
+
+#include <string.h>
+
+uint32_t stock_le32(const uint8_t *bytes)
+{
+    return bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
+}
+
+static bool stock_frequency_valid(uint32_t value)
+{
+    return (value >= 1800000u && value <= 62000000u) ||
+           (value >= 84000000u && value <= 100000000u);
+}
+
+uint16_t stock_le16(const uint8_t *bytes)
+{
+    return (uint16_t)(bytes[0] | (uint16_t)bytes[1] << 8);
+}
+
+static void store_le(uint8_t *bytes, uint32_t value, unsigned size)
+{
+    for (unsigned i = 0; i < size; ++i) {
+        bytes[i] = (uint8_t)value;
+        value >>= 8;
+    }
+}
+
+static void encode_tone(uint8_t *bytes, RadioTone tone)
+{
+    store_le(bytes, ((uint32_t)tone.kind << 12) | tone.value, 2);
+}
+
+void stock_fm_encode(uint8_t record[STOCK_RECORD_SIZE], const StockChannel *channel)
+{
+    unsigned timeout = channel->tx_limit_ms <= 15000u ? channel->tx_limit_ms / 5000u :
+                                                        (channel->tx_limit_ms / 15000u) + 2u;
+    record[0] = (record[0] & 0x0fu) | 0x40u | (channel->receive_only ? 0x10u : 0u);
+    record[2] = (uint8_t)((timeout & 0x3fu) | (channel->power ? 0x40u : 0u));
+    record[3] = (uint8_t)((record[3] & ~0x18u) | (channel->tx_admit & 3u) << 3);
+    record[4] = (uint8_t)((record[4] & 0x0fu) | (channel->narrow ? 0x40u : 0u));
+    store_le(record + 5, channel->rx_10hz, 4);
+    store_le(record + 9, channel->tx_10hz, 4);
+    encode_tone(record + 13, channel->rx_tone);
+    encode_tone(record + 15, channel->tx_tone);
+}
+
+static RadioTone decode_tone(const uint8_t *bytes, bool alternate_word)
+{
+    uint16_t bits = stock_le16(bytes);
+    return (RadioTone){.value = bits & 0xfffu, .kind = (ToneKind)(bits >> 12),
+                       .alternate_word = alternate_word};
+}
+
+uint32_t stock_timeout_ms(uint8_t setting)
+{
+    /* Stock 0x08012368 converts TX, backlight and other timeout settings to seconds. */
+    return 1000u * (setting <= 3 ? 5u * setting : 15u * (setting - 2u));
+}
+
+bool stock_channel_decode(StockChannel *channel, const uint8_t record[STOCK_RECORD_SIZE])
+{
+    /* Stock 0x08010A50 and 0x080123E8 use the same packed format. */
+    uint8_t mode = record[0] >> 6;
+    uint32_t rx = stock_le32(record + 5);
+    uint32_t tx = stock_le32(record + 9);
+    if (mode > STOCK_ANALOG || !stock_frequency_valid(rx) || !stock_frequency_valid(tx)) {
+        return false;
+    }
+    uint8_t signaling = (record[4] >> 1) & 7u;
+    *channel = (StockChannel){
+        .rx_10hz = rx,
+        .tx_10hz = tx,
+        .tx_limit_ms = stock_timeout_ms(record[2] & 0x3fu),
+        .mode = (StockMode)mode,
+        .modulation = (record[4] >> 4) & 3u,
+        .signaling = signaling,
+        .power = (record[2] >> 6) == 1,
+        .tx_admit = (record[3] >> (mode == STOCK_DMR ? 5 : 3)) & 3u,
+        .color_code = record[1] >> 4,
+        .time_slot = 1u + ((record[0] >> 1) & 1u),
+        .contact = stock_le16(record + 17),
+        .rx_group = record[19],
+        .encryption = stock_le16(record + 20),
+        .options = record[0] & 0x0fu,
+        .channel_id = stock_le32(record + 22),
+        .receive_only = ((record[0] >> 4) & 3u) == 1,
+        .transmit_only = ((record[0] >> 4) & 3u) == 2,
+        .narrow = (record[4] >> 6) == 1,
+        .skip_scan = (record[3] & 0x80u) != 0,
+        .rx_tone = decode_tone(record + 13, signaling == 1 || signaling == 3),
+        .tx_tone = decode_tone(record + 15, signaling == 1 || signaling == 3),
+    };
+    return true;
+}
+
+bool stock_zone_decode(StockZone *zone, const uint8_t record[STOCK_ZONE_SIZE])
+{
+    zone->last[0] = stock_le16(record);
+    zone->last[1] = stock_le16(record + 2);
+    zone->count = 0;
+    unsigned length = 0;
+    while (length < 16 && record[4u + length] && record[4u + length] != 0xffu) {
+        zone->name[length] = (char)record[4u + length];
+        ++length;
+    }
+    zone->name[length] = '\0';
+    for (unsigned i = 0; i < STOCK_ZONE_MEMBERS; ++i) {
+        uint16_t slot = stock_le16(record + 20u + 2u * i);
+        if (slot < STOCK_CHANNEL_COUNT) {
+            zone->members[zone->count++] = slot;
+        }
+    }
+    return zone->count != 0;
+}
+
+bool stock_save_new_channel(unsigned slot, const uint8_t record[STOCK_RECORD_SIZE],
+                            bool (*read)(uint32_t, uint8_t *, size_t),
+                            bool (*program)(uint32_t, const uint8_t *, size_t))
+{
+    if (slot >= STOCK_CHANNEL_COUNT || (record[0] >> 6) > STOCK_ANALOG) {
+        return false;
+    }
+    uint32_t address = STOCK_CHANNEL_BASE + slot * STOCK_RECORD_SIZE;
+    uint8_t existing[STOCK_RECORD_SIZE];
+    if (!read(address, existing, sizeof existing)) {
+        return false;
+    }
+    if (memcmp(existing, record, sizeof existing) == 0) {
+        return true;
+    }
+    if (existing[0] != 0xffu) {
+        return false;
+    }
+    for (unsigned i = 1; i < STOCK_RECORD_SIZE; ++i) {
+        if (existing[i] != 0xffu && existing[i] != record[i]) {
+            return false;
+        }
+    }
+
+    /* Write the mode byte last so an interrupted save cannot expose a valid channel. */
+    unsigned offset = 1;
+    while (offset < STOCK_RECORD_SIZE) {
+        unsigned room = 256u - ((address + offset) & 255u);
+        unsigned length = STOCK_RECORD_SIZE - offset;
+        if (length > room) {
+            length = room;
+        }
+        if (!program(address + offset, record + offset, length)) {
+            return false;
+        }
+        offset += length;
+    }
+    return read(address + 1, existing + 1, sizeof existing - 1) &&
+           memcmp(existing + 1, record + 1, sizeof existing - 1) == 0 &&
+           program(address, record, 1) &&
+           read(address, existing, sizeof existing) && memcmp(existing, record, sizeof existing) == 0;
+}
+
+bool stock_tx_frequency_allowed(const uint8_t *settings, uint32_t frequency_10hz)
+{
+    /* Stock 0x08005F7C walks four exclusion ranges at settings + 0x8E. */
+    if (frequency_10hz >= 10800000u && frequency_10hz <= 13600000u) {
+        return false;
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        const uint8_t *range = settings + 0x8e + i * 5;
+        if (range[0] == 1 && frequency_10hz >= stock_le16(range + 1) * UINT64_C(100000) &&
+            frequency_10hz <= stock_le16(range + 3) * UINT64_C(100000)) {
+            return false;
+        }
+    }
+    return true;
+}

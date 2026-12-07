@@ -1,0 +1,401 @@
+#include "FreeRTOS.h"
+#include "task.h"
+#include "board.h"
+#include "dmr.h"
+#include "fm_rx.h"
+#include "hf6853.h"
+#include <string.h>
+
+unsigned int system_core_clock = 16000000u;
+static volatile unsigned worker_iterations;
+static StaticTask_t worker_buffer;
+static StaticTask_t check_buffer;
+static StackType_t worker_stack[128];
+static StackType_t check_stack[384];
+static uint16_t bk_registers[128];
+static bool bk_enabled;
+static bool analog_route;
+static bool speaker_muted;
+static bool break_readback;
+static bool ptt;
+static bool selected_uhf;
+static bool dmr_audio;
+static bool modem_power;
+static uint8_t sent_frame[138];
+static size_t sent_size;
+
+static void mock_power(bool enabled)
+{
+    modem_power = enabled;
+}
+
+static bool mock_write(const uint8_t *bytes, size_t size)
+{
+    configASSERT(size <= sizeof sent_frame);
+    memcpy(sent_frame, bytes, size);
+    sent_size = size;
+    return true;
+}
+
+static void modem_event(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_t *payload, size_t length)
+{
+    uint8_t bytes[32];
+    size_t size = hf6853_make_frame(bytes, sizeof bytes, command, 1, status, payload, length);
+    configASSERT(size != 0);
+    for (unsigned i = 0; i < size; ++i) {
+        hf6853_receive(modem, bytes[i], xTaskGetTickCount());
+    }
+}
+
+bool board_ptt_pressed(void)
+{
+    return ptt;
+}
+
+void board_tx_band(bool uhf)
+{
+    selected_uhf = uhf;
+}
+
+void board_dmr_speaker(bool enabled)
+{
+    dmr_audio = enabled;
+}
+
+void board_bk_bus_enable(void)
+{
+    bk_enabled = true;
+}
+
+void board_bk_write(uint8_t reg, uint16_t value)
+{
+    configASSERT(bk_enabled && reg < 128);
+    configASSERT(reg != 0x30 || value == 0x0200 || value == 0xbff1 || value == 0xc1fe);
+    bk_registers[reg] = value;
+}
+
+uint16_t board_bk_read(uint8_t reg)
+{
+    configASSERT(bk_enabled && reg < 128);
+    return break_readback && reg == 0x38 ? 0 : bk_registers[reg];
+}
+
+void board_route_analog(void)
+{
+    configASSERT(bk_enabled && speaker_muted);
+    analog_route = true;
+}
+
+void board_route_digital(void)
+{
+    configASSERT(bk_enabled && speaker_muted);
+    analog_route = false;
+    bk_enabled = false;
+}
+
+void board_speaker_mute(bool muted)
+{
+    speaker_muted = muted;
+}
+
+static void semihost(uint32_t operation, const void *parameter)
+{
+    register uint32_t r0 __asm("r0") = operation;
+    register const void *r1 __asm("r1") = parameter;
+    __asm volatile("bkpt 0xab" : "+r"(r0) : "r"(r1) : "memory");
+}
+
+static void finish(uint32_t status)
+{
+    uint32_t exit_data[] = {0x20026u, status};
+    semihost(4, status == 0 ? "FreeRTOS, DMR transactions, FM PTT and tone squelch OK (mocked radio)\n"
+                            : "FreeRTOS smoke test failed\n");
+    semihost(0x20, exit_data);
+}
+
+void radio_panic(void)
+{
+    finish(1);
+    for (;;) {
+    }
+}
+
+void vApplicationStackOverflowHook(TaskHandle_t task, char *name)
+{
+    (void)task;
+    (void)name;
+    radio_panic();
+}
+
+static void worker(void *argument)
+{
+    (void)argument;
+    for (;;) {
+        ++worker_iterations;
+        vTaskDelay(1);
+    }
+}
+
+static void verify_fm_rx(void)
+{
+    FmReceiver receiver = {0};
+    FmSettings settings = {.frequency_10hz = FM_DEFAULT_10HZ, .squelch = 3};
+    unsigned before = worker_iterations;
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
+    configASSERT(worker_iterations > before && receiver.status.valid && analog_route && speaker_muted);
+    configASSERT((bk_registers[0x33] & 0x12) == 0x10 && bk_registers[0x43] == 0x3028);
+    configASSERT(bk_registers[0x4d] == 0xa096 && bk_registers[0x4e] == 0x6f96);
+    configASSERT(((uint32_t)bk_registers[0x39] << 16 | bk_registers[0x38]) == FM_DEFAULT_10HZ + 50u);
+
+    bk_registers[0x0c] = 2;
+    bk_registers[0x67] = 160;
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
+    configASSERT(speaker_muted);
+    vTaskDelay(40);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
+    configASSERT(receiver.status.carrier && receiver.status.rssi == 160 && !speaker_muted);
+    configASSERT(bk_registers[0x48] == 0xb37f);
+    bk_registers[0x0c] = 0;
+    bk_registers[0x01] = 2;
+    vTaskDelay(20);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, true, ptt, false);
+    configASSERT(!receiver.status.carrier && !speaker_muted);
+    configASSERT(bk_registers[0x48] == 0xb37f);
+    vTaskDelay(20);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
+    configASSERT(!receiver.status.carrier && speaker_muted);
+    vTaskDelay(20);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, true, ptt, false);
+    configASSERT(bk_registers[0x48] == 0xb37c);
+
+    settings.frequency_10hz = 14550000;
+    settings.narrow = true;
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
+    configASSERT(receiver.status.valid && bk_registers[0x43] == 0x4048 && (bk_registers[0x33] & 0x12) == 2);
+    break_readback = true;
+    ++settings.frequency_10hz;
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, true, ptt, false);
+    configASSERT(!receiver.status.valid && speaker_muted);
+    break_readback = false;
+    vTaskDelay(250);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
+    configASSERT(receiver.status.valid && speaker_muted);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, false, false, ptt, false);
+    configASSERT(!receiver.status.active && !analog_route && speaker_muted);
+}
+
+static void verify_fm_tx(void)
+{
+    FmCalibration calibration = fm_factory_calibration;
+    calibration.from_flash = true;
+    calibration.row[FM_UHF][3] = 0xe2;
+    calibration.row[FM_UHF][4] = 0x34;
+    calibration.row[FM_UHF][39] = 23;
+    FmReceiver receiver = {0};
+    FmSettings settings = {.frequency_10hz = 43850000, .tx_10hz = 43512500, .squelch = 3,
+                           .rx_tone = {.kind = TONE_CTCSS, .value = 885},
+                           .tx_tone = {.kind = TONE_DCS, .value = 023}};
+    break_readback = false;
+    bk_registers[0x0c] = 2;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(bk_registers[0x51] == 0x9041 && bk_registers[0x07] == 1827);
+    vTaskDelay(40);
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(speaker_muted && !receiver.status.carrier && receiver.status.rf_carrier);
+    bk_registers[0x0c] = 0x0402;
+    vTaskDelay(20);
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(!speaker_muted && receiver.status.carrier);
+    ptt = true;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(receiver.status.transmitting && speaker_muted && selected_uhf);
+    configASSERT(bk_registers[0x30] == 0xc1fe && bk_registers[0x36] == 0x5cff && bk_registers[0x51] == 0x802a);
+    configASSERT(((uint32_t)bk_registers[0x39] << 16 | bk_registers[0x38]) == 43512550u);
+    ptt = false;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(!receiver.status.transmitting && bk_registers[0x36] == 0x007f && bk_registers[0x51] == 0x9041);
+    ptt = true;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, false);
+    configASSERT(receiver.status.tx_blocked && !receiver.status.transmitting);
+    ptt = false;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    bk_registers[0x0c] = 2;
+    settings.tx_admit = 1;
+    ptt = true;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(receiver.status.tx_blocked && !receiver.status.transmitting);
+    ptt = false;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    settings.tx_admit = 2;
+    ptt = true;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(receiver.status.transmitting);
+    ptt = false;
+    fm_rx_update(&receiver, &calibration, &settings, false, false, ptt, false);
+}
+
+static bool mock_contact(uint32_t address, uint8_t *out, size_t size)
+{
+    static const uint8_t record[21] = {1, 0x91};
+    if (address != 0x5e000u + 2u * sizeof record || size != sizeof record) {
+        return false;
+    }
+    memcpy(out, record, size);
+    return true;
+}
+
+static void verify_dmr(void)
+{
+    /* UART vectors captured by executing the stock channel-select and PTT routines. */
+    static const uint8_t config[][31] = {
+        {0x68,0x3e,1,1,0,0,0,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,0x10},
+        {0x68,0x82,1,1,0x93,0xa3,0,20,2,7,1,0x19,0xef,0x7b,8,0x19,0xef,0x7b,8,2,0,0,0,0x91,0,1,0,0,0x10},
+        {0x68,0x62,1,1,0x85,0x99,0,2,1,1,0x10},
+        {0x68,2,1,1,0x85,0xeb,0,1,0x11,0x10},
+        {0x68,0x0b,1,1,0x85,0xe2,0,1,0x11,0x10},
+        {0x68,0x4d,1,1,0x92,0xa0,0,1,4,0x10},
+        {0x68,0x55,1,1,0x95,0x98,0,1,1,0x10},
+        {0x68,0x5d,1,1,0,0,0,22,0,0x0a,0xff,0xc8,1,0x28,0xff,0x14,2,0x50,
+         0xff,0x14,3,0x50,0xff,0x14,4,0x50,0xff,0x14,5,0x50,0x10},
+        {0x68,0x0c,1,1,0x96,0xe1,0,1,0,0x10},
+        {0x68,0x49,1,1,0x86,0xb1,0,4,0,0,0,0,0x10},
+        {0x68,0x2a,1,1,0xfc,0x89,0,4,0x67,0x45,0x23,0x01,0x10},
+        {0x68,0x84,1,1,0,0,0,1,0,0x10},
+        {0x68,0x81,1,1,0x86,0x7b,0,2,0,0,0x10},
+    };
+    static const uint8_t key[] = {0x68,6,1,1,0x03,0xe3,0,5,2,0,0,0,0x91,0x10};
+    static const uint8_t unkey[] = {0x68,6,1,0xff,0x02,0xe5,0,5,2,0,0,0,0x91,0x10};
+    static const uint8_t leave[] = {0x68,0x42,1,1,0,0,0,1,0xff,0x10};
+    static const uint8_t call[] = {2,0,0,0,0x91,0,0,0x12,0x34};
+    static const uint8_t settings[DMR_SETTINGS_SIZE] = {
+        [0x180] = 0x67, 0x45, 0x23, 0x01, [0x187] = 17, [0x188] = 17, [0x193] = 4
+    };
+    const StockChannel channel = {.mode = STOCK_DMR, .rx_10hz = 43512500, .tx_10hz = 43512500,
+        .time_slot = 2, .color_code = 7, .options = 7, .contact = 2, .power = 1};
+    DmrProfile profile;
+    StockChannel override = channel;
+    override.options |= 8u;
+    override.channel_id = 0x16776415u;
+    configASSERT(dmr_load(&profile, &override, settings, 0, mock_contact) == DMR_PROFILE_READY);
+    configASSERT(profile.radio_id == override.channel_id);
+    override.channel_id = 0x16776416u;
+    configASSERT(dmr_load(&profile, &override, settings, 0, mock_contact) == DMR_PROFILE_UNSUPPORTED);
+    override.channel_id = 0x012a4567u;
+    configASSERT(dmr_load(&profile, &override, settings, 0, mock_contact) == DMR_PROFILE_UNSUPPORTED);
+    override = channel;
+    override.tx_10hz = 14550000;
+    configASSERT(dmr_load(&profile, &override, settings, 0, mock_contact) == DMR_PROFILE_READY);
+    configASSERT(!profile.tx_permitted);
+    override.rx_group = 1;
+    configASSERT(dmr_load(&profile, &override, settings, 0, mock_contact) == DMR_PROFILE_READ_ERROR);
+    configASSERT(dmr_load(&profile, &channel, settings, 0, mock_contact) == DMR_PROFILE_READY);
+    char id[DMR_ID_TEXT_SIZE];
+    dmr_id_text(id, profile.radio_id);
+    configASSERT(strcmp(id, "01234567") == 0);
+    dmr_id_text(id, 0xaaaaaaaau);
+    configASSERT(strcmp(id, "16777215") == 0);
+    Hf6853 modem = {.io = {mock_power, mock_write}, .phase = HF6853_LISTEN, .stats.startup_sent = true};
+    DmrRadio dmr = {0};
+    uint32_t now = xTaskGetTickCount();
+    dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, false, true);
+    for (unsigned i = 0; i < sizeof config / sizeof config[0]; ++i) {
+        configASSERT(sent_size == config[i][7] + 9u && memcmp(sent_frame, config[i], sent_size) == 0);
+        if (i != 7 && i != 11) {
+            modem_event(&modem, config[i][1], 0, NULL, 0);
+        }
+        now += 20;
+        dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, false, true);
+    }
+    configASSERT(dmr.status.phase == DMR_LISTENING);
+    profile.channel.tx_admit = 1;
+    modem_event(&modem, 0x59, 0, (uint8_t[]){1}, 1);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.ptt_blocked && dmr.status.phase == DMR_LISTENING);
+    modem_event(&modem, 0x59, 0, (uint8_t[]){0}, 1);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.ptt_blocked && dmr.status.phase == DMR_LISTENING);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(!dmr.status.ptt_blocked);
+    profile.channel.tx_admit = 0;
+    modem_event(&modem, 6, 0x60, call, sizeof call);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(dmr_audio && dmr.status.call.source == 0x1234 && dmr.status.call.destination == 0x91);
+    static const uint8_t quality_query[] = {0x68,0x05,0x01,0x01,0x94,0xe8,0,1,2,0x10};
+    configASSERT(sent_size == sizeof quality_query && memcmp(sent_frame, quality_query, sent_size) == 0);
+    modem_event(&modem, 0x05, 0, (uint8_t[]){41}, 1);
+    modem_event(&modem, 0x62, 0, (uint8_t[10]){[9] = 2}, 10);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.quality_valid && dmr.status.quality == 41 && dmr.status.rx_slot == 2);
+    dmr_id_text(id, dmr.status.call.source);
+    configASSERT(strcmp(id, "00001234") == 0);
+    modem_event(&modem, 6, 0x62, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(dmr_audio && dmr.status.call.state == 0x60);
+    modem_event(&modem, 6, 0x64, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(dmr_audio && dmr.status.call.state == 0x60);
+    modem_event(&modem, 0x04, 0, (uint8_t[]){3}, 1);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(!dmr_audio && dmr.status.phase == DMR_KEYING);
+    configASSERT(!dmr.status.quality_valid && !dmr.status.rx_slot);
+    configASSERT(sent_size == sizeof key && memcmp(sent_frame, key, sent_size) == 0);
+    modem_event(&modem, 6, 0x61, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX);
+    modem_event(&modem, 6, 0x70, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_UNKEYING);
+    configASSERT(sent_size == sizeof unkey && memcmp(sent_frame, unkey, sent_size) == 0);
+    modem_event(&modem, 6, 0x6e, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
+    configASSERT(dmr.status.phase == DMR_LEAVING);
+    configASSERT(sent_size == sizeof leave && memcmp(sent_frame, leave, sent_size) == 0);
+    modem_event(&modem, 0x42, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
+    configASSERT(dmr.status.phase == DMR_LEAVING);
+    now += 20;
+    dmr_tick(&dmr, &modem, &profile, now, DMR_OFF, false, true);
+    configASSERT(dmr.status.phase == DMR_IDLE);
+    dmr.status.phase = DMR_UNKEYING;
+    dmr.started = now;
+    modem_power = true;
+    dmr_tick(&dmr, &modem, &profile, now + 200, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_ERROR && modem.phase == HF6853_POWER_OFF && !modem_power);
+
+    dmr = (DmrRadio){0};
+    now += 300;
+    dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, false, true);
+    dmr_tick(&dmr, &modem, &profile, now + 8999, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_STARTING);
+    dmr_tick(&dmr, &modem, &profile, now + 9000, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_ERROR);
+}
+
+static void verify(void *argument)
+{
+    (void)argument;
+    vTaskDelay(10);
+    uint8_t frame[10];
+    uint8_t payload = 1;
+    size_t size = hf6853_make_frame(frame, sizeof frame, 0x25, 1, 1, &payload, 1);
+    if (worker_iterations < 2 || size != sizeof frame || frame[4] != 0x95 || frame[5] != 0xc8) {
+        radio_panic();
+    }
+    verify_fm_rx();
+    verify_fm_tx();
+    verify_dmr();
+    finish(0);
+    for (;;) {
+    }
+}
+
+int main(void)
+{
+    xTaskCreateStatic(worker, "worker", 128, NULL, 1, worker_stack, &worker_buffer);
+    xTaskCreateStatic(verify, "verify", sizeof check_stack / sizeof check_stack[0], NULL, 2, check_stack, &check_buffer);
+    __asm volatile("cpsie i");
+    vTaskStartScheduler();
+    radio_panic();
+}

@@ -1,0 +1,681 @@
+#include "ui.h"
+#include "task.h"
+
+#include <string.h>
+
+static StaticTask_t task_data;
+static StackType_t stack[896];
+static RadioRequest request;
+static RadioView sides[2];
+static DmrDirectory directory;
+static Cps cps;
+
+bool chinese_ui;
+
+void request_dmr_profile(const DmrProfile *profile)
+{
+    request.dmr = *profile;
+    ++request.dmr_revision;
+}
+
+static void retry_dmr(void)
+{
+    ++request.dmr_revision;
+}
+
+static void task_ui(void *argument)
+{
+    (void)argument;
+    const uint8_t *stock_settings = ui_stock_settings();
+    const uint8_t *stock_state = ui_stock_state();
+    load_working_side(&sides[0], 0);
+    load_working_side(&sides[1], 1);
+    RadioView *view = &sides[stock_state[1] == 1u];
+    if (view->mode == RADIO_MEMORY_DMR) {
+        request_dmr_profile(&view->memory_dmr);
+    }
+    SmsView sms = {0};
+    Screen screen = HOME;
+    Screen channels_return = HOME;
+    Screen dmr_options_return = MENU;
+    unsigned menu_cursor = 0;
+    unsigned channel_cursor = 0;
+    unsigned zone_cursor = 0;
+    FmEditor fm_editor = {0};
+    DmrEditor dmr_editor = {0};
+    unsigned tool_cursor = 0;
+    bool info_counters = false;
+    bool locked = false;
+    bool star_handled = true;
+    TickType_t star_started = 0;
+    TickType_t repeat_at = 0;
+    uint32_t repeat_key = 0;
+    unsigned digits = 0;
+    char entry[10] = {0};
+    const char *notice = NULL;
+    const char *last_rf = NULL;
+    InputEvent input = {0};
+    uint32_t settled = 0;
+    /* V3.16 state offsets for SK1/SK2 short press and stock action IDs. */
+    const uint32_t monitor_keys = (stock_state[0x1f] == 1u ? KEY_SIDE1 : 0u) |
+                                  (stock_state[0x21] == 1u ? KEY_SIDE2 : 0u);
+    const uint32_t power_keys = (stock_state[0x1f] == 2u ? KEY_SIDE1 : 0u) |
+                                (stock_state[0x21] == 2u ? KEY_SIDE2 : 0u);
+    bool dirty = true;
+    bool service_ready = false;
+    Console console = {0};
+    uint32_t console_losses = 0;
+    bool cps_writing = false;
+    bool cps_restart = false;
+    bool was_receiving = false;
+    TickType_t last_draw = 0;
+    TickType_t wake = xTaskGetTickCount();
+    TickType_t last_activity = wake;
+    TickType_t last_log = wake - pdMS_TO_TICKS(1000);
+    TickType_t last_signal = wake;
+    TickType_t last_tune = wake;
+    TickType_t last_key = wake;
+    DisplaySettings display = {.values = {
+        stock_settings[0x60] && stock_settings[0x61] <= 4u ? stock_settings[0x61] : 0u,
+        stock_settings[0x62] <= 63u ? stock_settings[0x62] : 3u,
+        stock_settings[0xe9] <= 50u ? stock_settings[0xe9] : 8u,
+        stock_settings[0x5f] <= 63u ? stock_settings[0x5f] : 0u
+    }};
+    uint8_t light_level = (uint8_t)display.values[DISPLAY_BRIGHTNESS];
+    device_set_backlight(light_level);
+    for (;;) {
+        TickType_t now = xTaskGetTickCount();
+        RadioStatus radio = radio_read_status();
+        FmStatus fm = radio.fm;
+        DmrStatus dmr = radio.dmr_revision == request.dmr_revision ? radio.dmr : (DmrStatus){0};
+        DmrPhase radio_dmr_phase = radio.dmr.phase;
+        bool receiving = fm.carrier || (dmr.phase == DMR_LISTENING && dmr.call.state == 0x60);
+        if (receiving && !was_receiving) {
+            last_activity = now;
+        }
+        was_receiving = receiving;
+
+        /* Index a bounded batch each cycle so NOR reads yield to panel events. */
+        dirty |= index_channels() && screen == CHANNELS;
+        dirty |= index_zones() && screen == ZONES;
+
+        if (screen == DMR_DIRECTORY && directory_scan(&directory)) {
+            dirty = true;
+        }
+
+        uint32_t new_keys = 0;
+        uint32_t released = 0;
+        uint32_t ambiguous_event = 0;
+        TickType_t input_time = now;
+        if (input_read_event(&input)) {
+            input_time = input.at;
+            ambiguous_event = input.ambiguous;
+            if (input.resync) {
+                star_handled = true;
+                repeat_key = 0;
+            } else {
+                new_keys = input.keys & ~settled;
+                released = settled & ~input.keys;
+            }
+            settled = input.keys;
+            if (new_keys) {
+                last_activity = now;
+                last_key = now;
+            }
+        }
+        uint32_t keys = settled;
+        uint32_t pressed = new_keys & ~KEY_PTT;
+        TickType_t lock_timeout = pdMS_TO_TICKS(stock_timeout_ms((uint8_t)display.values[DISPLAY_AUTOLOCK]));
+        if (receiving || screen != HOME || view->memory_scan || view->vfo.scan || keys || digits) {
+            last_key = now;
+        } else if (!locked && lock_timeout && now - last_key >= lock_timeout) {
+            locked = true;
+            dirty = true;
+        }
+        if (screen == HOME && (new_keys & KEY_PTT) && (view->vfo.scan || view->memory_scan)) {
+            view->vfo.scan = false;
+            view->memory_scan = false;
+            dirty = true;
+        }
+        if (screen == HOME) {
+            if (pressed & KEY_STAR) {
+                star_started = input_time;
+                star_handled = (keys & KEY_PTT) != 0;
+                pressed &= ~KEY_STAR;
+            }
+            if (((settled | released) & KEY_STAR) && !star_handled && !(keys & KEY_PTT) &&
+                input_time - star_started >= pdMS_TO_TICKS(650)) {
+                locked = !locked;
+                star_handled = true;
+                digits = 0;
+                entry[0] = '\0';
+                notice = NULL;
+                dirty = true;
+            }
+            if ((released & KEY_STAR) && !star_handled) {
+                pressed |= KEY_STAR;
+            }
+            if (locked) {
+                pressed = 0;
+            }
+        }
+
+        uint32_t repeatable = KEY_UP | KEY_DOWN;
+        if (screen == HOME && locked) {
+            repeatable = 0;
+        }
+        uint32_t held = input.ambiguous ? 0 : settled & repeatable;
+        if (held != repeat_key) {
+            repeat_key = held;
+            repeat_at = input_time;
+        } else if (held && !(held & (held - 1u)) &&
+                   input_time - repeat_at >= pdMS_TO_TICKS(420)) {
+            pressed |= held;
+            repeat_at = input_time - pdMS_TO_TICKS(260);
+            last_activity = now;
+        }
+
+        if (pressed) {
+            dirty = true;
+            notice = NULL;
+            bool confirm = (pressed & KEY_MENU) != 0;
+            bool move = (pressed & (KEY_UP | KEY_DOWN)) != 0;
+            bool back = (pressed & KEY_BACK) != 0;
+            if (screen == HOME && !(keys & KEY_PTT) && !fm.transmitting &&
+                radio_dmr_phase != DMR_KEYING && radio_dmr_phase != DMR_TX &&
+                radio_dmr_phase != DMR_UNKEYING) {
+                int digit = key_digit(pressed);
+                bool vfo = view->mode == RADIO_VFO;
+                ChannelList list = channel_list(view);
+                if (digits && back) {
+                    digits = 0;
+                    entry[0] = '\0';
+                } else if (digits && confirm) {
+                    if (confirm_entry(view, entry, digits, &notice)) {
+                        dmr = (DmrStatus){0};
+                    }
+                    digits = 0;
+                    entry[0] = '\0';
+                } else if (digit >= 0) {
+                    view->vfo.scan = false;
+                    view->memory_scan = false;
+                    enter_digit(entry, &digits, (unsigned)digit, vfo);
+                    if (digits == (vfo ? 8u : 4u)) {
+                        if (confirm_entry(view, entry, digits, &notice)) {
+                            dmr = (DmrStatus){0};
+                        }
+                        digits = 0;
+                        entry[0] = '\0';
+                    }
+                } else if (digits) {
+                    /* Ignore mode and tuning keys while an entry is in progress. */
+                } else if (confirm) {
+                    screen = MENU;
+                    menu_cursor = 0;
+                } else if (pressed & KEY_HASH) {
+                    view->memory_scan = false;
+                    if (vfo) {
+                        if (view->memory_valid) {
+                            view->mode = view->channel.stock.mode == STOCK_DMR ? RADIO_MEMORY_DMR : RADIO_MEMORY_FM;
+                            if (view->mode == RADIO_MEMORY_DMR) {
+                                request_dmr_profile(&view->memory_dmr);
+                                dmr = (DmrStatus){0};
+                            }
+                        } else if (list.count && select_channel(view, list.slots[0], false) == CHANNEL_READY) {
+                            dmr = (DmrStatus){0};
+                        } else {
+                            channel_cursor = 0;
+                            channels_return = HOME;
+                            screen = CHANNELS;
+                        }
+                    } else {
+                        ChannelResult result = view->zone_active ? CHANNEL_EMPTY : activate_zone(view, view->zone_index);
+                        if (result == CHANNEL_READY) {
+                            dmr = (DmrStatus){0};
+                        } else if (result == CHANNEL_READ_ERROR) {
+                            notice = LABEL("读区域失败 请重试", "Zone read failed");
+                        } else {
+                            view->zone_active = false;
+                            view->mode = RADIO_VFO;
+                        }
+                    }
+                } else if (move) {
+                    bool next = (pressed & KEY_UP) != 0;
+                    if (vfo) {
+                        view->vfo.scan = false;
+                        view->vfo.frequency_10hz = fm_step_frequency(view->vfo.frequency_10hz, view->vfo.step, next);
+                        view->vfo.tx_10hz = 0;
+                    } else if (!view->zone_active && channel_pending(view->slot)) {
+                        notice = LABEL("正在读取信道", "Reading channels");
+                    } else if (list.count > 1 || (list.count && list.slots[0] != view->slot)) {
+                        view->memory_scan = false;
+                        ChannelResult result = step_memory(view, next, false);
+                        if (result == CHANNEL_READY) {
+                            dmr = (DmrStatus){0};
+                        } else {
+                            notice = result == CHANNEL_READ_ERROR ? channel_error(result) :
+                                     LABEL("无其他信道", "No other channel");
+                        }
+                    }
+                } else if (back) {
+                    if (view->vfo.scan || view->memory_scan) {
+                        view->vfo.scan = false;
+                        view->memory_scan = false;
+                    } else {
+                        view = &sides[view->side ^ 1u];
+                        if (view->mode == RADIO_MEMORY_DMR) {
+                            request_dmr_profile(&view->memory_dmr);
+                            dmr = (DmrStatus){0};
+                        }
+                    }
+                } else if (pressed & KEY_FUNCTION) {
+                    if (view->mode == RADIO_MEMORY_DMR) {
+                        dmr_editor = (DmrEditor){.editing = true, .value = view->memory_dmr.contact_type != 1u};
+                        dmr_options_return = HOME;
+                        screen = DMR_OPTIONS;
+                    } else {
+                        notice = LABEL("DTMF 待实现", "DTMF unavailable");
+                    }
+                } else if (pressed & power_keys) {
+                    bool high_power;
+                    if (view->mode == RADIO_MEMORY_DMR) {
+                        high_power = !view->memory_dmr.channel.power;
+                        view->memory_dmr.channel.power = high_power;
+                        view->channel.stock.power = high_power;
+                        request_dmr_profile(&view->memory_dmr);
+                        dmr = (DmrStatus){0};
+                    } else {
+                        FmSettings *settings = fm_settings(view);
+                        high_power = !settings->high_power;
+                        settings->high_power = high_power;
+                    }
+                    notice = high_power ? LABEL("高功率", "High power") : LABEL("低功率", "Low power");
+                } else if (pressed & KEY_STAR) {
+                    if (vfo) {
+                        view->vfo.scan = !view->vfo.scan;
+                    } else if (view->mode == RADIO_MEMORY_DMR && dmr.phase == DMR_ERROR) {
+                        retry_dmr();
+                        dmr = (DmrStatus){0};
+                    } else if (list.count > 1) {
+                        view->memory_scan = !view->memory_scan;
+                        last_tune = now;
+                    }
+                    last_signal = now - pdMS_TO_TICKS(FM_SCAN_RESUME_MS);
+                }
+            } else if (screen == MENU) {
+                if (back) {
+                    screen = HOME;
+                } else if (move) {
+                    menu_cursor = move_selection(menu_cursor, MENU_COUNT, pressed);
+                } else if (confirm) {
+                    switch (menu_cursor) {
+                    case 0: {
+                        ChannelList list = channel_list(view);
+                        unsigned found = channel_index(list, view->slot);
+                        channel_cursor = found < list.count ? found : 0;
+                        channels_return = MENU;
+                        screen = CHANNELS;
+                        break;
+                    }
+                    case 1:
+                        screen = DETAILS;
+                        break;
+                    case 2:
+                        if (view->mode == RADIO_MEMORY_DMR) {
+                            dmr_editor = (DmrEditor){0};
+                            dmr_options_return = MENU;
+                            screen = DMR_OPTIONS;
+                        } else {
+                            fm_editor = (FmEditor){.cursor = view->mode == RADIO_VFO ? 0u : 1u};
+                            screen = FM_OPTIONS;
+                        }
+                        break;
+                    case 3:
+                        if (!messages_pending()) {
+                            sms = (SmsView){0};
+                            load_sms_view(&sms);
+                        }
+                        screen = SMS;
+                        break;
+                    case 4:
+                        zone_cursor = 0;
+                        screen = ZONES;
+                        break;
+                    case 5:
+                        tool_cursor = 0;
+                        screen = TOOLS;
+                        break;
+                    }
+                }
+            } else if (screen == CHANNELS) {
+                ChannelList list = channel_list(view);
+                if (back) {
+                    screen = channels_return;
+                } else if (move && list.count) {
+                    channel_cursor = move_selection(channel_cursor, list.count, pressed);
+                } else if (confirm && channel_cursor < list.count) {
+                    ChannelResult result = select_channel(view, list.slots[channel_cursor], false);
+                    if (result == CHANNEL_READY) {
+                        view->memory_scan = false;
+                        screen = HOME;
+                        dmr = (DmrStatus){0};
+                    } else {
+                        notice = channel_error(result);
+                    }
+                }
+            } else if (screen == ZONES) {
+                if (back) {
+                    screen = MENU;
+                } else if (move) {
+                    zone_cursor = move_selection(zone_cursor, indexed_zone_count() + 1u, pressed);
+                } else if (confirm) {
+                    if (zone_cursor == 0) {
+                        view->zone_active = false;
+                        view->memory_scan = false;
+                        ChannelList list = channel_list(view);
+                        unsigned found = channel_index(list, view->slot);
+                        channel_cursor = found < list.count ? found : 0;
+                        channels_return = ZONES;
+                        screen = CHANNELS;
+                    } else {
+                        ChannelResult result = activate_zone(view, indexed_zone_id(zone_cursor - 1u));
+                        if (result == CHANNEL_READY) {
+                            screen = HOME;
+                            dmr = (DmrStatus){0};
+                        } else {
+                            notice = result == CHANNEL_READ_ERROR ? LABEL("读区域失败 请重试", "Zone read failed") :
+                                                                   LABEL("区域无可用信道", "No usable channels");
+                        }
+                    }
+                }
+            } else if (screen == FM_OPTIONS) {
+                if (!handle_fm_editor(&fm_editor, fm_settings(view), view->mode == RADIO_VFO, pressed)) {
+                    screen = MENU;
+                }
+            } else if (screen == DMR_OPTIONS) {
+                if (!dmr_editor.editing && confirm &&
+                    (dmr_editor.cursor == DMR_EDIT_CONTACTS || dmr_editor.cursor == DMR_EDIT_CALLS)) {
+                    directory = (DmrDirectory){.calls = dmr_editor.cursor == DMR_EDIT_CALLS};
+                    unsigned saved = stock_le16(stock_state + 6);
+                    directory.log_head = saved < DMR_LOG_COUNT ? saved : 0;
+                    screen = DMR_DIRECTORY;
+                } else if (!handle_dmr_editor(&dmr_editor, view, pressed) ||
+                           (dmr_options_return == HOME && !dmr_editor.editing)) {
+                    screen = dmr_options_return;
+                }
+            } else if (screen == DMR_DIRECTORY) {
+                if (back) {
+                    screen = DMR_OPTIONS;
+                } else if (move && directory.count) {
+                    directory.cursor = move_selection(directory.cursor, directory.count, pressed);
+                } else if (confirm && directory.count) {
+                    if (select_directory_target(&directory, view)) {
+                        screen = HOME;
+                        dmr = (DmrStatus){0};
+                    } else {
+                        notice = LABEL("记录读取失败", "Read failed");
+                    }
+                }
+            } else if (screen == TOOLS) {
+                if (back) {
+                    screen = MENU;
+                } else if (move) {
+                    tool_cursor = move_selection(tool_cursor, TOOL_COUNT, pressed);
+                } else if (confirm) {
+                    if (tool_cursor == 0) {
+                        request.led_enabled = !request.led_enabled;
+                    } else if (tool_cursor == 1) {
+                        notice = view->mode != RADIO_VFO ? LABEL("请切换频率模式", "Select VFO first") :
+                                 save_working_vfo(view) ? LABEL("频率已保存", "VFO saved") :
+                                                         LABEL("保存失败 可重试", "Save failed");
+                    } else if (tool_cursor == 2) {
+                        if (view->mode == RADIO_MEMORY_DMR) {
+                            notice = LABEL("请使用模拟模式", "FM mode only");
+                        } else {
+                            entry[0] = '\0';
+                            digits = 0;
+                            screen = STORE_CHANNEL;
+                        }
+                    } else if (tool_cursor == 3) {
+                        display.cursor = 0;
+                        display.editing = false;
+                        screen = DISPLAY_OPTIONS;
+                    } else if (tool_cursor == 4) {
+                        info_counters = false;
+                        screen = INFO;
+                    } else if (tool_cursor == 5) {
+                        screen = SERIAL_CONSOLE;
+                    } else {
+                        memset(&cps, 0, sizeof cps);
+                        cps_writing = tool_cursor == 6;
+                        cps_restart = false;
+                        screen = CPS;
+                    }
+                }
+            } else if (screen == STORE_CHANNEL) {
+                int digit = key_digit(pressed);
+                if (back) {
+                    screen = TOOLS;
+                    entry[0] = '\0';
+                    digits = 0;
+                } else if (digit >= 0) {
+                    if (digits == 4) {
+                        digits = 0;
+                    }
+                    enter_digit(entry, &digits, (unsigned)digit, false);
+                } else if (confirm && digits) {
+                    unsigned number = (unsigned)parse_entry(entry, 10);
+                    if (number == 0 || number > STOCK_CHANNEL_COUNT) {
+                        notice = LABEL("请输入 1-1024", "Enter 1-1024");
+                    } else if (save_new_fm_channel(number - 1u, fm_settings(view))) {
+                        entry[0] = '\0';
+                        digits = 0;
+                        reset_channel_index();
+                        screen = TOOLS;
+                        notice = LABEL("已保存信道", "Channel saved");
+                    } else {
+                        notice = LABEL("槽已用或写失败", "Slot used/error");
+                    }
+                }
+            } else if (screen == DISPLAY_OPTIONS) {
+                if (!handle_display_options(&display, pressed)) {
+                    screen = TOOLS;
+                }
+            } else if (screen == SMS) {
+                if (!handle_sms_key(&sms, pressed)) {
+                    screen = MENU;
+                }
+            } else if (screen == INFO && move) {
+                info_counters = !info_counters;
+            } else if (back) {
+                if (service_ready) {
+                    set_service_uart(false);
+                    service_ready = false;
+                    last_log = now - pdMS_TO_TICKS(1000);
+                }
+                if (screen == CPS && cps.sectors_written) {
+                    cps_restart = true;
+                } else {
+                    screen = screen == DETAILS ? MENU : TOOLS;
+                }
+            }
+        }
+
+        if (screen == SERIAL_CONSOLE || screen == CPS) {
+            request.fm_enabled = false;
+            request.dmr_enabled = false;
+            request.ptt_enabled = false;
+            radio_set_request(&request);
+        }
+        if (screen == SERIAL_CONSOLE) {
+            if (!service_ready && !fm.active && radio_dmr_phase == DMR_IDLE) {
+                console = (Console){0};
+                set_service_uart(true);
+                console_losses = 0;
+                service_ready = true;
+                dirty = true;
+                console_write("DM-UV4R CONSOLE 1\r\n> ");
+            }
+            uint8_t byte;
+            for (unsigned i = 0; service_ready && i < 96 && console_input_ready(&console, &console_losses) &&
+                                 board_service_uart_read(&byte); ++i) {
+                ConsoleEvent event = console_receive(&console, byte);
+                if (event == CONSOLE_BAD_LINE) {
+                    console_write("ERR invalid or overlong input\r\n> ");
+                } else if (event == CONSOLE_CANCEL) {
+                    console_write("\r\n> ");
+                } else if (event == CONSOLE_LINE) {
+                    if (!console_input_ready(&console, &console_losses)) {
+                        break;
+                    }
+                    ConsoleResult result = console_command(console.line, view, &fm, &dmr);
+                    if (result == CONSOLE_EXIT) {
+                        set_service_uart(false);
+                        service_ready = false;
+                        screen = TOOLS;
+                        last_log = now - pdMS_TO_TICKS(1000);
+                        dirty = true;
+                    } else {
+                        if (result == CONSOLE_CHANNEL_STORED) {
+                            reset_channel_index();
+                        }
+                        console_write("> ");
+                    }
+                    /* At most one completed command per UI cycle. */
+                    break;
+                }
+            }
+        }
+        if (screen == CPS && !cps_restart) {
+            if (!service_ready && !fm.active && radio_dmr_phase == DMR_IDLE) {
+                set_service_uart(true);
+                service_ready = true;
+                dirty = true;
+            }
+            uint8_t byte;
+            const CpsIo cps_io = {read_stock, board_service_uart_write, cps_writing ? write_cps_sector : NULL};
+            for (unsigned i = 0; service_ready && i < 256 && board_service_uart_read(&byte); ++i) {
+                bool connected = cps.connected;
+                cps_receive(&cps, cps_io, byte, xTaskGetTickCount());
+                if (connected && !cps.connected && cps.sectors_written) {
+                    set_service_uart(false);
+                    service_ready = false;
+                    cps_restart = true;
+                    dirty = true;
+                }
+            }
+        }
+        TickType_t light_timeout = pdMS_TO_TICKS(stock_timeout_ms((uint8_t)display.values[DISPLAY_LIGHT_TIME]));
+        uint8_t requested_level = !light_timeout || now - last_activity < light_timeout ?
+                                  (uint8_t)display.values[DISPLAY_BRIGHTNESS] : 0;
+        if (screen == DISPLAY_OPTIONS && display.editing && display.cursor == DISPLAY_BRIGHTNESS) {
+            requested_level = (uint8_t)display.value;
+        }
+        if (requested_level != light_level) {
+            device_set_backlight(requested_level);
+            light_level = requested_level;
+        }
+        bool monitoring = screen == HOME && view->mode != RADIO_MEMORY_DMR && (settled & monitor_keys);
+        if (screen == HOME && view->mode == RADIO_VFO && view->vfo.scan && fm.active && fm.valid &&
+            !fm.transmitting && fm.frequency_10hz == view->vfo.frequency_10hz) {
+            if (fm.carrier) {
+                last_signal = now;
+            }
+            if (!monitoring && fm_scan_advance(now, fm.tuned_at, last_signal, fm.carrier)) {
+                view->vfo.frequency_10hz = fm_step_frequency(view->vfo.frequency_10hz, view->vfo.step, true);
+                view->vfo.tx_10hz = 0;
+                dirty = true;
+            }
+        }
+        if (screen == HOME && view->memory_scan && !monitoring) {
+            bool digital = view->mode == RADIO_MEMORY_DMR;
+            bool busy = digital ? dmr.busy : fm.carrier;
+            if (busy) {
+                last_signal = now;
+            }
+            bool ready = digital ? (dmr.phase == DMR_LISTENING && now - last_tune >= pdMS_TO_TICKS(350)) ||
+                                   dmr.phase == DMR_ERROR || now - last_tune >= pdMS_TO_TICKS(4000) :
+                         (fm.active && fm.valid && fm.frequency_10hz == view->memory_fm.frequency_10hz &&
+                          now - fm.tuned_at >= pdMS_TO_TICKS(180) &&
+                          now - last_tune >= pdMS_TO_TICKS(180)) || now - last_tune >= pdMS_TO_TICKS(4000);
+            if (ready && !busy && now - last_signal >= pdMS_TO_TICKS(FM_SCAN_RESUME_MS)) {
+                ChannelResult result = step_memory(view, true, true);
+                if (result != CHANNEL_READY) {
+                    view->memory_scan = false;
+                    notice = result == CHANNEL_READ_ERROR ? channel_error(result) :
+                             LABEL("无可扫描信道", "No scan channels");
+                }
+                last_tune = now;
+                dirty = true;
+            }
+        }
+        FmSettings *settings = fm_settings(view);
+        bool radio_enabled = screen != CPS && screen != SERIAL_CONSOLE;
+        request.fm = *settings;
+        request.fm_enabled = radio_enabled && view->mode != RADIO_MEMORY_DMR;
+        request.monitor = monitoring;
+        request.dmr_enabled = radio_enabled && view->mode == RADIO_MEMORY_DMR;
+        request.ptt_enabled = screen == HOME && digits == 0 && !view->memory_scan && !view->vfo.scan;
+        radio_set_request(&request);
+
+        TickType_t refresh = pdMS_TO_TICKS(screen == HOME ? 200 : 500);
+        bool live_view = screen == HOME || screen == CHANNELS || screen == INFO || screen == CPS;
+        if (dirty || (live_view && now - last_draw >= refresh)) {
+            lcd_begin();
+            switch (screen) {
+            case HOME: draw_home(view, &fm, &dmr, entry, notice, locked); break;
+            case MENU: draw_menu(menu_cursor, view->mode); break;
+            case CHANNELS:
+                draw_channels(view, channel_cursor, !view->zone_active && channels_indexing(), notice);
+                break;
+            case ZONES: draw_zones(zone_cursor, notice); break;
+            case FM_OPTIONS:
+                draw_fm_options(settings, view->mode == RADIO_VFO, &fm_editor);
+                break;
+            case DMR_OPTIONS: draw_dmr_options(view, &dmr_editor); break;
+            case DISPLAY_OPTIONS: draw_display_options(&display); break;
+            case DMR_DIRECTORY: draw_dmr_directory(&directory, notice); break;
+            case STORE_CHANNEL: draw_store_channel(entry, notice); break;
+            case SMS: draw_sms(&sms); break;
+            case TOOLS: draw_tools(tool_cursor, request.led_enabled, notice); break;
+            case INFO: draw_info(info_counters); break;
+            case CPS: draw_cps(service_ready, cps_writing, cps_restart, &cps); break;
+            case SERIAL_CONSOLE: draw_serial_console(service_ready); break;
+            case DETAILS: draw_details(view); break;
+            }
+            lcd_present();
+            last_draw = now;
+            dirty = false;
+        }
+        const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(&dmr) : fm_state(settings, &fm);
+        if (radio_enabled && (new_keys || ambiguous_event || rf != last_rf || now - last_log >= pdMS_TO_TICKS(1000))) {
+            write_radio_status(view, settings, &fm, rf, screen, new_keys | ambiguous_event);
+            last_rf = rf;
+            last_log = now;
+        }
+        xTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
+    }
+}
+
+void task_ui_start(RadioConfig *radio_config)
+{
+    static const char boot_status[] = "DM-UV4R BOOT LCD\r\n";
+    board_status_write((const uint8_t *)boot_status, sizeof boot_status - 1u);
+    const uint8_t *stock_settings = ui_stock_settings();
+    lcd_init(stock_settings[0xe9]);
+    lcd_begin();
+    lcd_text(4, 4, "DM-UV4R");
+    lcd_text(4, 28, "STARTING");
+    lcd_present();
+    *radio_config = configure_stock();
+    lcd_set_contrast(stock_settings[0xe9]);
+    uint8_t font_sample[28];
+    chinese_ui = read_stock(0x20d60c, font_sample, sizeof font_sample) &&
+                 font_sample[2] == 0xfcu && font_sample[3] == 0x03u;
+    if (ui_flash_id()) {
+        lcd_set_font_reader(read_stock);
+    }
+    request.led_enabled = true;
+    configASSERT(xTaskCreateStatic(task_ui, "task_ui", sizeof stack / sizeof stack[0],
+                                   NULL, UI_PRIORITY, stack, &task_data));
+}

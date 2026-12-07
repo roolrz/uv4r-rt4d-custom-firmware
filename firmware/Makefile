@@ -1,0 +1,110 @@
+CROSS ?= arm-none-eabi-
+HOST_CC ?= cc
+BUILD ?= build
+FREERTOS ?= $(BUILD)/vendor/freertos
+AT32 ?= $(BUILD)/vendor/at32
+
+FREERTOS_REV := 9b777ae5c5b8e9e456065a00294d1e5f5f9facf5
+AT32_REV := a60472b248c39034f111ac17e7b1286549594435
+CMSIS := $(AT32)/libraries/cmsis/cm4
+DRIVERS := $(AT32)/libraries/drivers
+PORT := $(FREERTOS)/portable/GCC/ARM_CM4F
+CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+FLAGS := $(CPU) -std=gnu11 -Os -g3 -ffreestanding -fexec-charset=GBK -fno-common -ffunction-sections -fdata-sections
+WARN := -Wall -Wextra -Werror
+SOURCE_DIRS := $(addprefix src/,app board radio service storage ui)
+LOCAL_INCLUDES := $(addprefix -I,$(SOURCE_DIRS))
+INCLUDES := $(LOCAL_INCLUDES) -isystem $(FREERTOS)/include -isystem $(PORT) \
+	-isystem $(CMSIS)/core_support -isystem $(CMSIS)/device_support -isystem $(DRIVERS)/inc
+MCU := -DAT32F423CCT7 -DUSE_STDPERIPH_DRIVER
+KERNEL := $(FREERTOS)/tasks.c $(FREERTOS)/list.c $(FREERTOS)/queue.c $(PORT)/port.c
+BSP := $(CMSIS)/device_support/system_at32f423.c $(addprefix $(DRIVERS)/src/at32f423_,crm.c gpio.c usart.c adc.c spi.c)
+APP_SOURCES := src/app/main.c src/app/task_radio.c src/app/task_device.c src/app/task_input.c
+BOARD_SOURCES := src/board/startup.S src/board/board.c src/board/keypad.c src/board/lcd.c
+RADIO_SOURCES := src/radio/hf6853.c src/radio/dmr.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
+SERVICE_SOURCES := src/service/cps.c src/service/console.c
+STORAGE_SOURCES := src/storage/codeplug.c src/storage/sms.c src/storage/vfo_store.c
+UI_SOURCES := src/ui/task_ui.c src/ui/channels.c src/ui/editors.c src/ui/format.c \
+	src/ui/messages.c src/ui/screens.c src/ui/service.c
+SOURCES := $(BOARD_SOURCES) $(APP_SOURCES) $(RADIO_SOURCES) $(SERVICE_SOURCES) $(STORAGE_SOURCES) $(UI_SOURCES)
+HEADERS := $(wildcard $(addsuffix /*.h,$(SOURCE_DIRS)))
+LINKER := src/board/application.ld
+
+.PHONY: all deps package test qemu-smoke clean
+all: $(BUILD)/dmuv4r-dev.hex $(BUILD)/dmuv4r-dev-app.bin
+
+package: all
+	python3 -B tools/flash.py --build "$(BUILD)" pack
+
+deps:
+	@sh tools/fetch-dependency.sh "$(FREERTOS)" https://github.com/FreeRTOS/FreeRTOS-Kernel.git $(FREERTOS_REV)
+	@sh tools/fetch-dependency.sh "$(AT32)" https://github.com/ArteryTek/AT32F423_Firmware_Library.git $(AT32_REV)
+
+$(BUILD)/dmuv4r-dev.elf: $(SOURCES) $(HEADERS) $(LINKER) Makefile | deps
+	@mkdir -p $(@D)
+	$(CROSS)gcc $(FLAGS) $(WARN) $(MCU) $(INCLUDES) $(SOURCES) $(KERNEL) $(BSP) \
+		-nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections,-Map,$(@:.elf=.map) \
+		-T $(LINKER) -o $@
+	$(CROSS)size $@
+
+$(BUILD)/dmuv4r-dev.hex: $(BUILD)/dmuv4r-dev.elf
+	$(CROSS)objcopy -O ihex $< $@
+
+$(BUILD)/dmuv4r-dev-app.bin: $(BUILD)/dmuv4r-dev.elf
+	$(CROSS)objcopy -O binary $< $@
+
+test: $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms $(BUILD)/test-lcd $(BUILD)/test-keypad
+	$(BUILD)/test-hf6853
+	$(BUILD)/test-fm
+	$(BUILD)/test-cps
+	$(BUILD)/test-sms
+	$(BUILD)/test-lcd
+	$(BUILD)/test-keypad
+	python3 -B -m unittest discover -s tests/host -p test_ptt.py
+
+$(BUILD)/test-hf6853: tests/host/hf6853.c src/radio/hf6853.c src/radio/hf6853.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/hf6853.c src/radio/hf6853.c -o $@
+
+FM_TEST_SOURCES := tests/host/fm.c src/storage/codeplug.c src/radio/fm.c src/radio/tone.c src/storage/vfo_store.c
+$(BUILD)/test-fm: $(FM_TEST_SOURCES) src/storage/codeplug.h src/radio/fm.h src/radio/tone.h src/storage/vfo_store.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) $(FM_TEST_SOURCES) -o $@
+
+$(BUILD)/test-cps: tests/host/cps.c src/service/cps.c src/service/cps.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/cps.c src/service/cps.c -o $@
+
+$(BUILD)/test-sms: tests/host/sms.c src/storage/sms.c src/storage/sms.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/sms.c src/storage/sms.c -o $@
+
+$(BUILD)/test-lcd: tests/host/lcd.c src/board/lcd.c src/board/lcd.h src/board/board.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/lcd.c src/board/lcd.c -o $@
+
+$(BUILD)/test-keypad: tests/host/keypad.c src/board/keypad.c src/board/keypad.h src/board/board.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/keypad.c src/board/keypad.c -o $@
+
+SMOKE_SOURCES := tests/qemu/qemu-smoke.c src/board/startup.S src/radio/hf6853.c src/radio/dmr.c src/storage/codeplug.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
+$(BUILD)/qemu-smoke.elf: $(SMOKE_SOURCES) $(HEADERS) $(LINKER) Makefile | deps
+	@mkdir -p $(@D)
+	$(CROSS)gcc $(FLAGS) $(WARN) $(INCLUDES) $(SMOKE_SOURCES) \
+		$(KERNEL) -nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections -T $(LINKER) -o $@
+
+UI_SMOKE_SOURCES := $(filter-out src/board/board.c src/board/lcd.c,$(SOURCES)) tests/qemu/qemu-ui.c
+$(BUILD)/qemu-ui.elf: $(UI_SMOKE_SOURCES) $(HEADERS) $(LINKER) Makefile | deps
+	@mkdir -p $(@D)
+	$(CROSS)gcc $(FLAGS) $(WARN) $(MCU) $(INCLUDES) $(UI_SMOKE_SOURCES) \
+		$(KERNEL) -nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections -T $(LINKER) -o $@
+
+qemu-smoke: $(BUILD)/qemu-smoke.elf $(BUILD)/qemu-ui.elf $(BUILD)/dmuv4r-dev-app.bin
+	python3 -B tests/qemu/check-keypad.py "$(BUILD)/dmuv4r-dev.elf" "$(BUILD)/dmuv4r-dev-app.bin" "$(CROSS)"
+	python3 -B tests/qemu/qemu-smoke.py "$(BUILD)/qemu-smoke.elf" "$(CROSS)"
+	python3 -B tests/qemu/qemu-smoke.py "$(BUILD)/qemu-ui.elf" "$(CROSS)"
+
+clean:
+	rm -f "$(BUILD)/dmuv4r-dev.elf" "$(BUILD)/dmuv4r-dev.map" "$(BUILD)/dmuv4r-dev.hex" \
+		"$(BUILD)/dmuv4r-dev-app.bin" "$(BUILD)/test-hf6853" "$(BUILD)/test-fm" "$(BUILD)/test-cps" "$(BUILD)/test-sms" \
+		"$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf"
