@@ -40,7 +40,8 @@ static bool mock_write(const uint8_t *bytes, size_t size)
 static void modem_event(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_t *payload, size_t length)
 {
     uint8_t bytes[32];
-    size_t size = hf6853_make_frame(bytes, sizeof bytes, command, 1, status, payload, length);
+    uint8_t direction = command == HF6853_RUNTIME_PA_BIAS ? 0 : 1;
+    size_t size = hf6853_make_frame(bytes, sizeof bytes, command, direction, status, payload, length);
     configASSERT(size != 0);
     for (unsigned i = 0; i < size; ++i) {
         hf6853_receive(modem, bytes[i], xTaskGetTickCount());
@@ -190,6 +191,7 @@ static void verify_fm_tx(void)
     calibration.from_flash = true;
     calibration.row[FM_UHF][3] = 0xe2;
     calibration.row[FM_UHF][4] = 0x34;
+    calibration.row[FM_UHF][23] = 57;
     calibration.row[FM_UHF][39] = 23;
     FmReceiver receiver = {0};
     FmSettings settings = {.frequency_10hz = 43850000, .tx_10hz = 43512500, .squelch = 3,
@@ -214,6 +216,23 @@ static void verify_fm_tx(void)
     ptt = false;
     fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
     configASSERT(!receiver.status.transmitting && bk_registers[0x36] == 0x007f && bk_registers[0x51] == 0x9041);
+    settings.power = FM_POWER_ULTRA_LOW;
+    ptt = true;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(receiver.status.transmitting && bk_registers[0x36] == 0x5cc0);
+    settings.power = FM_POWER_HIGH;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(!receiver.status.transmitting && bk_registers[0x36] == 0x0040);
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(!receiver.status.transmitting);
+    ptt = false;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    ptt = true;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    configASSERT(receiver.status.transmitting && bk_registers[0x36] == 0xe4ff);
+    ptt = false;
+    fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, true);
+    settings.power = FM_POWER_LOW;
     ptt = true;
     fm_rx_update(&receiver, &calibration, &settings, true, false, ptt, false);
     configASSERT(receiver.status.tx_blocked && !receiver.status.transmitting);
@@ -373,6 +392,60 @@ static void verify_dmr(void)
     configASSERT(dmr.status.phase == DMR_ERROR);
 }
 
+static void verify_dmr_runtime_bias(void)
+{
+    DmrProfile profile = {.channel = {.rx_10hz = 43850000, .tx_10hz = 43050000},
+                          .tx_permitted = true, .ultra_low = true};
+    Hf6853 modem = {.io = {mock_power, mock_write}, .phase = HF6853_LISTEN};
+    DmrRadio dmr = {.status.phase = DMR_CONFIGURING, .step = 12};
+    const uint8_t bias_command = HF6853_RUNTIME_PA_BIAS;
+    uint32_t now = 20;
+    ptt = true;
+    dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, true, true);
+    configASSERT(modem.pending && sent_frame[1] == bias_command);
+    configASSERT(memcmp(sent_frame + 8, (const uint8_t[]){1, 1, 1, 1, 6}, 5) == 0);
+    modem_event(&modem, bias_command, 0, (const uint8_t[]){6}, 1);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_CONFIGURING && modem.pending && sent_frame[1] == bias_command);
+    modem_event(&modem, bias_command, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_LISTENING && dmr.ptt_latched);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(sent_frame[1] == bias_command);
+
+    ptt = false;
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    ptt = true;
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX_BIAS && sent_frame[1] == bias_command);
+    ptt = false;
+    modem_event(&modem, bias_command, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_LISTENING && sent_frame[1] == bias_command);
+
+    ptt = true;
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX_BIAS && sent_frame[1] == bias_command);
+    modem_event(&modem, bias_command, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING && sent_frame[1] == 0x06 && selected_uhf);
+
+    dmr = (DmrRadio){.status.phase = DMR_LISTENING};
+    profile.channel.rx_10hz = profile.channel.tx_10hz = 14550000;
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(sent_frame[1] == bias_command && sent_frame[9] == 2);
+    modem_event(&modem, bias_command, 1, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_ERROR && sent_frame[1] == bias_command && modem.phase == HF6853_POWER_OFF);
+
+    modem.phase = HF6853_LISTEN;
+    dmr = (DmrRadio){.status.phase = DMR_LISTENING};
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
+    dmr_tick(&dmr, &modem, &profile, now + 100, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_ERROR && sent_frame[1] == bias_command && modem.phase == HF6853_POWER_OFF);
+    ptt = false;
+}
+
 static void verify(void *argument)
 {
     (void)argument;
@@ -386,6 +459,7 @@ static void verify(void *argument)
     verify_fm_rx();
     verify_fm_tx();
     verify_dmr();
+    verify_dmr_runtime_bias();
     finish(0);
     for (;;) {
     }

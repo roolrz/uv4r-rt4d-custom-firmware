@@ -67,6 +67,15 @@ static RadioTone fm_edit_tone(const FmSettings *settings, unsigned field)
     return field == FM_EDIT_RX_TONE ? settings->rx_tone : settings->tx_tone;
 }
 
+const char *fm_power_label(FmPower power)
+{
+    switch (power) {
+    case FM_POWER_HIGH: return LABEL("高功率", "High power");
+    case FM_POWER_ULTRA_LOW: return LABEL("超低功率", "Ultra low");
+    default: return LABEL("低功率", "Low power");
+    }
+}
+
 static unsigned fm_edit_value(const FmSettings *settings, unsigned field)
 {
     switch (field) {
@@ -75,7 +84,7 @@ static unsigned fm_edit_value(const FmSettings *settings, unsigned field)
     case FM_EDIT_BW: return settings->narrow;
     case FM_EDIT_RX_TONE:
     case FM_EDIT_TX_TONE: return fm_edit_tone(settings, field).kind;
-    case FM_EDIT_POWER: return settings->high_power;
+    case FM_EDIT_POWER: return settings->power;
     case FM_EDIT_LIMIT:
         return settings->tx_limit_ms <= 15000u ? settings->tx_limit_ms / 5000u :
                                                 settings->tx_limit_ms / 15000u + 2u;
@@ -116,7 +125,7 @@ static void draw_fm_value(Line *line, const FmSettings *settings, unsigned field
             line_tone(line, fm_edit_tone(settings, field));
         }
         break;
-    case FM_EDIT_POWER: line_text(line, value ? LABEL("高", "High") : LABEL("低", "Low")); break;
+    case FM_EDIT_POWER: line_text(line, fm_power_label((FmPower)value)); break;
     case FM_EDIT_LIMIT:
         if (value) {
             line_number(line, stock_timeout_ms((uint8_t)value) / 1000u);
@@ -147,6 +156,8 @@ void draw_fm_options(const FmSettings *settings, bool vfo, const FmEditor *edito
             lcd_text(2, 32, editor->value == TONE_CTCSS ? LABEL("输入885为88.5", "885 for 88.5 Hz") :
                             editor->value >= TONE_DCS ? LABEL("三位DCS码", "3 octal digits") :
                                                         LABEL("上下选择类型", "Arrows set type"));
+        } else if (selected == FM_EDIT_POWER && editor->value == FM_POWER_ULTRA_LOW) {
+            lcd_text(2, 32, LABEL("输出功率待实测", "Output unmeasured"));
         }
         lcd_text(2, 48, editor->error ? editor->error : LABEL("确认保存 返回取消", "OK save BACK undo"));
         return;
@@ -157,8 +168,10 @@ void draw_fm_options(const FmSettings *settings, bool vfo, const FmEditor *edito
     for (unsigned i = 0; i < LIST_ROWS && start + i < FM_EDIT_COUNT; ++i) {
         unsigned field = start + i;
         unsigned y = 16u * (i + 1u);
-        line_text(&line, fm_field_label(field));
-        line_char(&line, ' ');
+        if (field != FM_EDIT_POWER) {
+            line_text(&line, fm_field_label(field));
+            line_char(&line, ' ');
+        }
         draw_fm_value(&line, settings, field, editor);
         draw_line(y, &line);
         if (field == selected) {
@@ -220,7 +233,7 @@ static bool fm_apply_edit(FmSettings *settings, FmEditor *editor)
         }
         break;
     }
-    case FM_EDIT_POWER: settings->high_power = value != 0; break;
+    case FM_EDIT_POWER: settings->power = (FmPower)value; break;
     case FM_EDIT_LIMIT: settings->tx_limit_ms = stock_timeout_ms((uint8_t)value); break;
     case FM_EDIT_ADMIT: settings->tx_admit = (uint8_t)value; break;
     case FM_EDIT_RX_ONLY: settings->receive_only = value != 0; break;
@@ -270,7 +283,7 @@ bool handle_fm_editor(FmEditor *editor, FmSettings *settings, bool vfo, uint32_t
         editor->error = NULL;
     } else if (move && field != FM_EDIT_TX_FREQ) {
         static const unsigned choices[FM_EDIT_COUNT] = {
-            FM_STEP_COUNT, FM_SQL_MAX + 1u, 2, 0, 4, 4, 2, 64, 3, 2
+            FM_STEP_COUNT, FM_SQL_MAX + 1u, 2, 0, 4, 4, FM_POWER_COUNT, 64, 3, 2
         };
         editor->value = move_selection(editor->value, choices[field], pressed & KEY_UP ? KEY_DOWN : KEY_UP);
         editor->entry[0] = '\0';
@@ -461,6 +474,12 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             lcd_frequency(4, 14, editor->count ? editor->entry : target);
             lcd_text(2, 34, editor->value ? LABEL("组呼 上下切换", "Group, use arrows") :
                                           LABEL("单呼 上下切换", "Private, arrows"));
+        } else if (editor->cursor == DMR_EDIT_POWER) {
+            lcd_text(2, 0, LABEL("数字功率", "DMR power"));
+            lcd_text(2, 16, fm_power_label((FmPower)editor->value));
+            if (editor->value == FM_POWER_ULTRA_LOW) {
+                lcd_text(2, 32, LABEL("输出功率待实测", "Output unmeasured"));
+            }
         } else {
             lcd_text(2, 0, editor->cursor == DMR_EDIT_SLOT ? LABEL("时隙", "Time slot") :
                                                            LABEL("色码", "Color code"));
@@ -497,6 +516,9 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
         case DMR_EDIT_PRESET:
             line_text(&line, LABEL("重读码表信道", "Reload channel"));
             break;
+        case DMR_EDIT_POWER:
+            line_text(&line, fm_power_label(dmr_power(view)));
+            break;
         }
         draw_line(y, &line);
         if (field == editor->cursor) {
@@ -527,6 +549,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             editor->editing = true;
             editor->value = editor->cursor == DMR_EDIT_SLOT ? profile->channel.time_slot :
                             editor->cursor == DMR_EDIT_COLOR ? profile->channel.color_code :
+                            editor->cursor == DMR_EDIT_POWER ? dmr_power(view) :
                                                                profile->contact_type != 1u;
             editor->entry[0] = '\0';
             editor->count = 0;
@@ -553,7 +576,8 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
         if (editor->cursor == DMR_EDIT_SLOT) {
             editor->value = editor->value == 1 ? 2u : 1u;
         } else {
-            editor->value = move_selection(editor->value, 16, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+            unsigned choices = editor->cursor == DMR_EDIT_POWER ? FM_POWER_COUNT : 16;
+            editor->value = move_selection(editor->value, choices, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
         }
     }
     if (pressed & KEY_MENU) {
@@ -570,6 +594,10 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             break;
         case DMR_EDIT_SLOT: profile->channel.time_slot = (uint8_t)editor->value; break;
         case DMR_EDIT_COLOR: profile->channel.color_code = (uint8_t)editor->value; break;
+        case DMR_EDIT_POWER:
+            view->memory_scan = false;
+            set_dmr_power(view, (FmPower)editor->value);
+            break;
         }
         view->channel.stock = profile->channel;
         request_dmr_profile(profile);

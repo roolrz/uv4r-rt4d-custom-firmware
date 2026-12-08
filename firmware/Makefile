@@ -25,26 +25,74 @@ RADIO_SOURCES := src/radio/hf6853.c src/radio/dmr.c src/radio/fm.c src/radio/fm_
 SERVICE_SOURCES := src/service/cps.c src/service/console.c
 STORAGE_SOURCES := src/storage/codeplug.c src/storage/sms.c src/storage/vfo_store.c
 UI_SOURCES := src/ui/task_ui.c src/ui/channels.c src/ui/editors.c src/ui/format.c \
-	src/ui/messages.c src/ui/screens.c src/ui/service.c
+	src/ui/home.c src/ui/messages.c src/ui/panel_input.c src/ui/screens.c src/ui/service.c
 SOURCES := $(BOARD_SOURCES) $(APP_SOURCES) $(RADIO_SOURCES) $(SERVICE_SOURCES) $(STORAGE_SOURCES) $(UI_SOURCES)
-HEADERS := $(wildcard $(addsuffix /*.h,$(SOURCE_DIRS)))
 LINKER := src/board/application.ld
+LINK_FLAGS := -nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections
+COMPILE_FLAGS := $(FLAGS) $(WARN) $(MCU) $(INCLUDES)
 
-.PHONY: all deps package test qemu-smoke clean
+OBJECT_DIR := $(BUILD)/dmuv4r-obj
+objects = $(addprefix $(OBJECT_DIR)/,$(addsuffix .o,$(basename $(1))))
+APP_OBJECTS := $(call objects,$(SOURCES))
+KERNEL_OBJECTS := $(KERNEL:$(FREERTOS)/%.c=$(OBJECT_DIR)/freertos/%.o)
+BSP_OBJECTS := $(BSP:$(AT32)/%.c=$(OBJECT_DIR)/at32/%.o)
+SMOKE_SOURCES := tests/qemu/qemu-smoke.c src/board/startup.S src/radio/hf6853.c src/radio/dmr.c \
+	src/storage/codeplug.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
+SMOKE_OBJECTS := $(call objects,$(SMOKE_SOURCES))
+UI_SMOKE_OBJECTS := $(filter-out $(OBJECT_DIR)/src/board/board.o $(OBJECT_DIR)/src/board/lcd.o,$(APP_OBJECTS)) \
+	$(OBJECT_DIR)/tests/qemu/qemu-ui.o
+LOCAL_OBJECTS := $(sort $(APP_OBJECTS) $(SMOKE_OBJECTS) $(UI_SMOKE_OBJECTS))
+OBJECTS := $(LOCAL_OBJECTS) $(KERNEL_OBJECTS) $(BSP_OBJECTS)
+BUILD_CONFIG := $(OBJECT_DIR)/config
+PACKAGE := $(BUILD)/dmuv4r-panel-ptt-app.bin
+DUMPER_TOOLS := ../dumper-restorer/tools
+
+.PHONY: all deps package test qemu-smoke clean FORCE
+.DELETE_ON_ERROR:
 all: $(BUILD)/dmuv4r-dev.hex $(BUILD)/dmuv4r-dev-app.bin
 
-package: all
+package: $(PACKAGE)
+
+$(PACKAGE): $(BUILD)/dmuv4r-dev.hex $(BUILD)/dmuv4r-dev-app.bin tools/flash.py \
+	$(DUMPER_TOOLS)/firmware_image.py $(DUMPER_TOOLS)/backup.py ../dumper-restorer/factory/firmware.hex
 	python3 -B tools/flash.py --build "$(BUILD)" pack
 
 deps:
 	@sh tools/fetch-dependency.sh "$(FREERTOS)" https://github.com/FreeRTOS/FreeRTOS-Kernel.git $(FREERTOS_REV)
 	@sh tools/fetch-dependency.sh "$(AT32)" https://github.com/ArteryTek/AT32F423_Firmware_Library.git $(AT32_REV)
 
-$(BUILD)/dmuv4r-dev.elf: $(SOURCES) $(HEADERS) $(LINKER) Makefile | deps
+FORCE:
+
+$(BUILD_CONFIG): FORCE
 	@mkdir -p $(@D)
-	$(CROSS)gcc $(FLAGS) $(WARN) $(MCU) $(INCLUDES) $(SOURCES) $(KERNEL) $(BSP) \
-		-nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections,-Map,$(@:.elf=.map) \
-		-T $(LINKER) -o $@
+	@printf '%s\n' '$(CROSS)gcc $(COMPILE_FLAGS)' > "$@.tmp"
+	@cmp -s "$@.tmp" "$@" || mv "$@.tmp" "$@"
+	@rm -f "$@.tmp"
+
+# The first build fetches the trees before make can open the vendor sources.
+$(KERNEL) $(BSP): | deps
+	@test -r "$@"
+
+compile = $(CROSS)gcc $(COMPILE_FLAGS) -MD -MP -MF "$(@:.o=.d)" -MT "$@" -c "$<" -o "$@"
+
+$(OBJECT_DIR)/src/board/startup.o: src/board/startup.S $(BUILD_CONFIG) Makefile | deps
+	@mkdir -p $(@D)
+	$(compile)
+
+$(filter-out $(OBJECT_DIR)/src/board/startup.o,$(LOCAL_OBJECTS)): $(OBJECT_DIR)/%.o: %.c $(BUILD_CONFIG) Makefile | deps
+	@mkdir -p $(@D)
+	$(compile)
+
+$(KERNEL_OBJECTS): $(OBJECT_DIR)/freertos/%.o: $(FREERTOS)/%.c $(BUILD_CONFIG) Makefile | deps
+	@mkdir -p $(@D)
+	$(compile)
+
+$(BSP_OBJECTS): $(OBJECT_DIR)/at32/%.o: $(AT32)/%.c $(BUILD_CONFIG) Makefile | deps
+	@mkdir -p $(@D)
+	$(compile)
+
+$(BUILD)/dmuv4r-dev.elf: $(APP_OBJECTS) $(KERNEL_OBJECTS) $(BSP_OBJECTS) $(LINKER) Makefile
+	$(CROSS)gcc $(CPU) $(LINK_FLAGS) -Wl,-Map,$(@:.elf=.map) -T $(LINKER) $(filter %.o,$^) -o $@
 	$(CROSS)size $@
 
 $(BUILD)/dmuv4r-dev.hex: $(BUILD)/dmuv4r-dev.elf
@@ -87,17 +135,11 @@ $(BUILD)/test-keypad: tests/host/keypad.c src/board/keypad.c src/board/keypad.h 
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/keypad.c src/board/keypad.c -o $@
 
-SMOKE_SOURCES := tests/qemu/qemu-smoke.c src/board/startup.S src/radio/hf6853.c src/radio/dmr.c src/storage/codeplug.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
-$(BUILD)/qemu-smoke.elf: $(SMOKE_SOURCES) $(HEADERS) $(LINKER) Makefile | deps
-	@mkdir -p $(@D)
-	$(CROSS)gcc $(FLAGS) $(WARN) $(INCLUDES) $(SMOKE_SOURCES) \
-		$(KERNEL) -nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections -T $(LINKER) -o $@
+$(BUILD)/qemu-smoke.elf: $(SMOKE_OBJECTS) $(KERNEL_OBJECTS) $(LINKER) Makefile
+	$(CROSS)gcc $(CPU) $(LINK_FLAGS) -T $(LINKER) $(filter %.o,$^) -o $@
 
-UI_SMOKE_SOURCES := $(filter-out src/board/board.c src/board/lcd.c,$(SOURCES)) tests/qemu/qemu-ui.c
-$(BUILD)/qemu-ui.elf: $(UI_SMOKE_SOURCES) $(HEADERS) $(LINKER) Makefile | deps
-	@mkdir -p $(@D)
-	$(CROSS)gcc $(FLAGS) $(WARN) $(MCU) $(INCLUDES) $(UI_SMOKE_SOURCES) \
-		$(KERNEL) -nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections -T $(LINKER) -o $@
+$(BUILD)/qemu-ui.elf: $(UI_SMOKE_OBJECTS) $(KERNEL_OBJECTS) $(LINKER) Makefile
+	$(CROSS)gcc $(CPU) $(LINK_FLAGS) -T $(LINKER) $(filter %.o,$^) -o $@
 
 qemu-smoke: $(BUILD)/qemu-smoke.elf $(BUILD)/qemu-ui.elf $(BUILD)/dmuv4r-dev-app.bin
 	python3 -B tests/qemu/check-keypad.py "$(BUILD)/dmuv4r-dev.elf" "$(BUILD)/dmuv4r-dev-app.bin" "$(CROSS)"
@@ -105,6 +147,9 @@ qemu-smoke: $(BUILD)/qemu-smoke.elf $(BUILD)/qemu-ui.elf $(BUILD)/dmuv4r-dev-app
 	python3 -B tests/qemu/qemu-smoke.py "$(BUILD)/qemu-ui.elf" "$(CROSS)"
 
 clean:
+	rm -rf "$(OBJECT_DIR)"
 	rm -f "$(BUILD)/dmuv4r-dev.elf" "$(BUILD)/dmuv4r-dev.map" "$(BUILD)/dmuv4r-dev.hex" \
 		"$(BUILD)/dmuv4r-dev-app.bin" "$(BUILD)/test-hf6853" "$(BUILD)/test-fm" "$(BUILD)/test-cps" "$(BUILD)/test-sms" \
-		"$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf"
+		"$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf" "$(PACKAGE)"
+
+-include $(OBJECTS:.o=.d)

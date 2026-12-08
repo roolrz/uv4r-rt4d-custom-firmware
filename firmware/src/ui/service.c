@@ -17,6 +17,7 @@ const char *dmr_state(const DmrStatus *status)
         [DMR_STARTING] = "STARTING",
         [DMR_CONFIGURING] = "CONFIGURING",
         [DMR_LISTENING] = "LISTENING",
+        [DMR_TX_BIAS] = "PA BIAS",
         [DMR_KEYING] = "KEYING",
         [DMR_TX] = "TRANSMITTING",
         [DMR_UNKEYING] = "RELEASING",
@@ -257,6 +258,8 @@ ConsoleResult console_command(char *line, RadioView *view, const FmStatus *fm, c
         } else if (!strcmp(args[1], "store")) {
             if (view->mode == RADIO_MEMORY_DMR) {
                 console_write("ERR use an analog channel or VFO\r\n");
+            } else if (fm_settings(view)->power == FM_POWER_ULTRA_LOW) {
+                console_write("ERR select high or low power before storing\r\n");
             } else if (save_new_fm_channel(slot - 1u, fm_settings(view))) {
                 console_write("OK stock channel saved\r\n");
                 return CONSOLE_CHANNEL_STORED;

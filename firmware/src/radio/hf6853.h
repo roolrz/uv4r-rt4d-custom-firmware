@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { HF6853_FRAME_OVERHEAD = 9, HF6853_MAX_PAYLOAD = 511 };
+enum { HF6853_FRAME_OVERHEAD = 9, HF6853_MAX_PAYLOAD = 511, HF6853_RUNTIME_PA_BIAS = 0xb8 };
 
 typedef struct {
     void (*power)(bool enabled);

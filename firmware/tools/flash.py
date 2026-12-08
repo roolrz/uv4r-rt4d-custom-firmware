@@ -101,8 +101,11 @@ def handshake(reader, pause=time.sleep, report=print):
     acknowledged = 0
     restarts = 0
     try:
-        reader.flush()
+        # Let bytes already in flight when the port was opened reach the input queue.
+        pause(0.05)
         while acknowledged < 3:
+            # Only clear input before CONNECT. A fast ACK may arrive as send() returns.
+            reader.flush()
             try:
                 exchange(reader, CONNECT, f"PTT handshake {acknowledged + 1}/3", 3)
             except UnexpectedReply as error:
@@ -114,7 +117,6 @@ def handshake(reader, pause=time.sleep, report=print):
                 restarts += 1
                 report(f"{error}. Restarting handshake ({restarts}/{HANDSHAKE_RESTARTS}).")
                 pause(0.15)
-                reader.flush()
                 acknowledged = 0
             else:
                 acknowledged += 1
@@ -134,13 +136,12 @@ def install(reader, payload, pause=time.sleep, report=print):
     try:
         report(f"Erasing application Flash 0x{APP_BASE:08X}–0x{APP_BASE + APP_SIZE - 1:08X}")
         exchange(reader, ERASE_APP, "Application erase", 45)
-        pause(0.05)
+        # The bootloader sends ACK after completing each erase or block write.
         for index in range(1, BLOCK_COUNT + 1):
             offset = (index - 1) * BLOCK_SIZE
             exchange(reader, block_frame(payload, offset), f"Application block {index}/{BLOCK_COUNT}", 4)
             if index == 1 or index % 32 == 0 or index == BLOCK_COUNT:
                 report(f"Write blocks acknowledged: {index}/{BLOCK_COUNT}")
-            pause(0.05)
     except RuntimeError as error:
         raise RuntimeError(f"{error}. Re-enter PTT upgrade mode and restart from block 1.") from error
 

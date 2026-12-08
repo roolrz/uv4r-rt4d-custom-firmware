@@ -14,6 +14,7 @@ enum {
 };
 
 typedef enum { FM_VHF, FM_UHF, FM_BAND_COUNT } FmBand;
+typedef enum { FM_POWER_LOW, FM_POWER_HIGH, FM_POWER_ULTRA_LOW, FM_POWER_COUNT } FmPower;
 
 typedef struct {
     uint8_t header[FM_CAL_HEADER_SIZE];
@@ -41,7 +42,7 @@ typedef struct {
     uint8_t squelch;
     bool narrow;
     bool scan;
-    bool high_power;
+    FmPower power;
     bool receive_only;
     uint8_t tx_admit;
     RadioTone rx_tone;

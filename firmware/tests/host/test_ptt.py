@@ -9,23 +9,29 @@ import flash as ptt
 
 
 class Loader:
-    def __init__(self, replies=None):
+    def __init__(self, replies=None, pending=b""):
         self.frames = []
         self.replies = {} if replies is None else replies
+        self.pending = bytearray(pending)
         self.flush_at = []
 
     def flush(self):
         self.flush_at.append(len(self.frames))
+        self.pending.clear()
 
     def send(self, frame, deadline):
         self.frames.append(frame)
+        reply = self.replies.get(len(self.frames), ptt.ACK)
+        if reply is not None:
+            self.pending.extend(reply)
 
     def read_exact(self, size, deadline):
         if size != 1:
             raise AssertionError("expected a one-byte bootloader ACK")
-        reply = self.replies.get(len(self.frames), b"\x06")
-        if reply is None:
+        if not self.pending:
             raise TimeoutError
+        reply = bytes(self.pending[:size])
+        del self.pending[:size]
         return reply
 
 
@@ -38,7 +44,10 @@ class PttTest(unittest.TestCase):
 
     def test_order_offset_wrap_and_payload(self):
         loader = Loader()
-        self.install(loader)
+        pauses = []
+        ptt.install(loader, self.payload, pause=lambda seconds: pauses.append((len(loader.frames), seconds)),
+                    report=lambda _: None)
+        self.assertEqual(pauses, [(0, 0.05), (1, 0.05), (2, 0.05), (3, 0.05)])
         self.assertEqual(loader.frames[:4], [bytes.fromhex("39 33 05 10 c7")] * 3 +
                                            [bytes.fromhex("39 33 05 55 0c")])
         self.assertEqual(len(loader.frames), 250)
@@ -58,20 +67,32 @@ class PttTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "expected ACK 06"):
                     self.install(loader)
                 self.assertEqual(len(loader.frames), failing_frame)
-                self.assertEqual(loader.flush_at, [0])
+                self.assertEqual(loader.flush_at, [0, 1, 2])
 
     def test_six_ff_responses_then_connect_and_flash(self):
         loader = Loader(dict.fromkeys(range(1, 7), b"\xff"))
         self.install(loader)
         self.assertEqual(loader.frames[:10], [ptt.CONNECT] * 9 + [ptt.ERASE_APP])
-        self.assertEqual(loader.flush_at, list(range(7)))
+        self.assertEqual(loader.flush_at, list(range(9)))
         self.assertEqual(len(loader.frames), 256)
 
     def test_ff_after_two_acks_requires_a_fresh_handshake(self):
         loader = Loader({3: b"\xff"})
         self.install(loader)
         self.assertEqual(loader.frames[:7], [ptt.CONNECT] * 6 + [ptt.ERASE_APP])
-        self.assertEqual(loader.flush_at, [0, 3])
+        self.assertEqual(loader.flush_at, list(range(6)))
+
+    def test_flushes_stale_input_before_each_connect(self):
+        loader = Loader({1: ptt.ACK + b"\x00", 2: ptt.NAK + ptt.ACK,
+                         3: ptt.ACK + b"\xe0", 4: ptt.ACK + ptt.NAK}, pending=b"\xff\x00")
+
+        def pause(seconds):
+            if not loader.frames or seconds == 0.15:
+                loader.pending.extend(b"\xe0")
+
+        ptt.handshake(loader, pause=pause, report=lambda _: None)
+        self.assertEqual(loader.frames, [ptt.CONNECT] * 5)
+        self.assertEqual(loader.flush_at, list(range(5)))
 
     def test_persistent_ff_exhausts_restarts_before_erase(self):
         attempts = ptt.HANDSHAKE_RESTARTS + 1

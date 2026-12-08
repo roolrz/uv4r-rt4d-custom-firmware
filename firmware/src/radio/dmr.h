@@ -39,10 +39,11 @@ typedef struct {
     uint8_t setting_0c;
     uint8_t mic[2];
     bool tx_permitted;
+    bool ultra_low;
 } DmrProfile;
 
 typedef enum {
-    DMR_IDLE, DMR_STARTING, DMR_CONFIGURING, DMR_LISTENING, DMR_KEYING, DMR_TX, DMR_UNKEYING,
+    DMR_IDLE, DMR_STARTING, DMR_CONFIGURING, DMR_LISTENING, DMR_TX_BIAS, DMR_KEYING, DMR_TX, DMR_UNKEYING,
     DMR_RETUNING, DMR_LEAVING, DMR_ERROR
 } DmrPhase;
 

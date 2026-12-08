@@ -34,6 +34,7 @@ typedef struct {
     FmSettings memory_fm;
     DmrProfile memory_dmr;
     MemoryChannel channel;
+    uint8_t dmr_ultra_slots[(STOCK_CHANNEL_COUNT + 7u) / 8u];
     unsigned slot;
     unsigned side;
     unsigned zone_index;
@@ -83,7 +84,7 @@ typedef struct {
 
 typedef enum {
     DMR_EDIT_TARGET, DMR_EDIT_SLOT, DMR_EDIT_COLOR, DMR_EDIT_CONTACTS, DMR_EDIT_CALLS,
-    DMR_EDIT_PRESET, DMR_EDIT_COUNT
+    DMR_EDIT_PRESET, DMR_EDIT_POWER, DMR_EDIT_COUNT
 } DmrField;
 
 typedef struct {
@@ -139,6 +140,9 @@ ChannelResult activate_zone(RadioView *view, unsigned index);
 void load_working_side(RadioView *view, unsigned side);
 ChannelResult step_memory(RadioView *view, bool next, bool scanning);
 FmSettings *fm_settings(RadioView *view);
+const char *fm_power_label(FmPower power);
+FmPower dmr_power(const RadioView *view);
+void set_dmr_power(RadioView *view, FmPower power);
 void request_dmr_profile(const DmrProfile *profile);
 
 void line_char(Line *line, char c);
@@ -152,8 +156,16 @@ void line_slot(Line *line, unsigned slot);
 
 void draw_line(unsigned y, Line *line);
 void draw_info(bool counters);
-void draw_home(RadioView *view, const FmStatus *fm, const DmrStatus *dmr,
-                      const char *entry, const char *notice, bool locked);
+typedef struct {
+    const FmStatus *fm;
+    const DmrStatus *dmr;
+    const char *entry;
+    const char *notice;
+    bool locked;
+    bool monitoring;
+} HomeViewState;
+
+void draw_home(const RadioView *view, const HomeViewState *state);
 void draw_menu(unsigned cursor, RadioMode mode);
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice);
 void draw_store_channel(const char *entry, const char *notice);

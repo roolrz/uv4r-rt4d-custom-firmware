@@ -1,4 +1,5 @@
 build/
+dmuv4r-obj/
 dist/
 *.[hH][eE][xX]
 *.[bB][iI][nN]

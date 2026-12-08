@@ -147,13 +147,24 @@ void lcd_rect(unsigned x, unsigned y, unsigned width, unsigned height)
     }
 }
 
-void lcd_highlight(unsigned y)
+void lcd_invert_rect(unsigned x, unsigned y, unsigned width, unsigned height)
 {
-    for (unsigned row = 0; row < 16 && y + row < HEIGHT; ++row) {
-        for (unsigned col = 0; col < WIDTH; ++col) {
-            frame[(y + row) / PAGE_HEIGHT][col] ^= (uint8_t)(1u << ((y + row) % PAGE_HEIGHT));
+    if (x >= WIDTH || y >= HEIGHT) {
+        return;
+    }
+    unsigned right = width < WIDTH - x ? x + width : WIDTH;
+    unsigned bottom = height < HEIGHT - y ? y + height : HEIGHT;
+    for (unsigned row = y; row < bottom; ++row) {
+        uint8_t mask = (uint8_t)(1u << (row % PAGE_HEIGHT));
+        for (unsigned col = x; col < right; ++col) {
+            frame[row / PAGE_HEIGHT][col] ^= mask;
         }
     }
+}
+
+void lcd_highlight(unsigned y)
+{
+    lcd_invert_rect(0, y, WIDTH, TEXT_HEIGHT);
 }
 
 static unsigned next_glyph(const uint8_t **text, uint16_t *code)

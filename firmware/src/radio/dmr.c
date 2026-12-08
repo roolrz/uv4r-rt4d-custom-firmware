@@ -146,7 +146,20 @@ static void store_be32(uint8_t *bytes, uint32_t value)
     bytes[3] = (uint8_t)value;
 }
 
-enum { CONFIG_STEPS = 13 };
+enum { BIAS_CONFIG_STEP = 13, DMR_ULTRA_LOW_PA_BIAS = 6, BIAS_REPLY_MS = 100 };
+
+static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
+{
+    FmBand band;
+    if (!fm_band(profile->channel.tx_10hz, &band)) {
+        return false;
+    }
+    /* FM100B V1.2.0.32 0x7D5A8 writes the working PA bias in normal idle mode.
+     * The band is selected by 0x82. Selectors 1 and 2 address the UHF and VHF tables
+     * if the module is in its calibration mode. The value here needs RF measurement. */
+    uint8_t payload[] = {1, band == FM_UHF ? 1u : 2u, 1, 1, DMR_ULTRA_LOW_PA_BIAS};
+    return hf6853_command(modem, HF6853_RUNTIME_PA_BIAS, 1, payload, sizeof payload, false);
+}
 
 static bool stop_receive(Hf6853 *modem)
 {
@@ -167,7 +180,7 @@ static bool configure(Hf6853 *modem, const DmrProfile *profile, size_t step)
         store_be32(payload + 7, channel->tx_10hz * 10u);
         payload[11] = profile->contact_type;
         store_be32(payload + 12, profile->contact_type == 4 ? 0xaaaaaaaau : profile->contact_id);
-        payload[17] = channel->power;
+        payload[17] = profile->ultra_low ? 0 : channel->power;
         return hf6853_command(modem, 0x82, 1, payload, sizeof payload, false);
     }
     case 2: {
@@ -202,6 +215,7 @@ static bool configure(Hf6853 *modem, const DmrProfile *profile, size_t step)
         return hf6853_command(modem, 0x84, 1, payload, 1u + 4u * profile->group_count, !channel->rx_group);
     }
     case 12: return hf6853_command(modem, 0x81, 1, (uint8_t[]){0, 0}, 2, false);
+    case BIAS_CONFIG_STEP: return set_runtime_bias(modem, profile);
     default: return false;
     }
 }
@@ -246,6 +260,36 @@ static void unkey(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint3
     }
     dmr->started = now;
     dmr->status.phase = DMR_UNKEYING;
+}
+
+static bool tx_blocked(const DmrRadio *dmr, const Hf6853 *modem, const DmrProfile *profile,
+                       uint32_t now, bool tx_allowed)
+{
+    uint8_t admit = profile->channel.tx_admit;
+    bool receiving = dmr->status.call.state == 0x60;
+    bool busy = modem->channel_busy && now - modem->busy_since_ms < 500u;
+    return !tx_allowed || !profile->tx_permitted || (admit && receiving) || (admit == 1 && busy);
+}
+
+static void key_transmitter(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now)
+{
+    board_dmr_speaker(false);
+    FmBand band;
+    if (!fm_band(profile->channel.rx_10hz, &band)) {
+        fail(dmr, modem, now);
+        return;
+    }
+    board_tx_band(band == FM_UHF);
+    if (!ptt_command(modem, profile, true)) {
+        /* The UART can fail after sending part of the PTT frame. */
+        fail(dmr, modem, now);
+        return;
+    }
+    dmr->status.call = (Hf6853Call){0};
+    modem->receiving_call = false;
+    dmr->started = now;
+    dmr->tx_started = now;
+    dmr->status.phase = DMR_KEYING;
 }
 
 void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
@@ -319,7 +363,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             dmr->status = (DmrStatus){.phase = DMR_STARTING};
         } else if (!settle && !optional && (modem->pending || modem->reply_status != 0)) {
             fail(dmr, modem, now);
-        } else if (++dmr->step == CONFIG_STEPS) {
+        } else if (++dmr->step == BIAS_CONFIG_STEP + (profile->ultra_low && profile->tx_permitted ? 1u : 0u)) {
             dmr->status.phase = DMR_LISTENING;
             dmr->ptt_latched = ptt || board_ptt_pressed();
             if (modem->receiving_call) {
@@ -343,8 +387,15 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     }
+    case DMR_TX_BIAS:
     case DMR_LISTENING:
         if (!enabled) {
+            if (dmr->status.phase == DMR_TX_BIAS && modem->pending) {
+                if (elapsed >= BIAS_REPLY_MS) {
+                    fail(dmr, modem, now);
+                }
+                break;
+            }
             deselect(dmr, modem, selection, now);
             break;
         }
@@ -355,31 +406,34 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
                 dmr->last_quality_query = now - 500u;
             }
         }
-        if (ptt && !dmr->ptt_latched) {
+        if (dmr->status.phase == DMR_TX_BIAS) {
+            if (modem->pending && elapsed < BIAS_REPLY_MS) {
+                break;
+            }
+            if (modem->pending || modem->reply_status != 0) {
+                fail(dmr, modem, now);
+                break;
+            }
+            dmr->status.phase = DMR_LISTENING;
+            if (ptt && board_ptt_pressed()) {
+                dmr->status.ptt_blocked = tx_blocked(dmr, modem, profile, now, tx_allowed);
+                if (!dmr->status.ptt_blocked) {
+                    key_transmitter(dmr, modem, profile, now);
+                }
+            }
+        } else if (ptt && !dmr->ptt_latched) {
             dmr->ptt_latched = true;
-            uint8_t admit = profile->channel.tx_admit;
-            bool receiving = dmr->status.call.state == 0x60;
-            bool busy = modem->channel_busy && now - modem->busy_since_ms < 500u;
-            if (!tx_allowed || !profile->tx_permitted || (admit && receiving) || (admit == 1 && busy)) {
+            if (tx_blocked(dmr, modem, profile, now, tx_allowed)) {
                 dmr->status.ptt_blocked = true;
-            } else {
-                board_dmr_speaker(false);
-                FmBand band;
-                if (!fm_band(profile->channel.rx_10hz, &band)) {
-                    fail(dmr, modem, now);
-                    break;
-                }
-                board_tx_band(band == FM_UHF);
-                if (ptt_command(modem, profile, true)) {
-                    dmr->status.call = (Hf6853Call){0};
-                    modem->receiving_call = false;
+            } else if (profile->ultra_low) {
+                if (set_runtime_bias(modem, profile)) {
                     dmr->started = now;
-                    dmr->tx_started = now;
-                    dmr->status.phase = DMR_KEYING;
+                    dmr->status.phase = DMR_TX_BIAS;
                 } else {
-                    /* The UART can fail after sending part of the PTT frame. */
                     fail(dmr, modem, now);
                 }
+            } else {
+                key_transmitter(dmr, modem, profile, now);
             }
         }
         if (!ptt && !board_ptt_pressed()) {

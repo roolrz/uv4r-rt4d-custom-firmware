@@ -9,6 +9,8 @@ typedef struct {
     uint16_t value;
 } BkRegister;
 
+enum { PA_CTL_ENABLE = 0x0080, PA_DRIVE_STOCK = 0x007f, PA_DRIVE_MIN = 0x0040 };
+
 static void bk_update(uint8_t reg, uint16_t mask, uint16_t value)
 {
     board_bk_write(reg, (board_bk_read(reg) & ~mask) | value);
@@ -139,9 +141,14 @@ static void receiver_audio(const FmCalibration *calibration, bool enabled)
     board_speaker_mute(!enabled);
 }
 
-static void transmitter_off(void)
+static uint16_t pa_drive(FmPower power)
 {
-    board_bk_write(0x36, 0x007f);
+    return power == FM_POWER_ULTRA_LOW ? PA_DRIVE_MIN : PA_DRIVE_STOCK;
+}
+
+static void transmitter_off(FmPower power)
+{
+    board_bk_write(0x36, pa_drive(power));
     bk_update(0x33, 0x002c, 0);
     board_bk_write(0x30, 0x0200);
     board_bk_write(0x47, 0x6040);
@@ -152,13 +159,14 @@ static bool transmitter_on(const FmCalibration *calibration, const FmSettings *s
     FmSettings tx = *settings;
     tx.frequency_10hz = settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
     FmTuning tuning;
-    if (!fm_tuning(calibration, &tx, &tuning) || !radio_tone_valid(settings->tx_tone) ||
+    if ((unsigned)settings->power >= FM_POWER_COUNT ||
+        !fm_tuning(calibration, &tx, &tuning) || !radio_tone_valid(settings->tx_tone) ||
         tuning.pa == 0 || tuning.pa > 63 || tuning.deviation == 0 || tuning.deviation == 0xffffu) {
         return false;
     }
     /* Stock 0x080046C4, 0x08004680 and 0x08004370. Arm PA only after readback and a live PTT check. */
     board_speaker_mute(true);
-    transmitter_off();
+    transmitter_off(settings->power);
     bk_update(0x33, 0x003e, 0);
     uint16_t lo = (uint16_t)tuning.frequency_10hz;
     uint16_t hi = (uint16_t)(tuning.frequency_10hz >> 16);
@@ -182,7 +190,9 @@ static bool transmitter_on(const FmCalibration *calibration, const FmSettings *s
     board_bk_write(0x30, 0xc1fe);
     board_tx_band(tuning.uhf);
     bk_update(0x33, 0x003e, tuning.uhf ? 0x0028 : 0x000c);
-    board_bk_write(0x36, (uint16_t)(0x00ffu | (uint16_t)tuning.pa << 10));
+    /* Ultra low keeps the calibrated low-power bias and reduces both BK4819 gain stages.
+     * The drive was set before opening the RF path. Antenna power is board-dependent. */
+    board_bk_write(0x36, (uint16_t)(pa_drive(settings->power) | PA_CTL_ENABLE | (uint16_t)tuning.pa << 10));
     return true;
 }
 
@@ -196,7 +206,7 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
     if (!enabled) {
         if (status->active) {
             if (status->transmitting) {
-                transmitter_off();
+                transmitter_off(receiver->settings.power);
             }
             board_speaker_mute(true);
             board_route_digital();
@@ -210,10 +220,11 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
     bool retry_tune = status->active && !status->valid && now - status->tuned_at >= 250u;
     if (status->transmitting) {
         if (ptt && tx_allowed && !settings->scan && !tune_changed &&
+            settings->power == receiver->settings.power &&
             (settings->tx_limit_ms == 0 || now - receiver->tx_started < settings->tx_limit_ms)) {
             return;
         }
-        transmitter_off();
+        transmitter_off(receiver->settings.power);
         tune_changed = true;
         receiver->ptt_latched = ptt;
     }
@@ -250,14 +261,15 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
             (!settings->tx_admit || !busy)) {
             status->transmitting = transmitter_on(calibration, settings);
             status->audio = false;
-                status->rf_carrier = false;
+            status->rf_carrier = false;
             status->carrier = false;
             receiver->tx_started = xTaskGetTickCount();
             if (status->transmitting) {
+                receiver->settings.power = settings->power;
                 return;
             }
             FmTuning tuning;
-            transmitter_off();
+            transmitter_off(settings->power);
             status->valid = fm_tuning(calibration, settings, &tuning) &&
                             receiver_tune(settings, calibration, &tuning);
             status->tuned_at = xTaskGetTickCount();

@@ -87,7 +87,8 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
         modem->stats.version_received = true;
     }
     if (modem->phase == HF6853_LISTEN) {
-        if (modem->pending && command == modem->expected_reply && status != 0xff) {
+        bool command_reply = command != HF6853_RUNTIME_PA_BIAS || (frame[2] == 0 && length == 0);
+        if (modem->pending && command == modem->expected_reply && status != 0xff && command_reply) {
             modem->reply_status = status;
             modem->pending = false;
         }

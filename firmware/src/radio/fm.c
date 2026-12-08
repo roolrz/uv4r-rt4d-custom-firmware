@@ -91,7 +91,7 @@ bool fm_tuning(const FmCalibration *calibration, const FmSettings *settings, FmT
     tuning->noise_threshold = threshold(row[(settings->narrow ? 80 : 48) + index], noise[settings->squelch]);
     tuning->rssi_threshold = threshold(row[(settings->narrow ? 96 : 64) + index], rssi[settings->squelch]);
     tuning->uhf = band == FM_UHF;
-    tuning->pa = row[(settings->high_power ? 16 : 32) + index];
+    tuning->pa = row[(settings->power == FM_POWER_HIGH ? 16 : 32) + index];
     unsigned deviation = settings->narrow ? 10 : 3;
     tuning->deviation = (uint16_t)(row[deviation] | (uint16_t)row[deviation + 1] << 8);
     return true;

@@ -123,7 +123,7 @@ static void load_fm_channel(FmSettings *settings, const StockChannel *stock)
     settings->rx_tone = stock->rx_tone;
     settings->tx_tone = stock->tx_tone;
     settings->tx_admit = stock->tx_admit;
-    settings->high_power = stock->power != 0;
+    settings->power = stock->power ? FM_POWER_HIGH : FM_POWER_LOW;
     settings->receive_only = stock->receive_only;
 }
 
@@ -199,7 +199,7 @@ static void encode_working_fm(uint8_t record[STOCK_RECORD_SIZE], const FmSetting
         .rx_10hz = fm->frequency_10hz,
         .tx_10hz = fm->tx_10hz ? fm->tx_10hz : fm->frequency_10hz,
         .tx_limit_ms = fm->tx_limit_ms,
-        .power = fm->high_power,
+        .power = fm->power == FM_POWER_HIGH,
         .tx_admit = fm->tx_admit,
         .receive_only = fm->receive_only,
         .narrow = fm->narrow,
@@ -218,6 +218,9 @@ static bool program_channel_nor(uint32_t address, const uint8_t *data, size_t si
 
 bool save_new_fm_channel(unsigned slot, const FmSettings *fm)
 {
+    if (fm->power == FM_POWER_ULTRA_LOW) {
+        return false;
+    }
     uint8_t record[STOCK_RECORD_SIZE] = {0};
     Line line = {0};
     line_text(&line, "FM ");
@@ -229,6 +232,10 @@ bool save_new_fm_channel(unsigned slot, const FmSettings *fm)
 
 bool save_working_vfo(const RadioView *view)
 {
+    const FmSettings *fm = &view->vfo;
+    if (fm->power == FM_POWER_ULTRA_LOW) {
+        return false;
+    }
     uint8_t records[2][STOCK_RECORD_SIZE];
     if (vfo_store.pending) {
         memcpy(records, vfo_store.sector, sizeof records);
@@ -240,7 +247,6 @@ bool save_working_vfo(const RadioView *view)
     if (!stock_channel_decode(&old, record) || !fm_channel_supported(&old)) {
         memset(record, 0, STOCK_RECORD_SIZE);
     }
-    const FmSettings *fm = &view->vfo;
     encode_working_fm(record, fm);
     uint8_t state[STOCK_STATE_SIZE];
     memcpy(state, stock_state, sizeof state);
@@ -359,6 +365,7 @@ ChannelResult select_channel(RadioView *view, unsigned slot, bool scanning)
     }
     if (channel.stock.mode == STOCK_DMR) {
         view->mode = RADIO_MEMORY_DMR;
+        digital.ultra_low = (view->dmr_ultra_slots[slot / 8u] & (1u << (slot % 8u))) != 0;
         view->memory_dmr = digital;
         request_dmr_profile(&digital);
     } else {
@@ -447,6 +454,24 @@ ChannelResult step_memory(RadioView *view, bool next, bool scanning)
 FmSettings *fm_settings(RadioView *view)
 {
     return view->mode == RADIO_MEMORY_FM ? &view->memory_fm : &view->vfo;
+}
+
+FmPower dmr_power(const RadioView *view)
+{
+    if (view->memory_dmr.ultra_low) {
+        return FM_POWER_ULTRA_LOW;
+    }
+    return view->memory_dmr.channel.power ? FM_POWER_HIGH : FM_POWER_LOW;
+}
+
+void set_dmr_power(RadioView *view, FmPower power)
+{
+    uint8_t *flags = &view->dmr_ultra_slots[view->slot / 8u];
+    uint8_t mask = (uint8_t)(1u << (view->slot % 8u));
+    view->memory_dmr.ultra_low = power == FM_POWER_ULTRA_LOW;
+    *flags = (uint8_t)((*flags & ~mask) | (view->memory_dmr.ultra_low ? mask : 0));
+    view->memory_dmr.channel.power = power == FM_POWER_HIGH;
+    view->channel.stock.power = view->memory_dmr.channel.power;
 }
 
 RadioConfig configure_stock(void)

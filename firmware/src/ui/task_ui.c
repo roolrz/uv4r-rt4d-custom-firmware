@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "panel_input.h"
 #include "task.h"
 
 #include <string.h>
@@ -46,16 +47,11 @@ static void task_ui(void *argument)
     unsigned tool_cursor = 0;
     bool info_counters = false;
     bool locked = false;
-    bool star_handled = true;
-    TickType_t star_started = 0;
-    TickType_t repeat_at = 0;
-    uint32_t repeat_key = 0;
+    PanelKeys panel_keys = {0};
     unsigned digits = 0;
     char entry[10] = {0};
     const char *notice = NULL;
     const char *last_rf = NULL;
-    InputEvent input = {0};
-    uint32_t settled = 0;
     /* V3.16 state offsets for SK1/SK2 short press and stock action IDs. */
     const uint32_t monitor_keys = (stock_state[0x1f] == 1u ? KEY_SIDE1 : 0u) |
                                   (stock_state[0x21] == 1u ? KEY_SIDE2 : 0u);
@@ -103,86 +99,45 @@ static void task_ui(void *argument)
             dirty = true;
         }
 
-        uint32_t new_keys = 0;
-        uint32_t released = 0;
-        uint32_t ambiguous_event = 0;
-        TickType_t input_time = now;
-        if (input_read_event(&input)) {
-            input_time = input.at;
-            ambiguous_event = input.ambiguous;
-            if (input.resync) {
-                star_handled = true;
-                repeat_key = 0;
-            } else {
-                new_keys = input.keys & ~settled;
-                released = settled & ~input.keys;
-            }
-            settled = input.keys;
-            if (new_keys) {
-                last_activity = now;
-                last_key = now;
-            }
+        PanelInput input = panel_read(&panel_keys, now);
+        if (input.pressed) {
+            last_activity = now;
         }
-        uint32_t keys = settled;
-        uint32_t pressed = new_keys & ~KEY_PTT;
         TickType_t lock_timeout = pdMS_TO_TICKS(stock_timeout_ms((uint8_t)display.values[DISPLAY_AUTOLOCK]));
-        if (receiving || screen != HOME || view->memory_scan || view->vfo.scan || keys || digits) {
+        if (receiving || screen != HOME || view->memory_scan || view->vfo.scan || input.held || digits) {
             last_key = now;
         } else if (!locked && lock_timeout && now - last_key >= lock_timeout) {
             locked = true;
             dirty = true;
         }
-        if (screen == HOME && (new_keys & KEY_PTT) && (view->vfo.scan || view->memory_scan)) {
+        if (screen == HOME && (input.pressed & KEY_PTT) && (view->vfo.scan || view->memory_scan || notice)) {
             view->vfo.scan = false;
             view->memory_scan = false;
+            notice = NULL;
             dirty = true;
         }
-        if (screen == HOME) {
-            if (pressed & KEY_STAR) {
-                star_started = input_time;
-                star_handled = (keys & KEY_PTT) != 0;
-                pressed &= ~KEY_STAR;
-            }
-            if (((settled | released) & KEY_STAR) && !star_handled && !(keys & KEY_PTT) &&
-                input_time - star_started >= pdMS_TO_TICKS(650)) {
-                locked = !locked;
-                star_handled = true;
-                digits = 0;
-                entry[0] = '\0';
-                notice = NULL;
-                dirty = true;
-            }
-            if ((released & KEY_STAR) && !star_handled) {
-                pressed |= KEY_STAR;
-            }
-            if (locked) {
-                pressed = 0;
-            }
-        }
 
-        uint32_t repeatable = KEY_UP | KEY_DOWN;
-        if (screen == HOME && locked) {
-            repeatable = 0;
+        PanelActions actions = panel_actions(&panel_keys, &input, screen == HOME, locked);
+        if (actions.toggle_lock) {
+            locked = !locked;
+            digits = 0;
+            entry[0] = '\0';
+            notice = NULL;
+            dirty = true;
         }
-        uint32_t held = input.ambiguous ? 0 : settled & repeatable;
-        if (held != repeat_key) {
-            repeat_key = held;
-            repeat_at = input_time;
-        } else if (held && !(held & (held - 1u)) &&
-                   input_time - repeat_at >= pdMS_TO_TICKS(420)) {
-            pressed |= held;
-            repeat_at = input_time - pdMS_TO_TICKS(260);
+        if (actions.repeated) {
             last_activity = now;
         }
 
+        uint32_t pressed = actions.pressed;
         if (pressed) {
             dirty = true;
             notice = NULL;
             bool confirm = (pressed & KEY_MENU) != 0;
             bool move = (pressed & (KEY_UP | KEY_DOWN)) != 0;
             bool back = (pressed & KEY_BACK) != 0;
-            if (screen == HOME && !(keys & KEY_PTT) && !fm.transmitting &&
-                radio_dmr_phase != DMR_KEYING && radio_dmr_phase != DMR_TX &&
+            if (screen == HOME && !(input.held & KEY_PTT) && !fm.transmitting &&
+                radio_dmr_phase != DMR_TX_BIAS && radio_dmr_phase != DMR_KEYING && radio_dmr_phase != DMR_TX &&
                 radio_dmr_phase != DMR_UNKEYING) {
                 int digit = key_digit(pressed);
                 bool vfo = view->mode == RADIO_VFO;
@@ -277,19 +232,24 @@ static void task_ui(void *argument)
                         notice = LABEL("DTMF 待实现", "DTMF unavailable");
                     }
                 } else if (pressed & power_keys) {
-                    bool high_power;
+                    view->memory_scan = false;
+                    view->vfo.scan = false;
                     if (view->mode == RADIO_MEMORY_DMR) {
-                        high_power = !view->memory_dmr.channel.power;
-                        view->memory_dmr.channel.power = high_power;
-                        view->channel.stock.power = high_power;
+                        FmPower power = (dmr_power(view) + 1u) % FM_POWER_COUNT;
+                        set_dmr_power(view, power);
                         request_dmr_profile(&view->memory_dmr);
                         dmr = (DmrStatus){0};
+                        if (power == FM_POWER_ULTRA_LOW) {
+                            notice = LABEL("数字超低待测", "DMR ultra low test");
+                        } else {
+                            notice = power == FM_POWER_HIGH ? LABEL("数字高功率", "DMR high power") :
+                                                            LABEL("数字低功率", "DMR low power");
+                        }
                     } else {
                         FmSettings *settings = fm_settings(view);
-                        high_power = !settings->high_power;
-                        settings->high_power = high_power;
+                        settings->power = (settings->power + 1u) % FM_POWER_COUNT;
+                        notice = fm_power_label(settings->power);
                     }
-                    notice = high_power ? LABEL("高功率", "High power") : LABEL("低功率", "Low power");
                 } else if (pressed & KEY_STAR) {
                     if (vfo) {
                         view->vfo.scan = !view->vfo.scan;
@@ -426,11 +386,14 @@ static void task_ui(void *argument)
                         request.led_enabled = !request.led_enabled;
                     } else if (tool_cursor == 1) {
                         notice = view->mode != RADIO_VFO ? LABEL("请切换频率模式", "Select VFO first") :
+                                 view->vfo.power == FM_POWER_ULTRA_LOW ? LABEL("超低档不能保存", "Ultra low not saved") :
                                  save_working_vfo(view) ? LABEL("频率已保存", "VFO saved") :
                                                          LABEL("保存失败 可重试", "Save failed");
                     } else if (tool_cursor == 2) {
                         if (view->mode == RADIO_MEMORY_DMR) {
                             notice = LABEL("请使用模拟模式", "FM mode only");
+                        } else if (fm_settings(view)->power == FM_POWER_ULTRA_LOW) {
+                            notice = LABEL("超低档不能保存", "Ultra low not saved");
                         } else {
                             entry[0] = '\0';
                             digits = 0;
@@ -575,7 +538,7 @@ static void task_ui(void *argument)
             device_set_backlight(requested_level);
             light_level = requested_level;
         }
-        bool monitoring = screen == HOME && view->mode != RADIO_MEMORY_DMR && (settled & monitor_keys);
+        bool monitoring = screen == HOME && view->mode != RADIO_MEMORY_DMR && (input.held & monitor_keys);
         if (screen == HOME && view->mode == RADIO_VFO && view->vfo.scan && fm.active && fm.valid &&
             !fm.transmitting && fm.frequency_10hz == view->vfo.frequency_10hz) {
             if (fm.carrier) {
@@ -623,7 +586,9 @@ static void task_ui(void *argument)
         if (dirty || (live_view && now - last_draw >= refresh)) {
             lcd_begin();
             switch (screen) {
-            case HOME: draw_home(view, &fm, &dmr, entry, notice, locked); break;
+            case HOME:
+                draw_home(view, &(HomeViewState){&fm, &dmr, entry, notice, locked, monitoring});
+                break;
             case MENU: draw_menu(menu_cursor, view->mode); break;
             case CHANNELS:
                 draw_channels(view, channel_cursor, !view->zone_active && channels_indexing(), notice);
@@ -648,8 +613,8 @@ static void task_ui(void *argument)
             dirty = false;
         }
         const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(&dmr) : fm_state(settings, &fm);
-        if (radio_enabled && (new_keys || ambiguous_event || rf != last_rf || now - last_log >= pdMS_TO_TICKS(1000))) {
-            write_radio_status(view, settings, &fm, rf, screen, new_keys | ambiguous_event);
+        if (radio_enabled && (input.pressed || input.ambiguous_event || rf != last_rf || now - last_log >= pdMS_TO_TICKS(1000))) {
+            write_radio_status(view, settings, &fm, rf, screen, input.pressed | input.ambiguous_event);
             last_rf = rf;
             last_log = now;
         }

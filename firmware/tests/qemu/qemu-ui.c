@@ -5,6 +5,7 @@
 #include "keypad.h"
 #include "lcd.h"
 #include "sms.h"
+#include "ui.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -22,6 +23,7 @@ static uint16_t detector = 2;
 static uint16_t rf[128];
 static char large_frequency[17];
 static char channel_title[24];
+static char power_glyph;
 static char status_line[144];
 static unsigned status_writes;
 static bool cps_active;
@@ -43,6 +45,8 @@ static bool analog_route;
 static unsigned power_ons;
 static unsigned leave_commands;
 static uint32_t hf_frequency_hz;
+static uint8_t hf_power;
+static unsigned hf_bias_writes;
 static unsigned flash_writes;
 static unsigned battery_samples;
 static bool stall_next_frame;
@@ -51,6 +55,8 @@ static uint8_t draft[SMS_RECORD_SIZE];
 static bool flash_locked = true;
 static unsigned fault_reads;
 static uint32_t fault_address;
+enum { STATUS_ICON, LOCK_ICON, SCAN_ICON };
+static uint8_t home_icons[3][8];
 
 static void semihost(uint32_t op, const void *arg)
 {
@@ -122,7 +128,8 @@ static void command(const char *text, const char *expected)
 
 static void queue_hf_reply(uint8_t command, uint8_t status, const uint8_t *payload, size_t size)
 {
-    reply_size = hf6853_make_frame(hf_reply, sizeof hf_reply, command, 1, status, payload, size);
+    uint8_t direction = command == HF6853_RUNTIME_PA_BIAS ? 0 : 1;
+    reply_size = hf6853_make_frame(hf_reply, sizeof hf_reply, command, direction, status, payload, size);
     CHECK(reply_size == HF6853_FRAME_OVERHEAD + size);
     reply_at = 0;
 }
@@ -138,6 +145,7 @@ static void verify_dmr_call(void)
     start_dmr_call();
     vTaskDelay(220);
     CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[49], "接收") && strstr(lines[49], "00001234"));
+    CHECK(home_icons[STATUS_ICON][4] == 0xff);
 }
 
 static void check_ui(void *argument)
@@ -146,13 +154,13 @@ static void check_ui(void *argument)
     vTaskDelay(100);
     CHECK(power_ons == 1 && strcmp(lines[0], "A FM VFO") == 0 && font_attached);
     CHECK(strcmp(large_frequency, "145.50000") == 0);
-    CHECK(strstr(lines[34], "7") && strstr(lines[34], "6.25 KHZ"));
+    CHECK(strstr(lines[35], "7") && strstr(lines[35], "6.25 KHZ"));
     CHECK(strstr(status_line, "VFO SLOT=0 RX=145.50000 MHZ PAGE=HOME"));
     vTaskDelay(9650);
     CHECK(!powered && power_ons == 1 && analog_route && swd_pins && led == BOARD_LED_OFF);
     vTaskDelay(400);
     CHECK(!swd_pins && led == BOARD_LED_RX);
-    CHECK(strcmp(lines[49], "接收") == 0);
+    CHECK(strcmp(lines[49], "接收") == 0 && home_icons[STATUS_ICON][4] == 0xff);
     tap(KEY_BACK);
     CHECK(strcmp(lines[0], "B FM0006") == 0);
     CHECK(strcmp(channel_title, "上海BR4AD") == 0 && !*large_frequency);
@@ -168,6 +176,7 @@ static void check_ui(void *argument)
     vTaskDelay(260);
     CHECK(strcmp(lines[0], "B FM0007") == 0);
     CHECK(strcmp(channel_title, "未命名信道") == 0 && !*large_frequency);
+    CHECK(home_icons[SCAN_ICON][2] == 0xff);
     detector = 2;
     tap(KEY_7);
     tap(KEY_MENU);
@@ -216,9 +225,33 @@ static void check_ui(void *argument)
     tap(KEY_BACK);
     CHECK(strcmp(lines[0], "A FM VFO") == 0 && strcmp(large_frequency, "145.50000") == 0);
     tap(KEY_SIDE1);
-    CHECK(strcmp(lines[49], "高功率") == 0 && strcmp(large_frequency, "145.50000") == 0);
+    CHECK(strcmp(lines[49], "高功率") == 0 && power_glyph == 'H' && strcmp(large_frequency, "145.50000") == 0);
     tap(KEY_SIDE1);
-    CHECK(strcmp(lines[49], "低功率") == 0);
+    CHECK(strcmp(lines[49], "超低功率") == 0 && strcmp(lines[0], "A FM VFO") == 0 && power_glyph == 'U');
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    for (unsigned i = 0; i < FM_EDIT_POWER; ++i) {
+        tap(KEY_DOWN);
+    }
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[16], "超低功率") == 0 && strcmp(lines[32], "输出功率待实测") == 0);
+    tap(KEY_UP);
+    CHECK(strcmp(lines[16], "低功率") == 0);
+    tap(KEY_BACK);
+    tap(KEY_BACK);
+    tap(KEY_BACK);
+    CHECK(strcmp(lines[0], "A FM VFO") == 0 && power_glyph == 'U');
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "超低档不能保存") == 0);
+    tap(KEY_UP);
+    tap(KEY_BACK);
+    tap(KEY_BACK);
     detector = 0;
     vTaskDelay(250);
     keys = KEY_SIDE2;
@@ -236,14 +269,17 @@ static void check_ui(void *argument)
     vTaskDelay(520);
     keys = KEY_PTT;
     vTaskDelay(250);
-    CHECK(led == BOARD_LED_TX && strcmp(lines[49], "发射") == 0 && rf[0x36] != 0);
+    CHECK(led == BOARD_LED_TX && strcmp(lines[49], "发射") == 0 && rf[0x36] == 0x50c0);
+    CHECK(home_icons[STATUS_ICON][3] == 0xff && home_icons[STATUS_ICON][4] != 0xff);
     stall_display();
     keys = 0;
     vTaskDelay(30);
-    CHECK(frame_stalled && led != BOARD_LED_TX && (rf[0x36] >> 10) == 0);
+    CHECK(frame_stalled && led != BOARD_LED_TX && rf[0x36] == 0x0040);
     vTaskDelay(650);
     CHECK(led == BOARD_LED_RX && strcmp(lines[49], "接收") == 0);
     supply_voltage = false;
+    tap(KEY_SIDE1);
+    CHECK(strcmp(lines[49], "低功率") == 0 && strcmp(lines[0], "A FM VFO") == 0 && power_glyph == 'L');
     tap(KEY_4);
     tap(KEY_3);
     tap(KEY_8);
@@ -272,6 +308,15 @@ static void check_ui(void *argument)
     CHECK(strcmp(lines[0], "A FM VFO") == 0 && strcmp(large_frequency, "145.50625") == 0);
     tap(KEY_HASH);
     CHECK(strcmp(lines[0], "A FM0006") == 0);
+    tap(KEY_STAR);
+    CHECK(home_icons[SCAN_ICON][2] == 0xff);
+    tap(KEY_SIDE1);
+    CHECK(power_glyph == 'H' && home_icons[SCAN_ICON][2] == 0);
+    tap(KEY_SIDE1);
+    vTaskDelay(520);
+    CHECK(strcmp(lines[0], "A FM0006") == 0 && power_glyph == 'U');
+    tap(KEY_SIDE1);
+    CHECK(power_glyph == 'L');
 
     reply_to_hf = true;
     reject_profile = true;
@@ -284,6 +329,34 @@ static void check_ui(void *argument)
     tap(KEY_STAR);
     vTaskDelay(1300);
     CHECK(strcmp(lines[49], "守候") == 0 && power_ons >= 3 && led == BOARD_LED_OFF);
+    tap(KEY_SIDE1);
+    vTaskDelay(220);
+    CHECK(power_glyph == 'H' && hf_power == 1 && strcmp(lines[49], "数字高功率") == 0);
+    tap(KEY_SIDE1);
+    vTaskDelay(220);
+    CHECK(power_glyph == 'U' && hf_power == 0 && hf_bias_writes == 1);
+    tap(KEY_4);
+    tap(KEY_3);
+    tap(KEY_MENU);
+    vTaskDelay(220);
+    CHECK(power_glyph == 'L' && hf_frequency_hz == 145500000u && hf_bias_writes == 1);
+    tap(KEY_4);
+    tap(KEY_MENU);
+    vTaskDelay(220);
+    CHECK(power_glyph == 'U' && hf_frequency_hz == 438500000u && hf_bias_writes == 2);
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "数字功率") == 0 && strcmp(lines[16], "超低功率") == 0);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_BACK);
+    tap(KEY_BACK);
+    vTaskDelay(220);
+    CHECK(power_glyph == 'L' && hf_power == 0 && hf_bias_writes == 2);
     tap_front(FRONT_GREEN);
     CHECK(strcmp(lines[0], "设定呼叫目标") == 0);
     tap_front(FRONT_RED);
@@ -318,7 +391,7 @@ static void check_ui(void *argument)
     vTaskDelay(200);
     keys = KEY_PTT | KEY_BACK;
     vTaskDelay(250);
-    CHECK(strcmp(lines[0], "A DMR0004--") == 0 && strcmp(lines[49], "守候") == 0);
+    CHECK(strcmp(lines[0], "A DMR0004") == 0 && strcmp(lines[49], "守候") == 0);
     keys = 0;
     vTaskDelay(50);
     keys = KEY_PTT;
@@ -334,7 +407,7 @@ static void check_ui(void *argument)
     vTaskDelay(725);
     keys = 0;
     vTaskDelay(55);
-    CHECK(strstr(lines[49], "锁"));
+    CHECK(home_icons[LOCK_ICON][0] == 0x3c && home_icons[LOCK_ICON][4] == 0x7e);
     keys = KEY_UP;
     vTaskDelay(725);
     keys = 0;
@@ -445,12 +518,23 @@ static void check_ui(void *argument)
     vTaskDelay(220);
     CHECK(strstr(lines[0], "B DMR0004") && strcmp(lines[49], "守候") == 0);
     verify_dmr_call();
+    keys = KEY_STAR;
+    vTaskDelay(725);
+    keys = 0;
+    vTaskDelay(55);
+    CHECK(home_icons[LOCK_ICON][0] == 0x3c && strstr(lines[49], "00001234"));
+    keys = KEY_STAR;
+    vTaskDelay(725);
+    keys = 0;
+    vTaskDelay(55);
+    CHECK(home_icons[LOCK_ICON][0] == 0);
 
     /* The analog handoff still works when the module doesn't acknowledge 0x42. */
     unsigned boots_before_switch = power_ons;
     unsigned leaves_before_switch = leave_commands;
     drop_leave_ack = true;
     tap_front(FRONT_RED);
+    vTaskDelay(120);
     CHECK(strstr(lines[0], "A FM1024") && !dmr_audio && analog_route);
     tap_front(FRONT_RED);
     vTaskDelay(220);
@@ -575,12 +659,18 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     }
     if (bytes[1] == 0x82) {
         CHECK(size == HF6853_FRAME_OVERHEAD + 20u);
+        hf_power = bytes[8 + 17];
         hf_frequency_hz = (uint32_t)bytes[11] << 24 | (uint32_t)bytes[12] << 16 |
                           (uint32_t)bytes[13] << 8 | bytes[14];
         if (drop_next_profile_ack) {
             drop_next_profile_ack = false;
             return true;
         }
+    }
+    if (bytes[1] == HF6853_RUNTIME_PA_BIAS) {
+        CHECK(bytes[7] == 5 && hf_power == 0 && hf_frequency_hz == 438500000u);
+        CHECK(memcmp(bytes + 8, (const uint8_t[]){1, 1, 1, 1, 6}, 5) == 0);
+        ++hf_bias_writes;
     }
     reply(bytes[1], bytes[1] == 0x82 && reject_profile ? 1 : 0);
     return true;
@@ -743,6 +833,8 @@ void lcd_set_font_reader(LcdFontRead reader) { font_attached = reader != NULL; }
 void lcd_begin(void)
 {
     memset(lines, 0, sizeof lines);
+    memset(home_icons, 0, sizeof home_icons);
+    power_glyph = 0;
     large_frequency[0] = '\0';
     channel_title[0] = '\0';
 }
@@ -758,18 +850,40 @@ void lcd_present(void)
         frame_stalled = false;
     }
 }
-void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h) { (void)x; (void)y; (void)w; (void)h; }
+void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h)
+{
+    static const unsigned starts[][2] = {{2, 53}, {70, 4}, {78, 4}};
+    if (w != 1 || h != 1) {
+        return;
+    }
+    for (unsigned i = 0; i < sizeof starts / sizeof starts[0]; ++i) {
+        unsigned dx = x - starts[i][0];
+        unsigned dy = y - starts[i][1];
+        if (dx < 8 && dy < 8) {
+            home_icons[i][dy] |= (uint8_t)(0x80u >> dx);
+        }
+    }
+}
+void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
+{
+    CHECK(x == 1 && y == 1 && w == 9 && h == 13);
+}
 void lcd_highlight(unsigned y) { CHECK(y < 64); }
 
 void lcd_text(unsigned x, unsigned y, const char *label)
 {
+    if (x == 63 && y == 0) {
+        CHECK(strlen(label) == 1 && strchr("HLU", label[0]));
+        power_glyph = label[0];
+        return;
+    }
     CHECK(x < 128 && y < 64 && strlen(lines[y]) + strlen(label) < sizeof lines[y]);
     strcat(lines[y], label);
 }
 
 void lcd_frequency(unsigned x, unsigned y, const char *label)
 {
-    CHECK(x == 4 && y == 14 && strlen(label) < sizeof large_frequency);
+    CHECK(x == 4 && (y == 14 || y == 16) && strlen(label) < sizeof large_frequency);
     strcpy(large_frequency, label);
 }
 

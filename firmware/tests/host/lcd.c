@@ -107,6 +107,14 @@ int main(void)
     assert(panel[3][61] == 0x3f && panel[4][61] == 0xc0);
 
     lcd_begin();
+    lcd_invert_rect(126, 62, 4, 4);
+    lcd_present();
+    assert(panel[7][125] == 0 && panel[7][126] == 0x03 && panel[7][127] == 0x03);
+    lcd_invert_rect(127, 63, 1, 1);
+    lcd_present();
+    assert(panel[7][126] == 0x03 && panel[7][127] == 0x02);
+
+    lcd_begin();
     lcd_centered_text(16, 32, "\xd6\xd0\xd6\xd0\xd6\xd0\xd6\xd0\xd6\xd0\xd6\xd0\xd6\xd0\xd6\xd0");
     lcd_present();
     assert(panel[3][9] == 0x3f && panel[3][107] == 0x3f);

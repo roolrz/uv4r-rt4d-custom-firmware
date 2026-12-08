@@ -15,6 +15,7 @@ void lcd_text(unsigned x, unsigned y, const char *gbk);
 void lcd_centered_text(unsigned y, unsigned height, const char *gbk);
 void lcd_frequency(unsigned x, unsigned y, const char *digits);
 void lcd_rect(unsigned x, unsigned y, unsigned width, unsigned height);
+void lcd_invert_rect(unsigned x, unsigned y, unsigned width, unsigned height);
 void lcd_highlight(unsigned y);
 void lcd_present(void);
 
