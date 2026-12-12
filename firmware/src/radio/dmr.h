@@ -63,7 +63,6 @@ typedef struct {
     DmrStatus status;
     size_t step;
     uint32_t started;
-    uint32_t call_sequence;
     uint32_t tx_started;
     uint32_t last_quality_query;
     bool ptt_latched;

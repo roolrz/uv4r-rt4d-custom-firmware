@@ -37,8 +37,19 @@ typedef struct {
     uint8_t type;
 } Hf6853Call;
 
+/* Several notifications can arrive in one UART drain. RX is a level,
+ * while TX completion and failures must survive later notifications. */
+typedef struct {
+    bool tx_started;
+    bool tx_finished;
+    bool abort_tx;
+    bool repeater_failed;
+    bool uart_loss;
+} Hf6853Events;
+
 typedef struct {
     Hf6853Io io;
+    Hf6853Events events;
     Hf6853Stats stats;
     Hf6853Phase phase;
     uint32_t phase_start_ms;

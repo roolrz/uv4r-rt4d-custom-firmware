@@ -81,16 +81,25 @@ static void report_call(Hf6853 *modem, uint8_t event)
         modem->quality_valid = false;
         break;
     case HF_CALL_REPEATER_FAILED:
+        modem->events.repeater_failed = true;
+        /* fall through */
     case HF_CALL_RESET:
+        modem->events.abort_tx = true;
+        /* fall through */
     case HF_CALL_RX_END:
         modem->receiving_call = false;
         modem->quality_valid = false;
         modem->rx_slot = 0;
         break;
     case HF_CALL_TX_START:
+        modem->events.tx_started = true;
+        break;
     case HF_CALL_TX_END:
     case HF_CALL_TX_END_ALT:
+        modem->events.tx_finished = true;
+        break;
     case HF_CALL_STATE_75:
+        modem->events.abort_tx = true;
         break;
     default:
         return;
@@ -173,9 +182,12 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
         return;
     }
 
-    /* Only an empty module reply acknowledges the runtime bias command. */
-    bool command_reply = command != HF6853_RUNTIME_PA_BIAS ||
-                         (frame[HF_DIRECTION] == HF_DIRECTION_MODULE && length == 0);
+    /* FM100B 0x3557c uses the empty ACK builder for slot configuration.
+     * Its ten-byte slot report can arrive while that ACK is outstanding. */
+    bool command_reply = command != HF_CMD_SLOT || length != HF_SLOT_REPORT_SIZE;
+    if (command == HF6853_RUNTIME_PA_BIAS) {
+        command_reply = frame[HF_DIRECTION] == HF_DIRECTION_MODULE && length == 0;
+    }
     if (modem->pending && command == modem->expected_reply && status != HF_STATUS_UNSET && command_reply) {
         modem->reply_status = status;
         modem->pending = false;
@@ -235,6 +247,7 @@ void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
     modem->rx_slot = 0;
     modem->stats.startup_sent = false;
     modem->call = (Hf6853Call){0};
+    modem->events = (Hf6853Events){0};
 }
 
 void hf6853_discard_rx(Hf6853 *modem)

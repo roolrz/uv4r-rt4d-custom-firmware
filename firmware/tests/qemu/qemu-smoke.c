@@ -392,6 +392,53 @@ static void verify_dmr(void)
     configASSERT(dmr.status.phase == DMR_ERROR);
 }
 
+static void verify_dmr_bursts(void)
+{
+    Hf6853 modem = {.io = {mock_power, mock_write}, .phase = HF6853_LISTEN, .stats.startup_sent = true};
+    DmrRadio dmr = {.status.phase = DMR_UNKEYING};
+    DmrProfile profile = {0};
+    const uint8_t call[] = {2, 0, 0, 0, 0x91, 0, 0, 0x12, 0x34};
+    /* The radio task drains several frames before ticking the state machine. */
+    modem_event(&modem, 6, 0x6e, NULL, 0);
+    modem_event(&modem, 6, 0x60, call, sizeof call);
+    dmr_tick(&dmr, &modem, &profile, 10, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_LISTENING && dmr_audio && dmr.status.call.source == 0x1234);
+    modem_event(&modem, 6, 0x6f, NULL, 0);
+    modem_event(&modem, 6, 0x62, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 11, DMR_SELECTED, false, true);
+    configASSERT(!dmr_audio && dmr.status.call.state != HF_CALL_RX_START);
+    modem_event(&modem, 6, 0x60, call, sizeof call);
+    modem_event(&modem, 6, 0x62, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 12, DMR_SELECTED, false, true);
+    configASSERT(dmr_audio && dmr.status.call.state == HF_CALL_RX_START);
+
+    modem_event(&modem, 6, 0x6c, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 13, DMR_SELECTED, true, true);
+    dmr_tick(&dmr, &modem, &profile, 14, DMR_SELECTED, true, true);
+    configASSERT(!dmr_audio && dmr.status.phase == DMR_CONFIGURING && sent_frame[1] == 0x3e);
+    dmr_tick(&dmr, &modem, &profile, 35, DMR_SELECTED, false, true);
+    configASSERT(sent_frame[1] == 0x82);
+    modem_event(&modem, 0x82, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 36, DMR_SELECTED, false, true);
+    configASSERT(sent_frame[1] == 0x62);
+    modem_event(&modem, 0x62, 0, (uint8_t[10]){[9] = 2}, 10);
+    configASSERT(modem.pending && modem.rx_slot == 2);
+    modem_event(&modem, 0x62, 0, NULL, 0);
+    configASSERT(!modem.pending);
+
+    dmr.status.phase = DMR_KEYING;
+    modem_event(&modem, 6, 0x61, NULL, 0);
+    modem_event(&modem, 6, 0x6f, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 37, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX);
+    modem_event(&modem, 6, 0x6c, NULL, 0);
+    modem_event(&modem, 6, 0x62, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 38, DMR_SELECTED, true, true);
+    configASSERT(modem.phase == HF6853_POWER_OFF && !dmr_audio);
+    dmr_tick(&dmr, &modem, &profile, 39, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_STARTING && sent_frame[1] == 0x62);
+}
+
 static void verify_dmr_runtime_bias(void)
 {
     DmrProfile profile = {.channel = {.rx_10hz = 43850000, .tx_10hz = 43050000},
@@ -459,6 +506,7 @@ static void verify(void *argument)
     verify_fm_rx();
     verify_fm_tx();
     verify_dmr();
+    verify_dmr_bursts();
     verify_dmr_runtime_bias();
     finish(0);
     for (;;) {

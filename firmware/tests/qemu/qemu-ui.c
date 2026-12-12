@@ -39,6 +39,7 @@ static bool reply_to_hf;
 static bool powered;
 static bool reject_profile;
 static bool drop_next_profile_ack;
+static volatile uint32_t hf_losses;
 static bool drop_leave_ack;
 static bool dmr_audio;
 static bool analog_route;
@@ -563,6 +564,17 @@ static void check_ui(void *argument)
     CHECK(power_ons == boots_before_switch && leave_commands == leaves_before_switch);
     verify_dmr_call();
 
+    /* Losing a call-end frame must not leave the speaker stuck open. */
+    ++hf_losses;
+    vTaskDelay(220);
+    CHECK(!dmr_audio && led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(power_ons == boots_before_switch && hf_frequency_hz == 438500000u);
+    verify_dmr_call();
+    queue_hf_reply(6, 0x6c, NULL, 0);
+    vTaskDelay(220);
+    CHECK(!dmr_audio && power_ons == boots_before_switch && radio_read_status().dmr.phase == DMR_LISTENING);
+    verify_dmr_call();
+
     tap_front(FRONT_RED);
     vTaskDelay(220);
     drop_next_profile_ack = true;
@@ -621,7 +633,7 @@ void board_dmr_speaker(bool enabled) { dmr_audio = enabled; }
 void board_speaker_mute(bool muted) { (void)muted; }
 void board_hf_prepare(void) {}
 void board_hf_flush(void) { reply_at = reply_size; }
-uint32_t board_hf_dropped(void) { return 0; }
+uint32_t board_hf_dropped(void) { return hf_losses; }
 
 static void reply(uint8_t command, uint8_t status)
 {

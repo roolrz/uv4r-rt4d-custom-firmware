@@ -347,23 +347,45 @@ static void key_transmitter(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *prof
     dmr->status.phase = DMR_KEYING;
 }
 
+static void sync_receive(DmrRadio *dmr, const Hf6853 *modem, uint32_t now)
+{
+    bool was_receiving = dmr->status.call.state == HF_CALL_RX_START;
+    if (modem->receiving_call) {
+        if (!was_receiving || dmr->status.call.sequence != modem->call.sequence) {
+            dmr->status.call = modem->call;
+            dmr->status.call.state = HF_CALL_RX_START;
+            dmr->last_quality_query = now - 500u;
+        }
+    } else if (was_receiving) {
+        dmr->status.call = (Hf6853Call){0};
+    }
+    if (was_receiving != modem->receiving_call) {
+        board_dmr_speaker(modem->receiving_call);
+    }
+}
+
 void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
               DmrSelection selection, bool ptt, bool tx_allowed)
 {
     bool enabled = selection == DMR_SELECTED;
     uint32_t elapsed = now - dmr->started;
-    bool event = dmr->call_sequence != modem->call.sequence;
-    if (event) {
-        dmr->call_sequence = modem->call.sequence;
-    }
-    uint8_t call_event = event ? modem->call.state : 0;
-    bool tx_finished = call_event == HF_CALL_TX_END || call_event == HF_CALL_TX_END_ALT;
-    if (call_event == HF_CALL_REPEATER_FAILED && ((enabled && dmr->status.phase == DMR_LISTENING) ||
-        (dmr->status.phase >= DMR_KEYING && dmr->status.phase <= DMR_UNKEYING))) {
-        fail(dmr, modem, now);
+    Hf6853Events events = modem->events;
+    modem->events = (Hf6853Events){0};
+    bool tx_active = dmr->status.phase >= DMR_KEYING && dmr->status.phase <= DMR_UNKEYING;
+    if (events.repeater_failed && (tx_active || dmr->status.phase == DMR_TX_BIAS)) {
+        /* During TX or a pending bias change, power down before retrying. */
+        board_dmr_speaker(false);
+        hf6853_recover(modem, now);
+        dmr->status = (DmrStatus){.phase = DMR_IDLE};
         return;
     }
-    if (tx_finished && dmr->status.phase >= DMR_KEYING && dmr->status.phase <= DMR_UNKEYING) {
+    if (enabled && dmr->status.phase == DMR_LISTENING && (events.repeater_failed || events.uart_loss)) {
+        /* Stock 0x0801E04C reloads the channel after a repeater failure.
+         * A UART overrun can also discard the only RX-end notification. */
+        deselect(dmr, modem, DMR_RESELECT, now);
+        return;
+    }
+    if (events.tx_finished && tx_active) {
         dmr->status = (DmrStatus){.phase = DMR_LISTENING};
         dmr->ptt_latched = ptt || board_ptt_pressed();
     }
@@ -409,6 +431,9 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         if (settle ? elapsed < 20u : modem->pending && elapsed < (optional ? 10u : 100u)) {
             break;
         }
+        if (!settle && !optional && modem->pending) {
+            ++modem->stats.timeouts;
+        }
         if (!enabled) {
             deselect(dmr, modem, selection, now);
         } else if (!settle && !optional && modem->pending && !dmr->config_retried) {
@@ -422,11 +447,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         } else if (++dmr->step == (profile->ultra_low && profile->tx_permitted ? STEP_DONE : STEP_BIAS)) {
             dmr->status.phase = DMR_LISTENING;
             dmr->ptt_latched = ptt || board_ptt_pressed();
-            if (modem->receiving_call) {
-                dmr->status.call = modem->call;
-                dmr->status.call.state = HF_CALL_RX_START;
-                board_dmr_speaker(true);
-            }
+            sync_receive(dmr, modem, now);
         } else {
             if (settle) {
                 /* Drop events from the previous channel before sending the new frequencies. */
@@ -455,13 +476,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             deselect(dmr, modem, selection, now);
             break;
         }
-        if (call_event == HF_CALL_RX_START || call_event == HF_CALL_RX_END || call_event == HF_CALL_RESET) {
-            dmr->status.call = modem->call;
-            board_dmr_speaker(modem->call.state == HF_CALL_RX_START);
-            if (call_event == HF_CALL_RX_START) {
-                dmr->last_quality_query = now - 500u;
-            }
-        }
+        sync_receive(dmr, modem, now);
         if (dmr->status.phase == DMR_TX_BIAS) {
             if (modem->pending && elapsed < BIAS_REPLY_MS) {
                 break;
@@ -510,23 +525,22 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     case DMR_KEYING:
-        if (!ptt || !enabled || !tx_allowed || elapsed >= 1000u) {
+        if (!ptt || !enabled || !tx_allowed || events.abort_tx || elapsed >= 1000u) {
             unkey(dmr, modem, profile, now);
-        } else if (call_event == HF_CALL_TX_START) {
+        } else if (events.tx_started) {
             dmr->status.phase = DMR_TX;
-        } else if (call_event == HF_CALL_RESET || call_event == HF_CALL_STATE_75) {
-            unkey(dmr, modem, profile, now);
         }
         break;
     case DMR_TX:
         if (!ptt || !enabled || !tx_allowed ||
             (profile->channel.tx_limit_ms && now - dmr->tx_started >= profile->channel.tx_limit_ms) ||
-            call_event == HF_CALL_RESET || call_event == HF_CALL_STATE_75) {
+            events.abort_tx) {
             unkey(dmr, modem, profile, now);
         }
         break;
     case DMR_UNKEYING:
         if (elapsed >= 200u) {
+            ++modem->stats.timeouts;
             fail(dmr, modem, now);
         }
         break;

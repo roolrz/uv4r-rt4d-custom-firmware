@@ -44,6 +44,7 @@ static void task_radio(void *argument)
         if (losses != dropped) {
             board_hf_flush();
             hf6853_discard_rx(&modem);
+            modem.events.uart_loss = true;
             dropped = losses;
         }
         uint8_t byte;
