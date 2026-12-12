@@ -3,3 +3,13 @@
 .DS_Store
 __pycache__/
 *.py[cod]
+
+# Keep vendor images, extracted firmware and disassembly private.
+/hf685x/*.bin
+/hf685x/*.exe
+/hf685x/*.elf
+/hf685x/*.asm
+/hf685x/*.il
+/hf685x/*.log
+
+/hf685x/build/
