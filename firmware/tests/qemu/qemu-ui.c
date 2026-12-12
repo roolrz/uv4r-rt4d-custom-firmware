@@ -2,6 +2,7 @@
 #include "codeplug.h"
 #include "dmr.h"
 #include "fm.h"
+#include "hf_trace.h"
 #include "keypad.h"
 #include "lcd.h"
 #include "sms.h"
@@ -30,10 +31,10 @@ static bool cps_active;
 static bool swd_pins;
 static bool debugger_attached;
 static const char *serial_input;
-static char serial_output[256];
+static char serial_output[1024];
 static uint32_t serial_losses;
 static uint8_t written_channel[STOCK_RECORD_SIZE];
-static uint8_t hf_reply[HF6853_FRAME_OVERHEAD + 9];
+static uint8_t hf_reply[HF6853_FRAME_OVERHEAD + 162];
 static size_t reply_at, reply_size;
 static bool reply_to_hf;
 static bool powered;
@@ -504,6 +505,54 @@ static void check_ui(void *argument)
     CHECK(stock_channel_decode(&saved, written_channel) && saved.rx_10hz == 14652000u &&
           saved.tx_10hz == 14652000u);
     command("codeplug record 1024\r", "OK DATA=40");
+    command("hf version\r", "ERR HF offline");
+    command("hf on\r", "ERR select a DMR");
+    command("channel select 4\r", "OK channel selected");
+    command("hf clear\r", "OK trace cleared");
+    command("hf on\r", "OK HF live RX only");
+    vTaskDelay(160);
+    CHECK(cps_active && radio_read_status().dmr.phase == DMR_LISTENING && hf_frequency_hz == 438500000u);
+    command("status\r", "RF=LIVE-RX");
+    command("hf trace\r", "TX 683E");
+    CHECK(strstr(serial_output, "RX 6882") && strstr(serial_output, "OK LOST=0"));
+    command("hf clear\r", "OK trace cleared");
+    command("hf version\r", "OK queued");
+    command("hf quality\r", "OK queued");
+    command("hf trace\r", "TX 6825010195C800010110");
+    CHECK(strstr(serial_output, "RX 6825") && strstr(serial_output, "TX 6805"));
+    command("channel select 43\r", "OK channel selected");
+    vTaskDelay(150);
+    CHECK(hf_frequency_hz == 145500000u && radio_read_status().dmr.phase == DMR_LISTENING);
+    command("hf clear\r", "OK trace cleared");
+    command("hf restart\r", "OK queued");
+    command("hf quality\r", "ERR HF offline or busy");
+    vTaskDelay(1300);
+    CHECK(cps_active && radio_read_status().dmr.phase == DMR_LISTENING);
+    command("hf trace\r", "RX 681A");
+    command("hf trace\r", "TX 6849010185B30002010010");
+    command("hf stats\r", "OK VER=");
+    command("hf uart\r", "OK ORE=0 FE=0 NE=0 PE=0 FULL=0 PEAK=13");
+    command("hf clear\r", "OK trace cleared");
+    static const uint8_t voice[162] = {[0] = 2, [160] = 0xab, [161] = 0xff};
+    queue_hf_reply(0x29, 0, voice, sizeof voice);
+    vTaskDelay(10);
+    command("hf trace\r", "RX 6829");
+    CHECK(strstr(serial_output, "ABFF10\r\nOK LOST=0"));
+    for (unsigned i = 0; i < 260; ++i) {
+        queue_hf_reply(0x05, 0, (uint8_t[]){41}, 1);
+        vTaskDelay(2);
+    }
+    CHECK(hf_trace_losses() > 0);
+    command("hf trace\r", "RX 6805");
+    command("hf clear\r", "OK trace cleared");
+    command("hf trace\r", "OK LOST=0");
+    CHECK(!strstr(serial_output, "RX 6805"));
+    start_dmr_call();
+    vTaskDelay(30);
+    CHECK(dmr_audio);
+    command("hf off\r", "OK HF live off");
+    vTaskDelay(80);
+    CHECK(!dmr_audio && radio_read_status().dmr.phase == DMR_IDLE);
     command("channel select 1024\r", "OK channel selected");
     command("exit\r", "OK bye");
     CHECK(!cps_active && strcmp(lines[0], "工具") == 0);
@@ -565,8 +614,11 @@ static void check_ui(void *argument)
     verify_dmr_call();
 
     /* Losing a call-end frame must not leave the speaker stuck open. */
+    uint32_t bad_before_loss = radio_read_status().hf_stats.invalid_frames;
     ++hf_losses;
     vTaskDelay(220);
+    CHECK(radio_read_status().hf_stats.invalid_frames == bad_before_loss);
+    CHECK(radio_read_status().hf_dropped == hf_losses);
     CHECK(!dmr_audio && led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_LISTENING);
     CHECK(power_ons == boots_before_switch && hf_frequency_hz == 438500000u);
     verify_dmr_call();
@@ -633,6 +685,10 @@ void board_dmr_speaker(bool enabled) { dmr_audio = enabled; }
 void board_speaker_mute(bool muted) { (void)muted; }
 void board_hf_prepare(void) {}
 void board_hf_flush(void) { reply_at = reply_size; }
+BoardHfUartStats board_hf_uart_stats(void)
+{
+    return (BoardHfUartStats){.overrun = hf_losses, .peak = 13};
+}
 uint32_t board_hf_dropped(void) { return hf_losses; }
 
 static void reply(uint8_t command, uint8_t status)

@@ -168,6 +168,9 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
     uint8_t command = frame[HF_COMMAND];
     uint8_t status = frame[HF_STATUS];
     ++modem->stats.valid_frames;
+    if (modem->on_frame) {
+        modem->on_frame(frame, HF6853_FRAME_OVERHEAD + length);
+    }
     if (command == HF_CMD_READY) {
         modem->ready = status == HF_STATUS_OK;
     }
@@ -220,15 +223,25 @@ bool hf6853_command(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_
     return true;
 }
 
-void hf6853_query_quality(Hf6853 *modem)
+/* Queries never replace the state machine's outstanding command. */
+static void query(Hf6853 *modem, uint8_t command, uint8_t selector)
 {
-    /* Stock 0x08006C64 requests quality with command 05 and payload 02. */
     uint8_t frame[HF6853_FRAME_OVERHEAD + 1];
-    size_t size = hf6853_make_frame(frame, sizeof frame, HF_CMD_QUALITY, HF_DIRECTION_HOST,
-                                     HF_REQUEST, (uint8_t[]){HF_QUALITY_SELECTOR}, 1);
+    size_t size = hf6853_make_frame(frame, sizeof frame, command, HF_DIRECTION_HOST,
+                                    HF_REQUEST, &selector, 1);
     if (!modem->io.write(frame, size)) {
         ++modem->stats.write_errors;
     }
+}
+
+void hf6853_query_quality(Hf6853 *modem)
+{
+    query(modem, HF_CMD_QUALITY, HF_QUALITY_SELECTOR);
+}
+
+void hf6853_query_version(Hf6853 *modem)
+{
+    query(modem, HF_CMD_VERSION, boot_commands[0].payload[0]);
 }
 
 void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
@@ -252,8 +265,8 @@ void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
 
 void hf6853_discard_rx(Hf6853 *modem)
 {
+    /* A transport reset alone says nothing about frame validity. */
     modem->rx_count = 0;
-    ++modem->stats.invalid_frames;
 }
 
 void hf6853_receive(Hf6853 *modem, uint8_t byte, uint32_t now_ms)
@@ -262,6 +275,7 @@ void hf6853_receive(Hf6853 *modem, uint8_t byte, uint32_t now_ms)
         return;
     }
     if (modem->rx_count && now_ms - modem->last_rx_ms >= RX_GAP_MS) {
+        ++modem->stats.invalid_frames;
         hf6853_discard_rx(modem);
     }
     modem->last_rx_ms = now_ms;

@@ -31,6 +31,10 @@ NAK = b"\xff"
 HANDSHAKE_RESTARTS = 8
 
 
+class InitialHandshakeFailure(RuntimeError):
+    """No CONNECT has been acknowledged on this port."""
+
+
 class UnexpectedReply(RuntimeError):
     def __init__(self, label, reply):
         self.reply = reply
@@ -100,6 +104,7 @@ def exchange(reader, frame, label, reply_timeout):
 def handshake(reader, pause=time.sleep, report=print):
     acknowledged = 0
     restarts = 0
+    saw_ack = False
     try:
         # Let bytes already in flight when the port was opened reach the input queue.
         pause(0.05)
@@ -112,20 +117,38 @@ def handshake(reader, pause=time.sleep, report=print):
                 if error.reply != NAK:
                     raise
                 if restarts >= HANDSHAKE_RESTARTS:
-                    raise RuntimeError(f"{error} after {restarts} handshake restarts") from error
+                    raise InitialHandshakeFailure(f"{error} after {restarts} handshake restarts") from error
                 # The stock connect handler resets its frame counter without touching Flash.
                 restarts += 1
                 report(f"{error}. Restarting handshake ({restarts}/{HANDSHAKE_RESTARTS}).")
                 pause(0.15)
                 acknowledged = 0
             else:
+                saw_ack = True
                 acknowledged += 1
                 pause(0.05)
     except (RuntimeError, OSError) as error:
-        raise RuntimeError(
+        retryable = not saw_ack and (isinstance(error, InitialHandshakeFailure) or
+                                     isinstance(error.__cause__, TimeoutError))
+        failure = InitialHandshakeFailure if retryable else RuntimeError
+        raise failure(
             f"{error}. No erase command was sent. Release PTT after entering upgrade mode and check the serial port."
         ) from error
     report("PTT handshake acknowledged 3/3")
+
+
+def run_ptt(port, payload=None, report=print, pause=time.sleep):
+    for attempt in range(2):
+        with open_serial(port) as reader:
+            try:
+                if payload is None:
+                    return handshake(reader, pause=pause, report=report)
+                return install(reader, payload, pause=pause, report=report)
+            except InitialHandshakeFailure as error:
+                if attempt:
+                    raise
+                report(f"{error} Closing and reopening {port} once.")
+        pause(0.5)
 
 
 def install(reader, payload, pause=time.sleep, report=print):
@@ -164,8 +187,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.command == "probe":
-        with open_serial(args.port) as reader:
-            handshake(reader, report=progress)
+        run_ptt(args.port, report=progress)
         return
 
     package = args.build / PACKAGE_NAME
@@ -178,8 +200,7 @@ def main(argv=None):
     progress(f"{package.resolve()}  {len(payload):,} bytes  SHA-256 {sha256(payload).hexdigest()}")
     if args.command == "flash":
         verify_spi_backup()
-        with open_serial(args.port) as reader:
-            install(reader, payload, report=progress)
+        run_ptt(args.port, payload, report=progress)
         progress("Transfer complete. Release PTT and power on normally to verify startup.")
 
 

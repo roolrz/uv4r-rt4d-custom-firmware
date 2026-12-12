@@ -12,7 +12,6 @@ import struct
 import sys
 import termios
 import time
-import tty
 import zlib
 
 from firmware_image import APP_BASE, FACTORY_HEX, FLASH_BASE, read_image
@@ -158,11 +157,14 @@ def open_serial(port):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         original = termios.tcgetattr(fd)
-        tty.setraw(fd)
-        serial = termios.tcgetattr(fd)
-        serial[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
-        serial[4] = serial[5] = termios.B115200
-        termios.tcsetattr(fd, termios.TCSANOW, serial)
+        # Apply binary 115200 8N1 in one change, without inheriting flow
+        # control or pending line discipline flags from the previous session.
+        control = original[6].copy()
+        control[termios.VMIN] = 1
+        control[termios.VTIME] = 0
+        flags = termios.CS8 | termios.CREAD | termios.CLOCAL
+        serial = [0, 0, flags, 0, termios.B115200, termios.B115200, control]
+        termios.tcsetattr(fd, termios.TCSAFLUSH, serial)
         try:
             yield Reader(fd, fd, lambda: termios.tcflush(fd, termios.TCIFLUSH))
         finally:

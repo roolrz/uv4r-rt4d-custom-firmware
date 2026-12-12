@@ -93,6 +93,34 @@ python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2010 -c 'swd on' -
 
 设备端命令按行处理，接受 CR、LF、CRLF 以及退格，最长 79 字节。`channel store` 沿用 `0x4000` 开始的原厂 48 字节记录和 1–1024 的槽号，仅编程空槽并最后提交模式字节。原 CPS 入口继续使用独立的服务页面。
 
+### HF6853 实时调测
+
+开机即记录主控与数字模块之间的完整帧。进入「工具 → 串口调试」后默认暂停射频，可以先读取开机记录。选好数字信道后用 `hf on` 恢复数字接收。USART6 RX 与 PTT 共用 PA12，整个调试页面禁发。串口断开后电台仍在调试页面，可重新连接或按返回键退出。
+
+先在电脑运行以下命令，再打开调试页面。示例假设槽号 4 是有效数字信道，端口和槽号按实际情况替换。
+
+```sh
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 -c 'channel select 4' -c 'hf on' --watch 15
+```
+
+页面已打开时用 `--attach` 重连。等待 `status` 显示 `RF=LISTENING` 或 `RF=RECEIVING` 后，可以只抓一次模块重启过程。
+
+```sh
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach -c status -c 'hf stats'
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach -c 'hf clear' -c 'hf restart' --watch 12
+```
+
+| 命令 | 行为 |
+|---|---|
+| `hf on` / `hf off` | 启用数字接收或暂停接收。运行时用 `channel select N` 切换数字信道，选择模拟信道或 VFO 自动停止实时模式。 |
+| `hf version` / `hf quality` | 请射频任务发送版本或质量查询。 |
+| `hf restart` | 重启数字模块，重放开机序列和当前数字信道配置。可从数字错误状态重试。 |
+| `hf stats` | 最近收到的版本、有效帧、坏帧、超时、写失败、模块串口丢弃事件和跟踪覆盖计数。主动清队列不计入 `BAD`，残帧超时仍计入。 |
+| `hf uart` | USART3 开机累计值。`ORE` 为硬件接收溢出，`FE` 为帧格式错误，`NE` 为噪声，`PE` 为奇偶校验错误，`FULL` 为软件队列满，`PEAK` 为队列峰值字节数（容量 1024）。一次丢弃可能同时触发多个硬件标志。 |
+| `hf trace` / `hf clear` | 每次取走最早的至多 8 帧，或清空记录并重置覆盖计数。 |
+
+`OK queued` 表示射频任务已接单。模块的实际响应通过 `hf trace` 或 `--watch 秒数` 查看，0 表示持续轮询到 Ctrl-C。原始记录格式为 `HF 毫秒 TX|RX 完整十六进制帧`，每批以 `OK LOST=N` 结束。时间取自开机后的系统 tick，TX 表示主控写完帧，RX 表示主控收到并校验通过。帧内第 4 字节在请求、回复和事件中的含义不同。4 KiB 环形缓冲满时覆盖最旧的完整记录，LOST 统计覆盖帧数，DROP 统计模块串口丢字节数。抓取结果只保存在 RAM，需归档时可重定向电脑端输出。
+
 ## 短信存储范围
 
 草稿保留 `0xD7000–0xDDFFF` 的 112 个原格式槽。达到上限时显示 `DRAFTS FULL`。预设删除只擦写 `0xD6000–0xD6FFF`，并保持其余预设的顺序。已被旧固件写进收件箱区域的草稿留在原地址，需根据实际 NOR 数据判断是否可恢复。
@@ -177,7 +205,7 @@ FreeRTOS Kernel 按 MIT 许可证提供。AT32 SDK 附有 Clear BSD 许可证，
 
 这台 Mac 会为同一只 PL2303 枚举两个端口。此前实机升级使用 Apple 驱动的 `/dev/cu.usbserial-2010`。厂商驱动对应的 `/dev/cu.PL2303-USBtoUART2010` 曾持续重复接收字节。
 
-握手失败时，可先用 `python3 -B firmware/tools/flash.py probe --port /dev/cu.usbserial-2010` 检查。`probe` 只发送连接帧。打开串口后先等待 50 ms，每帧连接请求发送前清空串口接收队列。收到 `ff` 后等待 150 ms 并从第一帧重新握手，最多重启八次。超时或收到其他字节时中止。串口空闲时若反复收到 `ff 00`，先确认 PTT 已松开，再检查编程线、端口和接口接触。
+握手失败时，可先用 `python3 -B firmware/tools/flash.py probe --port /dev/cu.usbserial-2010` 检查。`probe` 只发送连接帧。打开串口后先等待 50 ms，每帧连接请求发送前清空串口接收队列。收到 `ff` 后等待 150 ms 并从第一帧重新握手，最多重启八次。如果从未收到 ACK，首次握手超时或连续收到 `ff` 耗尽重试次数后，`probe` 和 `flash` 都会关闭原端口，等待 500 ms 后重开一次。收到过 ACK 或遇到其他异常字节时不会自动重开。擦除和写入失败时立即停止。串口空闲时若反复收到 `ff 00`，先确认 PTT 已松开，再检查编程线、端口和接口接触。
 
 `flash` 先核对现有升级包与当前构建、原厂镜像和 SPI NOR 备份清单，再以 115200 baud、8N1 打开串口。连续三帧握手收到确认后，Bootloader 擦除固定的主控应用区 `0x08002800–0x0803FFFF`。这个协议要求按顺序发送 246 个 1 KiB 写块，即使只有少数块有变化。擦除和每个写块收到 `0x06` 后直接发送下一帧，发生错误立即中止。电台 Bootloader、AT32 启动存储器以及外置 SPI NOR 都在这条擦写路径之外。
 

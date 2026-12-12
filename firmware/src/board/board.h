@@ -44,6 +44,11 @@ void board_hf_prepare(void);
 void board_hf_power(bool enabled);
 bool board_hf_write(const uint8_t *bytes, size_t size);
 bool board_hf_read(uint8_t *byte);
+typedef struct {
+    uint32_t overrun, framing, noise, parity, full, peak;
+} BoardHfUartStats;
+
+BoardHfUartStats board_hf_uart_stats(void);
 uint32_t board_hf_dropped(void);
 void board_hf_flush(void);
 bool board_status_write(const uint8_t *bytes, size_t size);

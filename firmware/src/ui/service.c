@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "hf_trace.h"
 #include "task.h"
 
 #include <string.h>
@@ -171,23 +172,134 @@ static void console_channel_error(ChannelResult result)
     console_write(messages[result]);
 }
 
-ConsoleResult console_command(char *line, RadioView *view, const FmStatus *fm, const DmrStatus *dmr)
+static void hf_trace_dump(void)
+{
+    static HfTraceFrame frame;
+    /* Bound each reply even if the modem streams continuously. */
+    for (unsigned i = 0; i < 8 && hf_trace_read(&frame); ++i) {
+        Line line = {0};
+        line_text(&line, "HF ");
+        line_number(&line, frame.ms);
+        line_text(&line, frame.outgoing ? " TX " : " RX ");
+        for (unsigned j = 0; j < frame.size; ++j) {
+            if (line.length + 4 >= sizeof line.text) {
+                console_write(line.text);
+                line.length = 0;
+            }
+            line_hex(&line, frame.bytes[j]);
+        }
+        line_text(&line, "\r\n");
+        console_write(line.text);
+    }
+    Line end = {0};
+    line_text(&end, "OK LOST=");
+    line_number(&end, hf_trace_losses());
+    line_text(&end, "\r\n");
+    console_write(end.text);
+}
+
+static void hf_stats(void)
+{
+    RadioStatus radio = radio_read_status();
+    const Hf6853Stats *stats = &radio.hf_stats;
+    Line line = {0};
+    line_text(&line, "OK VER=");
+    if (stats->version_received) {
+        for (unsigned i = 0; i < sizeof stats->version; ++i) {
+            line_hex(&line, stats->version[i]);
+        }
+    } else {
+        line_text(&line, "NA");
+    }
+    line_text(&line, " RX=");
+    line_number(&line, stats->valid_frames);
+    line_text(&line, " BAD=");
+    line_number(&line, stats->invalid_frames);
+    line_text(&line, " TIMEOUT=");
+    line_number(&line, stats->timeouts);
+    line_text(&line, " WRITE_ERR=");
+    line_number(&line, stats->write_errors);
+    line_text(&line, " DROP=");
+    line_number(&line, radio.hf_dropped);
+    line_text(&line, " LOST=");
+    line_number(&line, hf_trace_losses());
+    line_text(&line, "\r\n");
+    console_write(line.text);
+}
+
+static void hf_command(Console *console, const RadioView *view, const char *op)
+{
+    if (!strcmp(op, "trace")) {
+        hf_trace_dump();
+    } else if (!strcmp(op, "clear")) {
+        hf_trace_clear();
+        console_write("OK trace cleared\r\n");
+    } else if (!strcmp(op, "uart")) {
+        BoardHfUartStats uart = board_hf_uart_stats();
+        Line line = {0};
+        line_text(&line, "OK ORE=");
+        line_number(&line, uart.overrun);
+        line_text(&line, " FE=");
+        line_number(&line, uart.framing);
+        line_text(&line, " NE=");
+        line_number(&line, uart.noise);
+        line_text(&line, " PE=");
+        line_number(&line, uart.parity);
+        line_text(&line, " FULL=");
+        line_number(&line, uart.full);
+        line_text(&line, " PEAK=");
+        line_number(&line, uart.peak);
+        line_text(&line, "\r\n");
+        console_write(line.text);
+    } else if (!strcmp(op, "stats")) {
+        hf_stats();
+    } else if (!strcmp(op, "off")) {
+        console->hf_live = false;
+        console_write("OK HF live off\r\n");
+    } else if (!strcmp(op, "on")) {
+        if (view->mode != RADIO_MEMORY_DMR) {
+            console_write("ERR select a DMR channel first\r\n");
+            return;
+        }
+        console->hf_live = true;
+        console_write("OK HF live RX only\r\n");
+    } else {
+        HfControl action;
+        if (!strcmp(op, "version")) {
+            action = HF_VERSION;
+        } else if (!strcmp(op, "quality")) {
+            action = HF_QUALITY;
+        } else if (!strcmp(op, "restart")) {
+            action = HF_RESTART;
+        } else {
+            console_write("ERR unknown hf command\r\n");
+            return;
+        }
+        console_write(console->hf_live && radio_hf_control(action) ?
+                      "OK queued\r\n" : "ERR HF offline or busy\r\n");
+    }
+}
+
+ConsoleResult console_command(Console *console, RadioView *view, const FmStatus *fm, const DmrStatus *dmr)
 {
     char *args[3];
-    size_t count = console_split(line, args, sizeof args / sizeof args[0]);
+    size_t count = console_split(console->line, args, sizeof args / sizeof args[0]);
     if (!count) {
         return CONSOLE_CONTINUE;
     }
     if (count == 1 && !strcmp(args[0], "help")) {
-        console_write("help | status | swd [status|on|off] | exit\r\n"
+        console_write("hf on|off|stats|uart|trace|clear|version|quality|restart\r\n"
+                      "help | status | swd [status|on|off] | exit\r\n"
                       "vfo set <MHz> | channel show|select|store <1-1024>\r\n"
                       "codeplug info | codeplug record <1-1024>\r\n");
+    } else if (count == 2 && !strcmp(args[0], "hf")) {
+        hf_command(console, view, args[1]);
     } else if (count == 1 && !strcmp(args[0], "status")) {
         const FmSettings *settings = fm_settings(view);
         const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(dmr) : fm_state(settings, fm);
         write_radio_status(view, settings, fm, rf, SERIAL_CONSOLE, 0);
         Line reply = {0};
-        line_text(&reply, "OK RF=SERVICE-OFF UART_DROP=");
+        line_text(&reply, console->hf_live ? "OK RF=LIVE-RX UART_DROP=" : "OK RF=SERVICE-OFF UART_DROP=");
         line_number(&reply, board_service_rx_dropped());
         line_text(&reply, "\r\n");
         console_write(reply.text);
@@ -214,6 +326,7 @@ ConsoleResult console_command(char *line, RadioView *view, const FmStatus *fm, c
     } else if (count == 3 && !strcmp(args[0], "vfo") && !strcmp(args[1], "set")) {
         uint32_t frequency;
         if (console_frequency(args[2], &frequency)) {
+            console->hf_live = false;
             view->mode = RADIO_VFO;
             view->zone_active = false;
             view->vfo.scan = false;
@@ -249,6 +362,9 @@ ConsoleResult console_command(char *line, RadioView *view, const FmStatus *fm, c
             if (result == CHANNEL_READY) {
                 if (view->zone_active && channel_index(channel_list(view), slot - 1u) == view->zone.count) {
                     view->zone_active = false;
+                }
+                if (view->mode != RADIO_MEMORY_DMR) {
+                    console->hf_live = false;
                 }
                 view->memory_scan = false;
                 console_write("OK channel selected\r\n");

@@ -169,7 +169,7 @@ void draw_home(const RadioView *view, const HomeViewState *state);
 void draw_menu(unsigned cursor, RadioMode mode);
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice);
 void draw_store_channel(const char *entry, const char *notice);
-void draw_serial_console(bool ready);
+void draw_serial_console(bool ready, bool live);
 void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const char *notice);
 void draw_zones(unsigned cursor, const char *notice);
 void draw_details(RadioView *view);
@@ -200,7 +200,7 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
                                const char *rf, Screen screen, uint32_t keys);
 void console_write(const char *text);
 bool console_input_ready(Console *console, uint32_t *previous_losses);
-ConsoleResult console_command(char *line, RadioView *view, const FmStatus *fm, const DmrStatus *dmr);
+ConsoleResult console_command(Console *console, RadioView *view, const FmStatus *fm, const DmrStatus *dmr);
 const char *fm_state(const FmSettings *settings, const FmStatus *status);
 const char *dmr_state(const DmrStatus *status);
 

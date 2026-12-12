@@ -49,6 +49,7 @@ typedef struct {
 
 typedef struct {
     Hf6853Io io;
+    void (*on_frame)(const uint8_t *frame, size_t size);
     Hf6853Events events;
     Hf6853Stats stats;
     Hf6853Phase phase;
@@ -83,6 +84,7 @@ typedef enum { HF_COMPUTE_SUM, HF_ZERO_SUM } HfChecksumMode;
 bool hf6853_command(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_t *payload,
                     size_t length, HfChecksumMode checksum_mode);
 void hf6853_query_quality(Hf6853 *modem);
+void hf6853_query_version(Hf6853 *modem);
 void hf6853_recover(Hf6853 *modem, uint32_t now_ms);
 
 #endif

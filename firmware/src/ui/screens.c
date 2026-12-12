@@ -107,11 +107,11 @@ void draw_store_channel(const char *entry, const char *notice)
     lcd_text(2, 49, notice ? notice : LABEL("确认保存 返回取消", "OK save BACK undo"));
 }
 
-void draw_serial_console(bool ready)
+void draw_serial_console(bool ready, bool live)
 {
     lcd_text(2, 0, LABEL("串口调试", "Serial console"));
     lcd_text(2, 16, ready ? "115200 8N1" : LABEL("等待射频停止", "Waiting for radio"));
-    lcd_text(2, 32, LABEL("输入 help", "Type help"));
+    lcd_text(2, 32, live ? LABEL("数字接收中", "DMR RX only") : LABEL("输入 help", "Type help"));
     lcd_text(2, 49, LABEL("返回键退出", "BACK to exit"));
 }
 

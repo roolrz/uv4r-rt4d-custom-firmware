@@ -1,3 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+import os
+import pty
+import select
+import termios
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -142,3 +148,61 @@ class PttTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "differs from the verified build"):
                     ptt.main(["--build", scratch, "flash", "--port", "/unused"])
                 serial.assert_not_called()
+
+    def test_reopen_once_before_first_ack(self):
+        for replies in ({1: None}, dict.fromkeys(range(1, ptt.HANDSHAKE_RESTARTS + 2), ptt.NAK)):
+            first, second = Loader(replies), Loader()
+            with patch.object(ptt, "open_serial", side_effect=[nullcontext(first), nullcontext(second)]) as port:
+                ptt.run_ptt("/unused", self.payload, pause=lambda _: None, report=lambda _: None)
+                self.assertEqual(port.call_count, 2)
+                self.assertEqual(set(first.frames), {ptt.CONNECT})
+                self.assertEqual(second.frames[:4], [ptt.CONNECT] * 3 + [ptt.ERASE_APP])
+
+    def test_no_reopen_after_ack_or_unexpected_byte(self):
+        for replies in ({1: b"\xe0"}, {2: None}, {2: ptt.NAK, 3: None}, {4: None}, {9: None}):
+            with patch.object(ptt, "open_serial", return_value=nullcontext(Loader(replies))) as port:
+                with self.assertRaises(RuntimeError):
+                    ptt.run_ptt("/unused", self.payload, pause=lambda _: None, report=lambda _: None)
+                port.assert_called_once_with("/unused")
+
+    def test_probe_reopen_bounded(self):
+        loaders = [Loader({1: None}), Loader({1: None})]
+        with patch.object(ptt, "open_serial", side_effect=[nullcontext(x) for x in loaders]):
+            with self.assertRaisesRegex(RuntimeError, "No erase"):
+                ptt.run_ptt("/unused", pause=lambda _: None, report=lambda _: None)
+        self.assertEqual([x.frames for x in loaders], [[ptt.CONNECT], [ptt.CONNECT]])
+
+    def test_two_uploads_same_pty_with_stale_input(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        port = os.ttyname(slave)
+        previous = termios.tcgetattr(slave)
+        previous[0] |= termios.IXOFF | termios.IXON
+        termios.tcsetattr(slave, termios.TCSANOW, previous)
+
+        def emulate_loader():
+            frames = [ptt.CONNECT] * 3 + [ptt.ERASE_APP]
+            frames.extend(ptt.block_frame(self.payload, i) for i in range(0, ptt.APP_SIZE, ptt.BLOCK_SIZE))
+            for frame in frames:
+                received = bytearray()
+                while len(received) < len(frame):
+                    self.assertTrue(select.select([master], [], [], 3)[0])
+                    received.extend(os.read(master, len(frame) - len(received)))
+                self.assertEqual(received, frame)
+                os.write(master, ptt.ACK)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for _ in range(2):
+                with ptt.open_serial(port) as reader:
+                    mode = termios.tcgetattr(reader.rx)
+                    self.assertEqual(mode[0] & (termios.IXON | termios.IXOFF), 0)
+                    self.assertEqual(mode[4:6], [termios.B115200] * 2)
+                    os.write(master, b"\xff\x00\xe0")
+                    self.assertTrue(select.select([reader.rx], [], [], 1)[0])
+                    simulation = pool.submit(emulate_loader)
+                    self.install(reader)
+                    simulation.result()
+                restored = termios.tcgetattr(slave)
+                self.assertEqual(restored[0], previous[0])
+                self.assertEqual(restored[4:6], previous[4:6])

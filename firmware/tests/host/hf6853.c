@@ -63,10 +63,15 @@ int main(void)
     hf6853_tick(&modem, 3899u);
     assert(powered && sent == 0);
 
-    hf6853_receive(&modem, 0x33, 3900);
+    hf6853_receive(&modem, 0x68, 3900);
+    hf6853_discard_rx(&modem);
+    assert(modem.rx_count == 0 && modem.stats.invalid_frames == 0);
+    hf6853_receive(&modem, 0x68, 3900);
+    hf6853_receive(&modem, 0x33, 4099);
+    assert(modem.stats.invalid_frames == 1);
     receive_reply(&modem, 0x1a, NULL, 0, true);
     hf6853_tick(&modem, 3900u);
-    assert(sent == 0 && modem.stats.invalid_frames > 0);
+    assert(sent == 0 && modem.stats.invalid_frames == 2);
     receive_reply(&modem, 0x1a, NULL, 0, false);
     hf6853_tick(&modem, 3901u);
     assert(sent == 1);

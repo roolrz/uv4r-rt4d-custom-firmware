@@ -8,6 +8,7 @@
 typedef struct {
     char line[80];
     size_t used;
+    bool hf_live;
     bool discard;
     bool skip_lf;
 } Console;

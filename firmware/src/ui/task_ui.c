@@ -465,7 +465,8 @@ static void task_ui(void *argument)
             }
         }
 
-        if (screen == SERIAL_CONSOLE || screen == CPS) {
+        if ((screen == SERIAL_CONSOLE && !service_ready) || screen == CPS) {
+            request.hf_live = false;
             request.fm_enabled = false;
             request.dmr_enabled = false;
             request.ptt_enabled = false;
@@ -492,7 +493,8 @@ static void task_ui(void *argument)
                     if (!console_input_ready(&console, &console_losses)) {
                         break;
                     }
-                    ConsoleResult result = console_command(console.line, view, &fm, &dmr);
+                    ConsoleResult result = console_command(&console, view, &fm, &dmr);
+                    dirty = true;
                     if (result == CONSOLE_EXIT) {
                         set_service_uart(false);
                         service_ready = false;
@@ -578,7 +580,9 @@ static void task_ui(void *argument)
         request.fm = *settings;
         request.fm_enabled = radio_enabled && view->mode != RADIO_MEMORY_DMR;
         request.monitor = monitoring;
-        request.dmr_enabled = radio_enabled && view->mode == RADIO_MEMORY_DMR;
+        request.hf_live = screen == SERIAL_CONSOLE && service_ready && console.hf_live &&
+                          view->mode == RADIO_MEMORY_DMR;
+        request.dmr_enabled = request.hf_live || (radio_enabled && view->mode == RADIO_MEMORY_DMR);
         request.ptt_enabled = screen == HOME && digits == 0 && !view->memory_scan && !view->vfo.scan;
         radio_set_request(&request);
 
@@ -606,7 +610,7 @@ static void task_ui(void *argument)
             case TOOLS: draw_tools(tool_cursor, request.led_enabled, notice); break;
             case INFO: draw_info(info_counters); break;
             case CPS: draw_cps(service_ready, cps_writing, cps_restart, &cps); break;
-            case SERIAL_CONSOLE: draw_serial_console(service_ready); break;
+            case SERIAL_CONSOLE: draw_serial_console(service_ready, request.hf_live); break;
             case DETAILS: draw_details(view); break;
             }
             lcd_present();

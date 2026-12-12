@@ -22,6 +22,7 @@ typedef struct {
     bool fm_enabled;
     bool monitor;
     bool dmr_enabled;
+    bool hf_live;
     bool ptt_enabled;
     bool led_enabled;
 } RadioRequest;
@@ -55,6 +56,8 @@ void task_radio_start(RadioConfig config);
 void task_device_start(void);
 void task_input_start(void);
 
+typedef enum { HF_CONTROL_NONE, HF_VERSION, HF_QUALITY, HF_RESTART } HfControl;
+bool radio_hf_control(HfControl action);
 void radio_set_request(const RadioRequest *request);
 RadioStatus radio_read_status(void);
 

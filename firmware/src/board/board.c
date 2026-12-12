@@ -52,6 +52,7 @@ static uint8_t received[UART_BUFFER_SIZE];
 static volatile uint32_t rx_write;
 static volatile uint32_t rx_read;
 static volatile uint32_t rx_dropped;
+static volatile BoardHfUartStats rx_stats;
 static bool adc_ready;
 enum { SERVICE_UART_BUFFER_SIZE = 2048 };
 static uint8_t service_received[SERVICE_UART_BUFFER_SIZE];
@@ -582,7 +583,9 @@ void board_hf_prepare(void)
     usart_transmitter_enable(USART3, TRUE);
     usart_receiver_enable(USART3, TRUE);
     usart_interrupt_enable(USART3, USART_RDBF_INT, TRUE);
-    NVIC_SetPriority(USART3_IRQn, 6);
+    /* Receive one byte every 87 us. Run above the FreeRTOS BASEPRI mask.
+     * USART3_IRQHandler must never call the kernel, including FromISR APIs. */
+    NVIC_SetPriority(USART3_IRQn, (configMAX_SYSCALL_INTERRUPT_PRIORITY >> (8 - configPRIO_BITS)) - 1u);
     NVIC_EnableIRQ(USART3_IRQn);
     usart_enable(USART3, TRUE);
 }
@@ -636,6 +639,17 @@ bool board_hf_read(uint8_t *byte)
     return true;
 }
 
+BoardHfUartStats board_hf_uart_stats(void)
+{
+    BoardHfUartStats stats;
+    uint32_t before;
+    do {
+        before = rx_dropped;
+        stats = rx_stats;
+    } while (before != rx_dropped);
+    return stats;
+}
+
 uint32_t board_hf_dropped(void)
 {
     return rx_dropped;
@@ -653,9 +667,21 @@ void USART3_IRQHandler(void)
     if (status & (USART_RDBF_FLAG | errors)) {
         uint8_t byte = (uint8_t)usart_data_receive(USART3);
         uint32_t position = rx_write;
-        if ((status & errors) || position - rx_read >= UART_BUFFER_SIZE) {
+        uint32_t used = position - rx_read;
+        if (status & errors) {
+            /* Several flags can belong to the same discarded receive event. */
+            if (status & USART_ROERR_FLAG) ++rx_stats.overrun;
+            if (status & USART_FERR_FLAG) ++rx_stats.framing;
+            if (status & USART_NERR_FLAG) ++rx_stats.noise;
+            if (status & USART_PERR_FLAG) ++rx_stats.parity;
+            ++rx_dropped;
+        } else if (used >= UART_BUFFER_SIZE) {
+            ++rx_stats.full;
             ++rx_dropped;
         } else {
+            if (used + 1u > rx_stats.peak) {
+                rx_stats.peak = used + 1u;
+            }
             received[position & (UART_BUFFER_SIZE - 1u)] = byte;
             __DMB();
             rx_write = position + 1;
