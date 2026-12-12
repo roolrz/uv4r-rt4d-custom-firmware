@@ -5,10 +5,11 @@
 
 static FmCalibration fm_calibration;
 static uint8_t stock_settings[DMR_SETTINGS_SIZE] = {
-    [0x60] = 1, [0x61] = 4, [0x62] = 3,
-    [0xe9] = 8,
-    [0x102] = 4, [0x105] = 15, [0x106] = 55, [0x114] = 6,
-    [0x180] = 1, [0x187] = 17, [0x188] = 17, [0x193] = 4
+    [STOCK_LIGHT_ENABLED] = 1, [STOCK_BRIGHTNESS] = 4, [STOCK_LIGHT_TIME] = 3,
+    [STOCK_CONTRAST] = 8,
+    [STOCK_SQUELCH] = 4, [STOCK_MIC_GAIN] = 15, [STOCK_AF_GAIN] = 55,
+    [STOCK_GLITCH_LEVEL] = 6,
+    [STOCK_DMR_RADIO_ID] = 1, [STOCK_DMR_RX_LEVEL] = 17, [STOCK_DMR_TX_LEVEL] = 17, [STOCK_DMR_SETTING_4D] = 4
 };
 static uint8_t stock_submode;
 static uint8_t stock_state[STOCK_STATE_SIZE] = {[5] = FM_DEFAULT_STEP};
@@ -89,7 +90,7 @@ static void load_radio_settings(void)
 {
     /* Stock 0x08010AE4 validates the primary and backup configuration headers. */
     uint8_t candidate[DMR_SETTINGS_SIZE];
-    for (uint32_t address = 0x2000; address <= 0x3000; address += 0x1000) {
+    for (uint32_t address = 0x2000; address <= 0x3000; address += NOR_SECTOR_SIZE) {
         if (read_stock(address, candidate, sizeof candidate)) {
             uint16_t marker = stock_le16(candidate + 12);
             if (marker == 0xabcd || marker == 0x1111 || marker == 0x2222) {
@@ -101,9 +102,9 @@ static void load_radio_settings(void)
             }
         }
     }
-    fm_calibration.mic_gain = stock_settings[0x105];
-    fm_calibration.af_gain = stock_settings[0x106];
-    fm_calibration.glitch_level = stock_settings[0x114];
+    fm_calibration.mic_gain = stock_settings[STOCK_MIC_GAIN];
+    fm_calibration.af_gain = stock_settings[STOCK_AF_GAIN];
+    fm_calibration.glitch_level = stock_settings[STOCK_GLITCH_LEVEL];
 }
 
 static bool fm_channel_supported(const StockChannel *channel)
@@ -136,10 +137,10 @@ static void load_stock_settings(void)
     }
 
     /* Stock 0x08012394 checks the primary, then backup sector, then ROM defaults. */
-    for (uint32_t sector = 0; sector <= 0x1000u; sector += 0x1000u) {
+    for (uint32_t sector = 0; sector <= NOR_SECTOR_SIZE; sector += NOR_SECTOR_SIZE) {
         FmCalibration candidate = {0};
         if (!board_flash_read(flash_id, sector, candidate.header, sizeof candidate.header) ||
-            candidate.header[0] != 0x9a) {
+            candidate.header[0] != FM_CAL_MAGIC) {
             continue;
         }
         if (board_flash_read(flash_id, sector + FM_CAL_HEADER_SIZE,
@@ -156,7 +157,7 @@ static void load_stock_settings(void)
     /* The state record follows the two VFO records on the primary and backup sectors. */
     if (!read_stock(STOCK_STATE_BASE, stock_state, sizeof stock_state) || stock_state[1] > 1u) {
         memset(stock_state, 0xff, sizeof stock_state);
-        if (!read_stock(STOCK_STATE_BASE + 0x1000u, stock_state, sizeof stock_state) || stock_state[1] > 1u) {
+        if (!read_stock(STOCK_STATE_BASE + NOR_SECTOR_SIZE, stock_state, sizeof stock_state) || stock_state[1] > 1u) {
             memset(stock_state, 0, sizeof stock_state);
             stock_state[5] = FM_DEFAULT_STEP;
         }
@@ -168,7 +169,7 @@ static void load_stock_settings(void)
 static FmSettings base_fm_settings(void)
 {
     FmSettings settings = default_vfo;
-    settings.squelch = stock_settings[0x102] % (FM_SQL_MAX + 1u);
+    settings.squelch = stock_settings[STOCK_SQUELCH] % (FM_SQL_MAX + 1u);
     if (stock_state[5] < FM_STEP_COUNT) {
         settings.step = stock_state[5];
     }

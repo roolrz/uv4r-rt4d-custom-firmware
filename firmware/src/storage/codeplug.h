@@ -6,6 +6,34 @@
 #include <stdint.h>
 #include "tone.h"
 
+/* External NOR byte addresses and record strides. */
+#define STOCK_CONTACT_BASE  0x05e000u
+#define STOCK_CONTACT_SIZE  21u
+#define STOCK_RX_GROUP_BASE 0x0c6000u
+#define STOCK_RX_GROUP_SIZE 80u
+#define STOCK_CALL_LOG_BASE 0x126000u
+#define STOCK_CALL_LOG_SIZE 32u
+
+/* Offsets relative to the stock settings block. */
+#define STOCK_AUTOLOCK               0x5fu
+#define STOCK_LIGHT_ENABLED          0x60u
+#define STOCK_BRIGHTNESS             0x61u
+#define STOCK_LIGHT_TIME             0x62u
+#define STOCK_CONTRAST               0xe9u
+#define STOCK_SQUELCH                0x102u
+#define STOCK_MIC_GAIN               0x105u
+#define STOCK_AF_GAIN                0x106u
+#define STOCK_GLITCH_LEVEL           0x114u
+#define STOCK_DMR_RADIO_ID       0x180u
+#define STOCK_DMR_MIC_0          0x185u
+#define STOCK_DMR_MIC_1          0x186u
+#define STOCK_DMR_RX_LEVEL       0x187u
+#define STOCK_DMR_TX_LEVEL       0x188u
+#define STOCK_DMR_SETTING_4D     0x193u
+#define STOCK_DMR_SETTING_55     0x196u
+#define STOCK_DMR_SETTING_5D     0x195u
+#define STOCK_DMR_SETTING_0C     0x63u
+
 enum {
     STOCK_RECORD_SIZE = 48,
     STOCK_CHANNEL_COUNT = 1024,

@@ -1,4 +1,5 @@
 #include "tone.h"
+#include "bk4819.h"
 
 bool radio_tone_valid(RadioTone tone)
 {
@@ -17,18 +18,18 @@ bool radio_tone_matches(RadioTone tone, uint16_t status)
     if (tone.kind == TONE_NONE) {
         return true;
     }
-    if (status & 0x0800u) {
+    if (status & BK_TONE_INVALID) {
         return false;
     }
     if (tone.kind == TONE_CTCSS) {
-        return (status & 0x0400u) != 0 && (status & 0x3000u) == 0;
+        return (status & BK_CTCSS_FOUND) != 0 && (status & BK_CTCSS_TYPE_MASK) == 0;
     }
-    if (status & 0x0400u) {
+    if (status & BK_CTCSS_FOUND) {
         return false;
     }
-    uint16_t polarity = status & 0xc000u;
-    return tone.kind == TONE_DCS ? (polarity & 0x4000u) != 0 :
-           tone.kind == TONE_DCS_REVERSE && polarity == 0x8000u;
+    uint16_t polarity = status & BK_DCS_TYPE_MASK;
+    return tone.kind == TONE_DCS ? (polarity & BK_DCS_NORMAL) != 0 :
+           tone.kind == TONE_DCS_REVERSE && polarity == BK_DCS_REVERSE;
 }
 
 static uint32_t reverse_bits(uint32_t value, unsigned width)

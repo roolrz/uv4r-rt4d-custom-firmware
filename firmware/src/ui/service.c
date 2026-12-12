@@ -29,7 +29,7 @@ const char *dmr_state(const DmrStatus *status)
         return "TX BLOCKED";
     }
     if (status->phase == DMR_LISTENING) {
-        if (status->call.state == 0x60) {
+        if (status->call.state == HF_CALL_RX_START) {
             return "RECEIVING";
         }
         if (status->busy) {

@@ -78,7 +78,7 @@ static HomeStatus dmr_home_status(const DmrProfile *profile, const DmrStatus *dm
     case DMR_KEYING: return HOME_KEYING;
     case DMR_TX: return HOME_TRANSMIT;
     case DMR_LISTENING:
-        if (dmr->call.state == 0x60) {
+        if (dmr->call.state == HF_CALL_RX_START) {
             return HOME_RECEIVE;
         }
         if (dmr->busy) {

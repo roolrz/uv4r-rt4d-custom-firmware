@@ -3,6 +3,33 @@
 
 #include <string.h>
 
+/* Command bytes observed on the DM-UV4R page-addressed display. */
+#define LCD_RESET             0xe2u
+#define LCD_POWER_BOOST       0x2cu
+#define LCD_POWER_REGULATE    0x2eu
+#define LCD_POWER_ALL         0x2fu
+#define LCD_RESISTOR_RATIO_5  0x25u
+#define LCD_CONTRAST          0x81u
+#define LCD_BIAS              0xa2u
+#define LCD_COM_REVERSE       0xc8u
+#define LCD_SEG_NORMAL        0xa0u
+#define LCD_START_LINE_ZERO   0x40u
+#define LCD_PAGE_BASE         0xb0u
+#define LCD_COLUMN_HIGH_ZERO  0x10u
+#define LCD_COLUMN_LOW_ZERO   0x00u
+#define LCD_NORMAL            0xa6u
+#define LCD_ON                0xafu
+
+#define FONT_ASCII_BASE       0x19c000u
+#define FONT_GBK_BASE         0x19e000u
+#define FONT_ASCII_BYTES      14u
+#define FONT_GBK_BYTES        28u
+#define GBK_LEAD_FIRST        0x81u
+#define GBK_TRAIL_FIRST       0x40u
+#define GBK_TRAIL_SKIP        0x7fu
+#define GBK_LAST              0xfeu
+#define GBK_TRAILS_PER_LEAD   190u
+
 /* Each of the five rows occupies three bits. */
 #define GLYPH(a,b,c,d,e) (((a) << 12) | ((b) << 9) | ((c) << 6) | ((d) << 3) | (e))
 static const uint16_t digits[] = {
@@ -57,7 +84,8 @@ static uint8_t pixel_wire_byte(uint8_t bits)
 static void write_page(unsigned page, const uint8_t pixels[WIDTH])
 {
     /* The original positioning function uses page 0xB7 as the top line. */
-    uint8_t position[] = {(uint8_t)(0xb7u - page), 0x10, 0x00};
+    uint8_t position[] = {(uint8_t)(LCD_PAGE_BASE + PAGES - 1u - page),
+                          LCD_COLUMN_HIGH_ZERO, LCD_COLUMN_LOW_ZERO};
     uint8_t wire[WIDTH];
     for (unsigned col = 0; col < WIDTH; ++col) {
         wire[col] = pixel_wire_byte(pixels[col]);
@@ -72,7 +100,7 @@ static LcdFontRead read_font;
 
 typedef struct {
     uint16_t code;
-    uint8_t columns[28];
+    uint8_t columns[FONT_GBK_BYTES];
 } CachedGlyph;
 
 static CachedGlyph glyph_cache[64];
@@ -92,14 +120,15 @@ static const uint8_t *stock_glyph(uint16_t code)
     if (!read_font) {
         return NULL;
     }
-    uint32_t address = 0x19c000u + 14u * (code - 0x20u);
-    size_t size = 14;
+    uint32_t address = FONT_ASCII_BASE + FONT_ASCII_BYTES * (code - 0x20u);
+    size_t size = FONT_ASCII_BYTES;
     if (code > 0xffu) {
         unsigned lead = code >> 8;
         unsigned trail = code & 0xffu;
-        unsigned index = 190u * (lead - 0x81u) + trail - 0x40u - (trail > 0x7fu);
-        address = 0x19e000u + 28u * index;
-        size = 28;
+        unsigned index = GBK_TRAILS_PER_LEAD * (lead - GBK_LEAD_FIRST) +
+                         trail - GBK_TRAIL_FIRST - (trail > GBK_TRAIL_SKIP);
+        address = FONT_GBK_BASE + FONT_GBK_BYTES * index;
+        size = FONT_GBK_BYTES;
     }
     cached->code = 0;
     if (!read_font(address, cached->columns, size)) {
@@ -172,7 +201,8 @@ static unsigned next_glyph(const uint8_t **text, uint16_t *code)
     const uint8_t *bytes = *text;
     uint16_t letter = *bytes++;
     unsigned width = 7;
-    if (letter >= 0x81u && letter <= 0xfeu && *bytes >= 0x40u && *bytes <= 0xfeu && *bytes != 0x7fu) {
+    if (letter >= GBK_LEAD_FIRST && letter <= GBK_LAST &&
+        *bytes >= GBK_TRAIL_FIRST && *bytes <= GBK_LAST && *bytes != GBK_TRAIL_SKIP) {
         letter = (uint16_t)((letter << 8) | *bytes++);
         width = 14;
     } else if (letter < 0x20u || letter > 0x7eu) {
@@ -265,7 +295,7 @@ static uint8_t contrast_volume(uint8_t setting)
 
 void lcd_set_contrast(uint8_t contrast_setting)
 {
-    const uint8_t command[] = {0x81, contrast_volume(contrast_setting)};
+    const uint8_t command[] = {LCD_CONTRAST, contrast_volume(contrast_setting)};
     board_lcd_write(false, command, sizeof command);
 }
 
@@ -276,13 +306,17 @@ void lcd_init(uint8_t contrast_setting)
     board_lcd_reset(false);
     board_delay_us(10000);
     /* Controller startup commands from the original 0x08014910. */
-    static const uint8_t power_up[] = {0xe2, 0x2c, 0x2e, 0x2f};
+    static const uint8_t power_up[] = {
+        LCD_RESET, LCD_POWER_BOOST, LCD_POWER_REGULATE, LCD_POWER_ALL
+    };
     for (size_t i = 0; i < sizeof power_up; ++i) {
         board_lcd_write(false, &power_up[i], 1);
         board_delay_us(i == 0 ? 1000 : 5000);
     }
-    const uint8_t init[] = {0x25, 0x81, contrast_volume(contrast_setting), 0xa2,
-                            0xc8, 0xa0, 0x40, 0xb0, 0xa6, 0xaf};
+    const uint8_t init[] = {
+        LCD_RESISTOR_RATIO_5, LCD_CONTRAST, contrast_volume(contrast_setting), LCD_BIAS,
+        LCD_COM_REVERSE, LCD_SEG_NORMAL, LCD_START_LINE_ZERO, LCD_PAGE_BASE, LCD_NORMAL, LCD_ON
+    };
     board_lcd_write(false, init, sizeof init);
     lcd_begin();
     memset(displayed, 0xff, sizeof displayed);

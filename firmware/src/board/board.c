@@ -1,4 +1,6 @@
 #include "board.h"
+#include "bk4819.h"
+#include "spi_nor.h"
 #include "FreeRTOS.h"
 #include "keypad.h"
 #include "task.h"
@@ -35,7 +37,17 @@ static const Pin digital_audio = PIN(F, 8);
 static const Pin speaker_enable = PIN(A, 2);
 static const Pin tx_band = PIN(A, 10);
 
-enum { UART_BUFFER_SIZE = 1024 };
+enum {
+    UART_BUFFER_SIZE = 1024,
+    HF_UART_BAUD = 115200,
+    SERVICE_UART_BAUD = 115200,
+    BACKLIGHT_PWM_HZ = 4000,
+    ADC_POLL_LIMIT = 2000,
+    SPI_POLL_LIMIT = 512,
+    NOR_POLL_INTERVAL_US = 100,
+    NOR_PROGRAM_POLLS = 100,
+    NOR_READY_POLLS = 10000
+};
 static uint8_t received[UART_BUFFER_SIZE];
 static volatile uint32_t rx_write;
 static volatile uint32_t rx_read;
@@ -107,14 +119,14 @@ static void init_battery(void)
     board_delay_us(100);
     adc_calibration_init(ADC1);
     for (unsigned i = 0; adc_calibration_init_status_get(ADC1) != RESET; ++i) {
-        if (i == 2000) {
+        if (i == ADC_POLL_LIMIT) {
             return;
         }
         board_delay_us(1);
     }
     adc_calibration_start(ADC1);
     for (unsigned i = 0; adc_calibration_status_get(ADC1) != RESET; ++i) {
-        if (i == 2000) {
+        if (i == ADC_POLL_LIMIT) {
             return;
         }
         board_delay_us(1);
@@ -181,14 +193,14 @@ void board_init(void)
     usart_reset(USART6);
     gpio_pin_mux_config(GPIOA, GPIO_PINS_SOURCE11, GPIO_MUX_8);
     pin_mode(console_tx, GPIO_MODE_MUX, GPIO_PULL_NONE, GPIO_OUTPUT_PUSH_PULL);
-    usart_init(USART6, 115200, USART_DATA_8BITS, USART_STOP_1_BIT);
+    usart_init(USART6, SERVICE_UART_BAUD, USART_DATA_8BITS, USART_STOP_1_BIT);
     usart_transmitter_enable(USART6, TRUE);
     usart_enable(USART6, TRUE);
 
     output(backlight, false);
     crm_periph_reset(CRM_TMR9_PERIPH_RESET, TRUE);
     crm_periph_reset(CRM_TMR9_PERIPH_RESET, FALSE);
-    uint32_t period = system_core_clock / 4000u;
+    uint32_t period = system_core_clock / BACKLIGHT_PWM_HZ;
     TMR9->pr_bit.pr = period - 1u;
     TMR9->c2dt_bit.c2dt = 0;
     TMR9->cm1_output_bit.c2octrl = TMR_OUTPUT_CONTROL_PWM_MODE_A;
@@ -293,7 +305,7 @@ bool board_battery_mv(uint32_t *mv)
     }
     adc_flag_clear(ADC1, ADC_OCCE_FLAG);
     adc_ordinary_software_trigger_enable(ADC1, TRUE);
-    for (unsigned i = 0; i < 2000; ++i) {
+    for (unsigned i = 0; i < ADC_POLL_LIMIT; ++i) {
         if (adc_flag_get(ADC1, ADC_OCCE_FLAG) != RESET) {
             /* Stock 0x08010910 uses 4 * sample / 66 in tenth-volts. */
             *mv = 400u * adc_ordinary_conversion_data_get(ADC1) / 66u;
@@ -306,10 +318,10 @@ bool board_battery_mv(uint32_t *mv)
 
 static bool flash_byte(uint8_t output_byte, uint8_t *input_byte)
 {
-    for (unsigned i = 0; i < 512; ++i) {
+    for (unsigned i = 0; i < SPI_POLL_LIMIT; ++i) {
         if (spi_i2s_flag_get(SPI2, SPI_I2S_TDBE_FLAG) != RESET) {
             spi_i2s_data_transmit(SPI2, output_byte);
-            for (unsigned wait = 0; wait < 512; ++wait) {
+            for (unsigned wait = 0; wait < SPI_POLL_LIMIT; ++wait) {
                 if (spi_i2s_flag_get(SPI2, SPI_I2S_RDBF_FLAG) != RESET) {
                     *input_byte = (uint8_t)spi_i2s_data_receive(SPI2);
                     return true;
@@ -321,24 +333,29 @@ static bool flash_byte(uint8_t output_byte, uint8_t *input_byte)
     return false;
 }
 
+static bool flash_capacity_valid(const uint8_t id[3])
+{
+    return id[NOR_ID_CAPACITY] >= NOR_MIN_CAPACITY_BITS && id[NOR_ID_CAPACITY] <= NOR_MAX_CAPACITY_BITS;
+}
+
 bool board_flash_id(uint8_t id[3])
 {
     uint8_t ignored;
     pin_write(flash_select, false);
-    bool ok = flash_byte(0x9f, &ignored);
+    bool ok = flash_byte(NOR_READ_ID, &ignored);
     for (size_t i = 0; i < 3 && ok; ++i) {
-        ok = flash_byte(0xff, &id[i]);
+        ok = flash_byte(NOR_DUMMY_BYTE, &id[i]);
     }
     pin_write(flash_select, true);
-    return ok && id[0] != 0 && id[0] != 0xff && id[2] >= 0x14 && id[2] <= 0x1a;
+    return ok && id[0] != 0 && id[0] != UINT8_MAX && flash_capacity_valid(id);
 }
 
 static bool flash_range(const uint8_t id[3], uint32_t address, size_t size)
 {
-    if (id[2] < 0x14 || id[2] > 0x1a) {
+    if (!flash_capacity_valid(id)) {
         return false;
     }
-    uint32_t capacity = 1u << id[2];
+    uint32_t capacity = 1u << id[NOR_ID_CAPACITY];
     return address < capacity && size <= capacity - address;
 }
 
@@ -357,11 +374,11 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
     if (!flash_range(id, address, size)) {
         return false;
     }
-    bool address32 = id[2] > 0x18;
+    bool address32 = id[NOR_ID_CAPACITY] > NOR_ADDRESS_BITS_3B;
     pin_write(flash_select, false);
-    bool ok = flash_address(address32 ? 0x13 : 0x03, address, address32);
+    bool ok = flash_address(address32 ? NOR_READ_4B : NOR_READ_3B, address, address32);
     for (size_t i = 0; i < size && ok; ++i) {
-        ok = flash_byte(0xff, &bytes[i]);
+        ok = flash_byte(NOR_DUMMY_BYTE, &bytes[i]);
     }
     pin_write(flash_select, true);
     return ok;
@@ -371,7 +388,7 @@ static bool flash_status(uint8_t *status)
 {
     uint8_t ignored;
     pin_write(flash_select, false);
-    bool ok = flash_byte(0x05, &ignored) && flash_byte(0xff, status);
+    bool ok = flash_byte(NOR_READ_STATUS, &ignored) && flash_byte(NOR_DUMMY_BYTE, status);
     pin_write(flash_select, true);
     return ok;
 }
@@ -382,10 +399,10 @@ static bool flash_wait_ready(unsigned waits, uint8_t *status)
         if (!flash_status(status)) {
             return false;
         }
-        if (!(*status & 1u)) {
+        if (!(*status & NOR_STATUS_BUSY)) {
             return true;
         }
-        board_delay_us(100);
+        board_delay_us(NOR_POLL_INTERVAL_US);
     } while (--waits);
     return false;
 }
@@ -393,46 +410,47 @@ static bool flash_wait_ready(unsigned waits, uint8_t *status)
 static bool flash_write_enable(void)
 {
     uint8_t status;
-    if (!flash_wait_ready(10000, &status)) {
+    if (!flash_wait_ready(NOR_READY_POLLS, &status)) {
         return false;
     }
     uint8_t ignored;
     pin_write(flash_select, false);
-    bool ok = flash_byte(0x06, &ignored);
+    bool ok = flash_byte(NOR_WRITE_ENABLE, &ignored);
     pin_write(flash_select, true);
-    return ok && flash_status(&status) && (status & 3u) == 2u;
+    return ok && flash_status(&status) && (status & (NOR_STATUS_BUSY | NOR_STATUS_WEL)) == NOR_STATUS_WEL;
 }
 
 bool board_flash_program_page(const uint8_t id[3], uint32_t address, const uint8_t *bytes, size_t size)
 {
-    if (!size || size > 256u - (address & 255u) || !flash_range(id, address, size) ||
-        !flash_write_enable()) {
+    if (!size || size > NOR_PAGE_SIZE - (address % NOR_PAGE_SIZE) ||
+        !flash_range(id, address, size) || !flash_write_enable()) {
         return false;
     }
-    bool address32 = id[2] > 0x18;
+    bool address32 = id[NOR_ID_CAPACITY] > NOR_ADDRESS_BITS_3B;
     uint8_t ignored, status;
     pin_write(flash_select, false);
-    bool ok = flash_address(address32 ? 0x12 : 0x02, address, address32);
+    bool ok = flash_address(address32 ? NOR_PROGRAM_4B : NOR_PROGRAM_3B, address, address32);
     for (size_t i = 0; i < size && ok; ++i) {
         ok = flash_byte(bytes[i], &ignored);
     }
     pin_write(flash_select, true);
-    bool ready = flash_wait_ready(100, &status);
-    return ok && ready && !(status & 2u);
+    bool ready = flash_wait_ready(NOR_PROGRAM_POLLS, &status);
+    return ok && ready && !(status & NOR_STATUS_WEL);
 }
 
 bool board_flash_erase_sector(const uint8_t id[3], uint32_t address)
 {
-    if ((address & 4095u) || !flash_range(id, address, 4096) || !flash_write_enable()) {
+    if ((address % NOR_SECTOR_SIZE) || !flash_range(id, address, NOR_SECTOR_SIZE) ||
+        !flash_write_enable()) {
         return false;
     }
-    bool address32 = id[2] > 0x18;
+    bool address32 = id[NOR_ID_CAPACITY] > NOR_ADDRESS_BITS_3B;
     uint8_t status;
     pin_write(flash_select, false);
-    bool ok = flash_address(address32 ? 0x21 : 0x20, address, address32);
+    bool ok = flash_address(address32 ? NOR_ERASE_4K_4B : NOR_ERASE_4K_3B, address, address32);
     pin_write(flash_select, true);
-    bool ready = flash_wait_ready(10000, &status);
-    return ok && ready && !(status & 2u);
+    bool ready = flash_wait_ready(NOR_READY_POLLS, &status);
+    return ok && ready && !(status & NOR_STATUS_WEL);
 }
 
 void board_lcd_reset(bool asserted)
@@ -497,7 +515,7 @@ uint16_t board_bk_read(uint8_t reg)
 {
     pin_write(bk_clock, false);
     pin_write(bk_select, false);
-    bk_byte(reg | 0x80u);
+    bk_byte(reg | BK_READ_FLAG);
     pin_mode(bk_data, GPIO_MODE_INPUT, GPIO_PULL_NONE, GPIO_OUTPUT_PUSH_PULL);
     pin_write(bk_clock, false);
     board_delay_us(2);
@@ -541,7 +559,7 @@ void board_dmr_speaker(bool enabled)
 void board_route_digital(void)
 {
     pin_write(digital_audio, false);
-    board_bk_write(0, 0x8000);
+    board_bk_write(BK_REG_RESET, BK_RESET_ASSERT);
     vTaskDelay(pdMS_TO_TICKS(10) + 1);
     const Pin bk_bus = {GPIOB, GPIO_PINS_7 | GPIO_PINS_8 | GPIO_PINS_9};
     pin_mode(bk_bus, GPIO_MODE_INPUT, GPIO_PULL_NONE, GPIO_OUTPUT_PUSH_PULL);
@@ -560,7 +578,7 @@ void board_hf_prepare(void)
     gpio_pin_mux_config(GPIOA, GPIO_PINS_SOURCE6, GPIO_MUX_8);
     gpio_pin_mux_config(GPIOA, GPIO_PINS_SOURCE7, GPIO_MUX_7);
     usart_reset(USART3);
-    usart_init(USART3, 115200, USART_DATA_8BITS, USART_STOP_1_BIT);
+    usart_init(USART3, HF_UART_BAUD, USART_DATA_8BITS, USART_STOP_1_BIT);
     usart_transmitter_enable(USART3, TRUE);
     usart_receiver_enable(USART3, TRUE);
     usart_interrupt_enable(USART3, USART_RDBF_INT, TRUE);

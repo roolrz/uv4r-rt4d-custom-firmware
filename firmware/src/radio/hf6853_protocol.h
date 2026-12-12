@@ -1,0 +1,93 @@
+#ifndef RADIO_HF6853_PROTOCOL_H
+#define RADIO_HF6853_PROTOCOL_H
+
+/* DM-UV4R V3.16 UART format. Multi-byte header fields are big endian. */
+#define HF6853_SOF                 0x68u
+#define HF6853_EOF                 0x10u
+#define HF6853_HEADER_SIZE         8u
+#define HF6853_FRAME_OVERHEAD      (HF6853_HEADER_SIZE + 1u)
+#define HF6853_MAX_PAYLOAD         511u
+#define HF6853_MAX_COMMAND_PAYLOAD 129u /* count + 32 four-byte group IDs */
+
+enum {
+    HF_START, HF_COMMAND, HF_DIRECTION, HF_STATUS,
+    HF_SUM_HIGH, HF_SUM_LOW, HF_LENGTH_HIGH, HF_LENGTH_LOW
+};
+
+#define HF_DIRECTION_HOST          1u
+#define HF_DIRECTION_MODULE        0u
+#define HF_REQUEST                 0x01u
+#define HF_PTT_RELEASE             0xffu
+#define HF_STATUS_OK               0x00u
+#define HF_STATUS_UNSET            0xffu
+
+/* Command byte. Numeric suffixes identify opaque vendor settings. */
+#define HF_CMD_TX_LEVEL                    0x02u
+#define HF_CMD_RX_STATE                    0x04u
+#define HF_CMD_QUALITY                     0x05u
+#define HF_CMD_CALL                        0x06u
+#define HF_CMD_RX_LEVEL                    0x0bu
+#define HF_CMD_SETTING_0C                  0x0cu
+#define HF_CMD_READY                       0x1au
+#define HF_CMD_VERSION                     0x25u
+#define HF_CMD_RADIO_ID                    0x2au
+#define HF_CMD_STOP_RX                     0x3eu
+#define HF_CMD_LEAVE_DMR                   0x42u
+#define HF_CMD_BOOT_45                     0x45u
+#define HF_CMD_BOOT_48                     0x48u
+#define HF_CMD_MIC                         0x49u
+#define HF_CMD_BOOT_4C                     0x4cu
+#define HF_CMD_SETTING_4D                  0x4du
+#define HF_CMD_SETTING_55                  0x55u
+#define HF_CMD_BOOT_57                     0x57u
+#define HF_CMD_CHANNEL_ACTIVITY            0x59u
+#define HF_CMD_SETTING_5D                  0x5du
+#define HF_CMD_SLOT                        0x62u
+#define HF_CMD_CONFIG_81                   0x81u
+#define HF_CMD_CHANNEL                     0x82u
+#define HF_CMD_RX_GROUP                    0x84u
+#define HF6853_RUNTIME_PA_BIAS             0xb8u
+
+/* Status byte of HF_CMD_CALL, independent of the command byte. */
+#define HF_CALL_RX_START                   0x60u
+#define HF_CALL_TX_START                   0x61u
+#define HF_CALL_TX_END                     0x62u
+#define HF_CALL_REPEATER_FAILED            0x6cu
+#define HF_CALL_RESET                      0x6du
+#define HF_CALL_TX_END_ALT                 0x6eu
+#define HF_CALL_RX_END                     0x6fu
+#define HF_CALL_STATE_75                   0x75u
+
+/* Channel request. Reserved bytes are sent as zero. */
+#define HF_CHANNEL_SIZE            20u
+#define HF_CHANNEL_SLOT            0u
+#define HF_CHANNEL_COLOR_CODE      1u
+#define HF_CHANNEL_OPTION          2u
+#define HF_CHANNEL_RX_HZ           3u
+#define HF_CHANNEL_TX_HZ           7u
+#define HF_CHANNEL_CALL_TYPE       11u
+#define HF_CHANNEL_TARGET_ID       12u
+#define HF_CHANNEL_POWER           17u
+
+/* CALL requests and RX_START share the type and destination prefix. */
+#define HF_CALL_TYPE               0u
+#define HF_CALL_DESTINATION        1u
+#define HF_CALL_SOURCE             5u
+#define HF_CALL_REQUEST_SIZE       5u
+#define HF_CALL_RX_MIN_SIZE        9u
+#define HF_SLOT_REPORT_SIZE        10u
+#define HF_SLOT_MASK               0x03u
+#define HF_RX_STATE_ENDED          3u
+#define HF_QUALITY_SELECTOR        2u
+
+/* Stock stop request repeats a single byte and omits the checksum. */
+#define HF_STOP_RX_SIZE            15u
+#define HF_STOP_RX_FILL            0x0fu
+
+#define HF_BIAS_SET                1u
+#define HF_BIAS_UHF                1u
+#define HF_BIAS_VHF                2u
+#define HF_BIAS_FIRST_GROUP        1u
+#define HF_BIAS_FIRST_TABLE        1u
+
+#endif

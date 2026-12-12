@@ -72,10 +72,11 @@ static void task_ui(void *argument)
     TickType_t last_tune = wake;
     TickType_t last_key = wake;
     DisplaySettings display = {.values = {
-        stock_settings[0x60] && stock_settings[0x61] <= 4u ? stock_settings[0x61] : 0u,
-        stock_settings[0x62] <= 63u ? stock_settings[0x62] : 3u,
-        stock_settings[0xe9] <= 50u ? stock_settings[0xe9] : 8u,
-        stock_settings[0x5f] <= 63u ? stock_settings[0x5f] : 0u
+        stock_settings[STOCK_LIGHT_ENABLED] && stock_settings[STOCK_BRIGHTNESS] <= 4u
+            ? stock_settings[STOCK_BRIGHTNESS] : 0u,
+        stock_settings[STOCK_LIGHT_TIME] <= 63u ? stock_settings[STOCK_LIGHT_TIME] : 3u,
+        stock_settings[STOCK_CONTRAST] <= 50u ? stock_settings[STOCK_CONTRAST] : 8u,
+        stock_settings[STOCK_AUTOLOCK] <= 63u ? stock_settings[STOCK_AUTOLOCK] : 0u
     }};
     uint8_t light_level = (uint8_t)display.values[DISPLAY_BRIGHTNESS];
     device_set_backlight(light_level);
@@ -85,7 +86,7 @@ static void task_ui(void *argument)
         FmStatus fm = radio.fm;
         DmrStatus dmr = radio.dmr_revision == request.dmr_revision ? radio.dmr : (DmrStatus){0};
         DmrPhase radio_dmr_phase = radio.dmr.phase;
-        bool receiving = fm.carrier || (dmr.phase == DMR_LISTENING && dmr.call.state == 0x60);
+        bool receiving = fm.carrier || (dmr.phase == DMR_LISTENING && dmr.call.state == HF_CALL_RX_START);
         if (receiving && !was_receiving) {
             last_activity = now;
         }
@@ -627,13 +628,13 @@ void task_ui_start(RadioConfig *radio_config)
     static const char boot_status[] = "DM-UV4R BOOT LCD\r\n";
     board_status_write((const uint8_t *)boot_status, sizeof boot_status - 1u);
     const uint8_t *stock_settings = ui_stock_settings();
-    lcd_init(stock_settings[0xe9]);
+    lcd_init(stock_settings[STOCK_CONTRAST]);
     lcd_begin();
     lcd_text(4, 4, "DM-UV4R");
     lcd_text(4, 28, "STARTING");
     lcd_present();
     *radio_config = configure_stock();
-    lcd_set_contrast(stock_settings[0xe9]);
+    lcd_set_contrast(stock_settings[STOCK_CONTRAST]);
     uint8_t font_sample[28];
     chinese_ui = read_stock(0x20d60c, font_sample, sizeof font_sample) &&
                  font_sample[2] == 0xfcu && font_sample[3] == 0x03u;

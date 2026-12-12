@@ -1,11 +1,12 @@
 #ifndef RADIO_CPS_H
 #define RADIO_CPS_H
 
+#include "spi_nor.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-enum { CPS_BLOCK_SIZE = 1024, CPS_BLOCK_FRAME = CPS_BLOCK_SIZE + 4, CPS_SECTOR_SIZE = 4096 };
+enum { CPS_BLOCK_SIZE = 1024, CPS_BLOCK_FRAME = CPS_BLOCK_SIZE + 4, CPS_SECTOR_SIZE = NOR_SECTOR_SIZE };
 
 typedef struct {
     bool (*read_flash)(uint32_t address, uint8_t *data, size_t size);

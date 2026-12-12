@@ -1,3 +1,4 @@
+#include "spi_nor.h"
 #include "codeplug.h"
 
 #include <string.h>
@@ -141,7 +142,7 @@ bool stock_save_new_channel(unsigned slot, const uint8_t record[STOCK_RECORD_SIZ
     /* Write the mode byte last so an interrupted save cannot expose a valid channel. */
     unsigned offset = 1;
     while (offset < STOCK_RECORD_SIZE) {
-        unsigned room = 256u - ((address + offset) & 255u);
+        unsigned room = NOR_PAGE_SIZE - ((address + offset) % NOR_PAGE_SIZE);
         unsigned length = STOCK_RECORD_SIZE - offset;
         if (length > room) {
             length = room;

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { HF6853_FRAME_OVERHEAD = 9, HF6853_MAX_PAYLOAD = 511, HF6853_RUNTIME_PA_BIAS = 0xb8 };
+#include "hf6853_protocol.h"
 
 typedef struct {
     void (*power)(bool enabled);
@@ -61,14 +61,16 @@ typedef struct {
     uint8_t rx[HF6853_FRAME_OVERHEAD + HF6853_MAX_PAYLOAD];
 } Hf6853;
 
-size_t hf6853_make_frame(uint8_t *out, size_t capacity, uint8_t command, uint8_t field2,
-                         uint8_t field3, const uint8_t *payload, size_t length);
+size_t hf6853_make_frame(uint8_t *out, size_t capacity, uint8_t command, uint8_t direction,
+                         uint8_t status, const uint8_t *payload, size_t length);
 void hf6853_start(Hf6853 *modem, Hf6853Io io, uint32_t now_ms);
 void hf6853_receive(Hf6853 *modem, uint8_t byte, uint32_t now_ms);
 void hf6853_discard_rx(Hf6853 *modem);
 void hf6853_tick(Hf6853 *modem, uint32_t now_ms);
-bool hf6853_command(Hf6853 *modem, uint8_t command, uint8_t field3, const uint8_t *payload,
-                    size_t length, bool raw);
+typedef enum { HF_COMPUTE_SUM, HF_ZERO_SUM } HfChecksumMode;
+
+bool hf6853_command(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_t *payload,
+                    size_t length, HfChecksumMode checksum_mode);
 void hf6853_query_quality(Hf6853 *modem);
 void hf6853_recover(Hf6853 *modem, uint32_t now_ms);
 

@@ -110,20 +110,20 @@ test: $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms 
 	$(BUILD)/test-keypad
 	python3 -B -m unittest discover -s tests/host -p test_ptt.py
 
-$(BUILD)/test-hf6853: tests/host/hf6853.c src/radio/hf6853.c src/radio/hf6853.h Makefile
+$(BUILD)/test-hf6853: tests/host/hf6853.c src/radio/hf6853.c src/radio/hf6853.h src/radio/hf6853_protocol.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/hf6853.c src/radio/hf6853.c -o $@
 
 FM_TEST_SOURCES := tests/host/fm.c src/storage/codeplug.c src/radio/fm.c src/radio/tone.c src/storage/vfo_store.c
-$(BUILD)/test-fm: $(FM_TEST_SOURCES) src/storage/codeplug.h src/radio/fm.h src/radio/tone.h src/storage/vfo_store.h Makefile
+$(BUILD)/test-fm: $(FM_TEST_SOURCES) src/storage/codeplug.h src/radio/fm.h src/radio/tone.h src/radio/bk4819.h src/storage/vfo_store.h src/board/spi_nor.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) $(FM_TEST_SOURCES) -o $@
 
-$(BUILD)/test-cps: tests/host/cps.c src/service/cps.c src/service/cps.h Makefile
+$(BUILD)/test-cps: tests/host/cps.c src/service/cps.c src/service/cps.h src/board/spi_nor.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/cps.c src/service/cps.c -o $@
 
-$(BUILD)/test-sms: tests/host/sms.c src/storage/sms.c src/storage/sms.h Makefile
+$(BUILD)/test-sms: tests/host/sms.c src/storage/sms.c src/storage/sms.h src/board/spi_nor.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/sms.c src/storage/sms.c -o $@
 

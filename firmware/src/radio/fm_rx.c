@@ -1,4 +1,5 @@
 #include "fm_rx.h"
+#include "bk4819.h"
 
 #include "board.h"
 #include "FreeRTOS.h"
@@ -9,8 +10,6 @@ typedef struct {
     uint16_t value;
 } BkRegister;
 
-enum { PA_CTL_ENABLE = 0x0080, PA_DRIVE_STOCK = 0x007f, PA_DRIVE_MIN = 0x0040 };
-
 static void bk_update(uint8_t reg, uint16_t mask, uint16_t value)
 {
     board_bk_write(reg, (board_bk_read(reg) & ~mask) | value);
@@ -19,10 +18,10 @@ static void bk_update(uint8_t reg, uint16_t mask, uint16_t value)
 static void receiver_enable(void)
 {
     /* Stock 0x08004404. */
-    board_bk_write(0x37, 0x1f0f);
+    board_bk_write(BK_REG_POWER, BK_POWER_RX);
     vTaskDelay(pdMS_TO_TICKS(10) + 1);
-    board_bk_write(0x30, 0x0200);
-    board_bk_write(0x30, 0xbff1);
+    board_bk_write(BK_REG_ENABLE, BK_ENABLE_IDLE);
+    board_bk_write(BK_REG_ENABLE, BK_ENABLE_RX);
 }
 
 static void configure_tone(RadioTone tone)
@@ -30,19 +29,19 @@ static void configure_tone(RadioTone tone)
     /* Stock 0x08003814 writes the same code for receive and transmit. */
     switch (tone.kind) {
     case TONE_NONE:
-        board_bk_write(0x51, 0);
+        board_bk_write(BK_REG_SUBAUDIO, 0);
         break;
     case TONE_CTCSS:
-        board_bk_write(0x51, 0x9041);
-        board_bk_write(0x07, (uint16_t)(tone.value * 413u / 200u));
+        board_bk_write(BK_REG_SUBAUDIO, BK_SUBAUDIO_CTCSS);
+        board_bk_write(BK_REG_SUBAUDIO_FREQ, (uint16_t)(tone.value * 413u / 200u));
         break;
     case TONE_DCS:
     case TONE_DCS_REVERSE: {
         uint32_t word = radio_tone_dcs_word(tone);
-        board_bk_write(0x51, tone.kind == TONE_DCS ? 0x802a : 0xa02a);
-        board_bk_write(0x07, 0x0ad7);
-        board_bk_write(0x08, word & 0x0fff);
-        board_bk_write(0x08, 0x8000u | (word >> 12));
+        board_bk_write(BK_REG_SUBAUDIO, tone.kind == TONE_DCS ? BK_SUBAUDIO_DCS : BK_SUBAUDIO_DCS_REVERSE);
+        board_bk_write(BK_REG_SUBAUDIO_FREQ, BK_DCS_RATE);
+        board_bk_write(BK_REG_DCS_CODE, word & BK_DCS_HALF_MASK);
+        board_bk_write(BK_REG_DCS_CODE, BK_DCS_HIGH_WORD | (word >> BK_DCS_HALF_BITS));
         break;
     }
     }
@@ -56,40 +55,58 @@ static void apply_af_calibration(const uint8_t header[FM_CAL_HEADER_SIZE])
         {0x8dde, 0x335a}, {0x8eb3, 0x32ba}, {0x8f88, 0x3201}, {0x8be3, 0x352d}
     };
     static const uint16_t single[] = {0xe61c, 0xdf22, 0xd42d, 0xcc35, 0xfa02, 0xf50b};
-    unsigned low = header[10] < 7 ? header[10] : 7;
-    unsigned high = header[8] < 7 ? header[8] : 7;
-    board_bk_write(0x75, single[header[11] < 5 ? header[11] : 5]);
-    board_bk_write(0x54, filters[low][0]);
-    board_bk_write(0x55, filters[low][1]);
-    board_bk_write(0x74, single[header[9] < 5 ? header[9] : 5]);
-    board_bk_write(0x44, filters[high][0]);
-    board_bk_write(0x45, filters[high][1]);
+    enum {
+        LAST_PAIR = sizeof filters / sizeof filters[0] - 1,
+        LAST_SINGLE = sizeof single / sizeof single[0] - 1
+    };
+    unsigned low = header[FM_CAL_LOW_PAIR] < LAST_PAIR ? header[FM_CAL_LOW_PAIR] : LAST_PAIR;
+    unsigned high = header[FM_CAL_HIGH_PAIR] < LAST_PAIR ? header[FM_CAL_HIGH_PAIR] : LAST_PAIR;
+    board_bk_write(BK_REG_AF_LOW_SINGLE,
+                   single[header[FM_CAL_LOW_SINGLE] < LAST_SINGLE ? header[FM_CAL_LOW_SINGLE] : LAST_SINGLE]);
+    board_bk_write(BK_REG_AF_LOW_A, filters[low][0]);
+    board_bk_write(BK_REG_AF_LOW_B, filters[low][1]);
+    board_bk_write(BK_REG_AF_HIGH_SINGLE,
+                   single[header[FM_CAL_HIGH_SINGLE] < LAST_SINGLE ? header[FM_CAL_HIGH_SINGLE] : LAST_SINGLE]);
+    board_bk_write(BK_REG_AF_HIGH_A, filters[high][0]);
+    board_bk_write(BK_REG_AF_HIGH_B, filters[high][1]);
 }
 
 static void receiver_initialize(const FmCalibration *calibration)
 {
     /* Stock 0x0801D860(1), BK reset and fixed AGC at 0x08004214 and 0x08003630. */
     static const BkRegister startup[] = {
-        {0x00, 0x0000}, {0x37, 0x1d0f}, {0x13, 0x03be}, {0x12, 0x037b},
-        {0x11, 0x027b}, {0x10, 0x007a}, {0x14, 0x0019}, {0x49, 0x2a38},
-        {0x7b, 0x8420}, {0x33, 0x0100}, {0x34, 0x0000}, {0x35, 0x0000},
-        {0x1e, 0x4c58}, {0x1f, 0xa656}, {0x3e, 0xa037}, {0x7d, 0xe950},
-        {0x26, 0x13a0}
+        {BK_REG_RESET, 0x0000},
+        {BK_REG_POWER, BK_POWER_DEFAULT},
+        {BK_REG_AGC_GAIN_3, 0x03be},
+        {BK_REG_AGC_GAIN_2, 0x037b},
+        {BK_REG_AGC_GAIN_1, 0x027b},
+        {BK_REG_AGC_GAIN_0, 0x007a},
+        {BK_REG_AGC_GAIN_4, 0x0019},
+        {BK_REG_AGC_THRESHOLD, 0x2a38},
+        {BK_REG_STOCK_7B, 0x8420},
+        {BK_REG_GPIO, 0x0100},
+        {BK_REG_GPIO_MUX_4_6, 0x0000},
+        {BK_REG_GPIO_MUX_0_3, 0x0000},
+        {BK_REG_STOCK_1E, 0x4c58},
+        {BK_REG_PLL, 0xa656},
+        {BK_REG_BAND_THRESHOLD, 0xa037},
+        {BK_REG_MIC_GAIN, 0xe950},
+        {BK_REG_STOCK_26, 0x13a0}
     };
     board_speaker_mute(true);
     board_bk_bus_enable();
     vTaskDelay(pdMS_TO_TICKS(20) + 1);
-    board_bk_write(0, 0x8000);
+    board_bk_write(BK_REG_RESET, BK_RESET_ASSERT);
     vTaskDelay(pdMS_TO_TICKS(10) + 1);
     for (unsigned i = 0; i < sizeof startup / sizeof startup[0]; ++i) {
         board_bk_write(startup[i].reg, startup[i].value);
     }
     apply_af_calibration(calibration->header);
     receiver_enable();
-    board_bk_write(0x71, 0x0000);
-    board_bk_write(0x71, 0x68dc);
-    bk_update(0x31, 0x0002, 0);
-    board_bk_write(0x47, 0x6040);
+    board_bk_write(BK_REG_TONE1_FREQ, 0x0000);
+    board_bk_write(BK_REG_TONE1_FREQ, BK_TONE1_DEFAULT);
+    bk_update(BK_REG_FEATURES, BK_SCRAMBLE_ENABLE, 0);
+    board_bk_write(BK_REG_AF_OUTPUT, BK_AF_MUTE);
     board_route_analog();
 }
 
@@ -99,25 +116,25 @@ static bool receiver_tune(const FmSettings *settings, const FmCalibration *calib
     /* FM with carrier squelch, based on stock 0x0801AD8C / 0x08004078. */
     static const uint8_t glitch[FM_SQL_MAX + 1] = {30,50,70,90,110,130,150,170,190,210,255};
     board_speaker_mute(true);
-    board_bk_write(0x47, 0x6040);
-    board_bk_write(0x43, settings->narrow ? 0x4048 : 0x3028);
-    bk_update(0x31, 0x0008, 0);
-    board_bk_write(0x28, 0x6b38);
-    board_bk_write(0x29, 0xab40);
+    board_bk_write(BK_REG_AF_OUTPUT, BK_AF_MUTE);
+    board_bk_write(BK_REG_BANDWIDTH, settings->narrow ? BK_BW_NARROW : BK_BW_WIDE);
+    bk_update(BK_REG_FEATURES, BK_COMPANDER_ENABLE, 0);
+    board_bk_write(BK_REG_EXPANDER, BK_EXPANDER_DEFAULT);
+    board_bk_write(BK_REG_COMPRESSOR, BK_COMPRESSOR_DEFAULT);
     uint16_t lo = (uint16_t)tuning->frequency_10hz;
     uint16_t hi = (uint16_t)(tuning->frequency_10hz >> 16);
-    board_bk_write(0x38, lo);
-    board_bk_write(0x39, hi);
+    board_bk_write(BK_REG_FREQ_LOW, lo);
+    board_bk_write(BK_REG_FREQ_HIGH, hi);
     configure_tone(settings->rx_tone);
     uint8_t threshold = glitch[calibration->glitch_level % sizeof glitch];
-    board_bk_write(0x4d, 0xa000u + threshold);
-    board_bk_write(0x4e, 0x6f00u + threshold);
-    board_bk_write(0x4f, tuning->noise_threshold);
-    board_bk_write(0x78, tuning->rssi_threshold);
-    bk_update(0x73, 0x0010, 0);
+    board_bk_write(BK_REG_GLITCH_0, BK_GLITCH_0_BASE + threshold);
+    board_bk_write(BK_REG_GLITCH_1, BK_GLITCH_1_BASE + threshold);
+    board_bk_write(BK_REG_NOISE_THRESHOLD, tuning->noise_threshold);
+    board_bk_write(BK_REG_RSSI_THRESHOLD, tuning->rssi_threshold);
+    bk_update(BK_REG_AFC, BK_AFC_DISABLE, 0);
     receiver_enable();
-    bk_update(0x33, 0x003e, tuning->uhf ? 0x0010 : 0x0002);
-    return board_bk_read(0x38) == lo && board_bk_read(0x39) == hi;
+    bk_update(BK_REG_GPIO, BK_ROUTE_MASK, tuning->uhf ? BK_ROUTE_UHF_RX : BK_ROUTE_VHF_RX);
+    return board_bk_read(BK_REG_FREQ_LOW) == lo && board_bk_read(BK_REG_FREQ_HIGH) == hi;
 }
 
 static bool tone_changed(RadioTone previous, RadioTone current)
@@ -130,28 +147,28 @@ static void receiver_audio(const FmCalibration *calibration, bool enabled)
 {
     if (enabled) {
         /* Stock 0x0800442C applies the AF gain via 0x08004A0C. */
-        uint16_t gain = 0xb00fu + ((uint16_t)calibration->af_gain << 4);
-        uint16_t revision = board_bk_read(0x01);
+        uint16_t gain = BK_AF_GAIN_BASE + ((uint16_t)calibration->af_gain << BK_AF_GAIN_SHIFT);
+        uint16_t revision = board_bk_read(BK_REG_REVISION);
         if (revision == 2 || revision == 3 || revision == 6 || revision == 7) {
             gain -= 3;
         }
-        board_bk_write(0x48, gain);
+        board_bk_write(BK_REG_AF_GAIN, gain);
     }
-    board_bk_write(0x47, enabled ? 0x6140 : 0x6040);
+    board_bk_write(BK_REG_AF_OUTPUT, enabled ? BK_AF_FM : BK_AF_MUTE);
     board_speaker_mute(!enabled);
 }
 
 static uint16_t pa_drive(FmPower power)
 {
-    return power == FM_POWER_ULTRA_LOW ? PA_DRIVE_MIN : PA_DRIVE_STOCK;
+    return power == FM_POWER_ULTRA_LOW ? BK_PA_DRIVE_MIN : BK_PA_DRIVE_STOCK;
 }
 
 static void transmitter_off(FmPower power)
 {
-    board_bk_write(0x36, pa_drive(power));
-    bk_update(0x33, 0x002c, 0);
-    board_bk_write(0x30, 0x0200);
-    board_bk_write(0x47, 0x6040);
+    board_bk_write(BK_REG_PA, pa_drive(power));
+    bk_update(BK_REG_GPIO, BK_TX_ROUTE_MASK, 0);
+    board_bk_write(BK_REG_ENABLE, BK_ENABLE_IDLE);
+    board_bk_write(BK_REG_AF_OUTPUT, BK_AF_MUTE);
 }
 
 static bool transmitter_on(const FmCalibration *calibration, const FmSettings *settings)
@@ -161,38 +178,39 @@ static bool transmitter_on(const FmCalibration *calibration, const FmSettings *s
     FmTuning tuning;
     if ((unsigned)settings->power >= FM_POWER_COUNT ||
         !fm_tuning(calibration, &tx, &tuning) || !radio_tone_valid(settings->tx_tone) ||
-        tuning.pa == 0 || tuning.pa > 63 || tuning.deviation == 0 || tuning.deviation == 0xffffu) {
+        tuning.pa == 0 || tuning.pa > 63 || tuning.deviation == 0 || tuning.deviation == UINT16_MAX) {
         return false;
     }
     /* Stock 0x080046C4, 0x08004680 and 0x08004370. Arm PA only after readback and a live PTT check. */
     board_speaker_mute(true);
     transmitter_off(settings->power);
-    bk_update(0x33, 0x003e, 0);
+    bk_update(BK_REG_GPIO, BK_ROUTE_MASK, 0);
     uint16_t lo = (uint16_t)tuning.frequency_10hz;
     uint16_t hi = (uint16_t)(tuning.frequency_10hz >> 16);
-    board_bk_write(0x38, lo);
-    board_bk_write(0x39, hi);
-    if (board_bk_read(0x38) != lo || board_bk_read(0x39) != hi) {
+    board_bk_write(BK_REG_FREQ_LOW, lo);
+    board_bk_write(BK_REG_FREQ_HIGH, hi);
+    if (board_bk_read(BK_REG_FREQ_LOW) != lo || board_bk_read(BK_REG_FREQ_HIGH) != hi) {
         return false;
     }
     configure_tone(settings->tx_tone);
-    board_bk_write(0x47, 0x6140);
-    board_bk_write(0x7d, 0xe940u + calibration->mic_gain);
-    board_bk_write(0x40, tuning.deviation);
-    bk_update(0x73, 0x0010, 0);
-    board_bk_write(0x37, 0x1d0f);
+    board_bk_write(BK_REG_AF_OUTPUT, BK_AF_FM);
+    board_bk_write(BK_REG_MIC_GAIN, BK_MIC_GAIN_BASE + calibration->mic_gain);
+    board_bk_write(BK_REG_DEVIATION, tuning.deviation);
+    bk_update(BK_REG_AFC, BK_AFC_DISABLE, 0);
+    board_bk_write(BK_REG_POWER, BK_POWER_DEFAULT);
     vTaskDelay(pdMS_TO_TICKS(10) + 1);
     if (!board_ptt_pressed()) {
         return false;
     }
-    board_bk_write(0x52, 0x028f);
-    board_bk_write(0x30, 0x0200);
-    board_bk_write(0x30, 0xc1fe);
+    board_bk_write(BK_REG_CTCSS_DETECT, BK_CTCSS_THRESHOLDS);
+    board_bk_write(BK_REG_ENABLE, BK_ENABLE_IDLE);
+    board_bk_write(BK_REG_ENABLE, BK_ENABLE_TX);
     board_tx_band(tuning.uhf);
-    bk_update(0x33, 0x003e, tuning.uhf ? 0x0028 : 0x000c);
+    bk_update(BK_REG_GPIO, BK_ROUTE_MASK, tuning.uhf ? BK_ROUTE_UHF_TX : BK_ROUTE_VHF_TX);
     /* Ultra low keeps the calibrated low-power bias and reduces both BK4819 gain stages.
      * The drive was set before opening the RF path. Antenna power is board-dependent. */
-    board_bk_write(0x36, (uint16_t)(pa_drive(settings->power) | PA_CTL_ENABLE | (uint16_t)tuning.pa << 10));
+    board_bk_write(BK_REG_PA, (uint16_t)(pa_drive(settings->power) | BK_PA_ENABLE |
+                                         (uint16_t)tuning.pa << BK_PA_BIAS_SHIFT));
     return true;
 }
 
@@ -253,8 +271,8 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
 
     if (ptt && !receiver->ptt_latched) {
         receiver->ptt_latched = true;
-        uint16_t detector = board_bk_read(0x0c);
-        bool carrier = (detector & 0x0002u) != 0;
+        uint16_t detector = board_bk_read(BK_REG_DETECTOR);
+        bool carrier = (detector & BK_CARRIER) != 0;
         /* Stock 0x0800988E blocks on carrier in mode 1, 0x0800444A on open RX in mode 2. */
         bool busy = carrier && (settings->tx_admit != 2 || radio_tone_matches(settings->rx_tone, detector));
         if (status->valid && tx_allowed && calibration->from_flash && !settings->scan &&
@@ -285,10 +303,10 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
         return;
     }
     receiver->last_sample = now;
-    status->rssi = board_bk_read(0x67) & 0x01ff;
-    uint16_t detector = board_bk_read(0x0c);
+    status->rssi = board_bk_read(BK_REG_RSSI) & BK_RSSI_MASK;
+    uint16_t detector = board_bk_read(BK_REG_DETECTOR);
     status->tone_match = radio_tone_matches(settings->rx_tone, detector);
-    status->rf_carrier = (detector & 0x0002u) != 0;
+    status->rf_carrier = (detector & BK_CARRIER) != 0;
     status->carrier = status->rf_carrier && status->tone_match;
     bool audio = monitor || (status->tone_match && (status->carrier || settings->squelch == 0));
     if (audio != status->audio) {

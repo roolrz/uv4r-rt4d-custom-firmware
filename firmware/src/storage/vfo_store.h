@@ -1,10 +1,11 @@
 #ifndef RADIO_VFO_STORE_H
 #define RADIO_VFO_STORE_H
 
+#include "spi_nor.h"
 #include "codeplug.h"
 #include <stddef.h>
 
-enum { VFO_NOR_SECTOR = 4096, VFO_NOR_PAGE = 256 };
+enum { VFO_NOR_SECTOR = NOR_SECTOR_SIZE, VFO_NOR_PAGE = NOR_PAGE_SIZE };
 
 typedef struct {
     bool (*read)(uint32_t address, uint8_t *out, size_t size);

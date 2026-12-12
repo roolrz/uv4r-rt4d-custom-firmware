@@ -5,10 +5,15 @@
 
 #include <string.h>
 
+#define DMR_ALL_CALL_ID 0xaaaaaaaau
+#define DMR_MAX_ID_BCD  0x16776415u
+
+enum { CALL_PRIVATE = 1, CALL_GROUP = 2, CALL_ALL = 4 };
+
 static bool radio_id_valid(uint32_t packed)
 {
     /* Stock ID editors accept up to 16776415 before packing the decimal digits. */
-    if (packed == 0 || packed > 0x16776415u) {
+    if (packed == 0 || packed > DMR_MAX_ID_BCD) {
         return false;
     }
     for (; packed; packed >>= 4) {
@@ -21,7 +26,7 @@ static bool radio_id_valid(uint32_t packed)
 
 void dmr_id_text(char out[DMR_ID_TEXT_SIZE], uint32_t packed)
 {
-    if (packed == 0xaaaaaaaau) {
+    if (packed == DMR_ALL_CALL_ID) {
         memcpy(out, "16777215", DMR_ID_TEXT_SIZE);
         return;
     }
@@ -43,17 +48,17 @@ bool dmr_set_target(DmrProfile *profile, uint32_t decimal, bool group)
         decimal /= 10u;
     }
     profile->contact_id = packed;
-    profile->contact_type = group ? 2u : 1u;
+    profile->contact_type = group ? CALL_GROUP : CALL_PRIVATE;
     return true;
 }
 
 static DmrProfileResult read_contact(DmrFlashRead read, unsigned index, DmrContact *contact)
 {
-    uint8_t record[21];
+    uint8_t record[STOCK_CONTACT_SIZE];
     if (index >= DMR_CONTACT_COUNT) {
         return DMR_PROFILE_UNSUPPORTED;
     }
-    if (!read(0x5e000u + 21u * index, record, sizeof record)) {
+    if (!read(STOCK_CONTACT_BASE + sizeof record * index, record, sizeof record)) {
         return DMR_PROFILE_READ_ERROR;
     }
     if (record[0] > 2) {
@@ -77,16 +82,16 @@ bool dmr_read_contact(DmrFlashRead read, unsigned index, DmrContact *contact)
 
 bool dmr_read_log_peer(DmrFlashRead read, unsigned index, DmrLogPeer *peer)
 {
-    uint8_t record[32];
-    if (index >= DMR_LOG_COUNT || !read(0x126000u + 32u * index, record, sizeof record) ||
+    uint8_t record[STOCK_CALL_LOG_SIZE];
+    if (index >= DMR_LOG_COUNT || !read(STOCK_CALL_LOG_BASE + sizeof record * index, record, sizeof record) ||
         record[0] > 1 || record[1] > 2) {
         return false;
     }
     peer->incoming = record[0] != 0;
     peer->type = (uint8_t)(1u << record[1]);
     /* Group calls retain the talkgroup, private calls retain the other station. */
-    peer->id = stock_le32(record + (peer->incoming && peer->type == 1 ? 2u : 6u));
-    return radio_id_valid(peer->id) || (peer->type == 4 && peer->id == 0xaaaaaaaau);
+    peer->id = stock_le32(record + (peer->incoming && peer->type == CALL_PRIVATE ? 2u : 6u));
+    return radio_id_valid(peer->id) || (peer->type == CALL_ALL && peer->id == DMR_ALL_CALL_ID);
 }
 
 DmrProfileResult dmr_load(DmrProfile *profile, const StockChannel *channel, const uint8_t *settings,
@@ -99,14 +104,14 @@ DmrProfileResult dmr_load(DmrProfile *profile, const StockChannel *channel, cons
     }
     *profile = (DmrProfile){
         .channel = *channel,
-        .radio_id = (channel->options & 8u) ? channel->channel_id : stock_le32(settings + 0x180),
-        .tx_level = settings[0x188] % 25u,
-        .rx_level = settings[0x187] % 25u,
-        .setting_4d = settings[0x193] % 17u,
-        .setting_55 = 1u + (settings[0x196] & 1u),
-        .setting_5d = settings[0x195] & 1u,
-        .setting_0c = submode == 1 ? 0 : settings[0x63],
-        .mic = {settings[0x185], settings[0x186]},
+        .radio_id = (channel->options & 8u) ? channel->channel_id : stock_le32(settings + STOCK_DMR_RADIO_ID),
+        .tx_level = settings[STOCK_DMR_TX_LEVEL] % 25u,
+        .rx_level = settings[STOCK_DMR_RX_LEVEL] % 25u,
+        .setting_4d = settings[STOCK_DMR_SETTING_4D] % 17u,
+        .setting_55 = 1u + (settings[STOCK_DMR_SETTING_55] & 1u),
+        .setting_5d = settings[STOCK_DMR_SETTING_5D] & 1u,
+        .setting_0c = submode == 1 ? 0 : settings[STOCK_DMR_SETTING_0C],
+        .mic = {settings[STOCK_DMR_MIC_0], settings[STOCK_DMR_MIC_1]},
         .tx_permitted = !channel->receive_only && fm_band(channel->tx_10hz, &tx_band) && rx_band == tx_band &&
                         stock_tx_frequency_allowed(settings, channel->tx_10hz)
     };
@@ -121,8 +126,8 @@ DmrProfileResult dmr_load(DmrProfile *profile, const StockChannel *channel, cons
     profile->contact_type = contact.type;
     profile->contact_id = contact.id;
     if (channel->rx_group) {
-        uint8_t record[80];
-        if (!read(0xc6000u + 80u * (channel->rx_group - 1u), record, sizeof record)) {
+        uint8_t record[STOCK_RX_GROUP_SIZE];
+        if (!read(STOCK_RX_GROUP_BASE + sizeof record * (channel->rx_group - 1u), record, sizeof record)) {
             return DMR_PROFILE_READ_ERROR;
         }
         for (unsigned i = 0; i < DMR_GROUP_SIZE; ++i) {
@@ -130,7 +135,7 @@ DmrProfileResult dmr_load(DmrProfile *profile, const StockChannel *channel, cons
             if (contact_result == DMR_PROFILE_READ_ERROR) {
                 return contact_result;
             }
-            if (contact_result == DMR_PROFILE_READY && contact.type == 2) {
+            if (contact_result == DMR_PROFILE_READY && contact.type == CALL_GROUP) {
                 profile->groups[profile->group_count++] = contact.id;
             }
         }
@@ -146,7 +151,25 @@ static void store_be32(uint8_t *bytes, uint32_t value)
     bytes[3] = (uint8_t)value;
 }
 
-enum { BIAS_CONFIG_STEP = 13, DMR_ULTRA_LOW_PA_BIAS = 6, BIAS_REPLY_MS = 100 };
+enum {
+    STEP_STOP_RX,
+    STEP_CHANNEL,
+    STEP_SLOT,
+    STEP_TX_LEVEL,
+    STEP_RX_LEVEL,
+    STEP_SETTING_4D,
+    STEP_SETTING_55,
+    STEP_SETTING_5D,
+    STEP_SETTING_0C,
+    STEP_MIC,
+    STEP_RADIO_ID,
+    STEP_RX_GROUP,
+    STEP_CONFIG_81,
+    STEP_BIAS,
+    STEP_DONE
+};
+
+enum { DMR_ULTRA_LOW_PA_BIAS = 6, BIAS_REPLY_MS = 100 };
 
 static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
 {
@@ -157,15 +180,33 @@ static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
     /* FM100B V1.2.0.32 0x7D5A8 writes the working PA bias in normal idle mode.
      * The band is selected by 0x82. Selectors 1 and 2 address the UHF and VHF tables
      * if the module is in its calibration mode. The value here needs RF measurement. */
-    uint8_t payload[] = {1, band == FM_UHF ? 1u : 2u, 1, 1, DMR_ULTRA_LOW_PA_BIAS};
-    return hf6853_command(modem, HF6853_RUNTIME_PA_BIAS, 1, payload, sizeof payload, false);
+    uint8_t payload[] = {
+        HF_BIAS_SET, band == FM_UHF ? HF_BIAS_UHF : HF_BIAS_VHF,
+        HF_BIAS_FIRST_GROUP, HF_BIAS_FIRST_TABLE, DMR_ULTRA_LOW_PA_BIAS
+    };
+    return hf6853_command(modem, HF6853_RUNTIME_PA_BIAS, HF_REQUEST, payload, sizeof payload, HF_COMPUTE_SUM);
+}
+
+/* Stock direct frame at 0x08006E34. Only the first byte varies by profile.
+ * The meaning of the following vendor parameters is still unknown. */
+static bool send_setting_5d(Hf6853 *modem, uint8_t setting)
+{
+    const uint8_t payload[] = {
+        setting, 0x0a,
+        0xff, 0xc8, 0x01, 0x28,
+        0xff, 0x14, 0x02, 0x50,
+        0xff, 0x14, 0x03, 0x50,
+        0xff, 0x14, 0x04, 0x50,
+        0xff, 0x14, 0x05, 0x50
+    };
+    return hf6853_command(modem, HF_CMD_SETTING_5D, HF_REQUEST, payload, sizeof payload, HF_ZERO_SUM);
 }
 
 static bool stop_receive(Hf6853 *modem)
 {
-    uint8_t payload[15];
-    memset(payload, 0x0f, sizeof payload);
-    return hf6853_command(modem, 0x3e, 1, payload, sizeof payload, true);
+    uint8_t payload[HF_STOP_RX_SIZE];
+    memset(payload, HF_STOP_RX_FILL, sizeof payload);
+    return hf6853_command(modem, HF_CMD_STOP_RX, HF_REQUEST, payload, sizeof payload, HF_ZERO_SUM);
 }
 
 static bool configure(Hf6853 *modem, const DmrProfile *profile, size_t step)
@@ -173,58 +214,71 @@ static bool configure(Hf6853 *modem, const DmrProfile *profile, size_t step)
     /* Stock digital channel selection 0x0801ADF6–0x0801AEEA. */
     const StockChannel *channel = &profile->channel;
     switch (step) {
-    case 0: return stop_receive(modem);
-    case 1: {
-        uint8_t payload[20] = {channel->time_slot, channel->color_code, (channel->options >> 2) & 1u};
-        store_be32(payload + 3, channel->rx_10hz * 10u);
-        store_be32(payload + 7, channel->tx_10hz * 10u);
-        payload[11] = profile->contact_type;
-        store_be32(payload + 12, profile->contact_type == 4 ? 0xaaaaaaaau : profile->contact_id);
-        payload[17] = profile->ultra_low ? 0 : channel->power;
-        return hf6853_command(modem, 0x82, 1, payload, sizeof payload, false);
+    case STEP_STOP_RX:
+        return stop_receive(modem);
+    case STEP_CHANNEL: {
+        uint8_t payload[HF_CHANNEL_SIZE] = {
+            [HF_CHANNEL_SLOT] = channel->time_slot,
+            [HF_CHANNEL_COLOR_CODE] = channel->color_code,
+            [HF_CHANNEL_OPTION] = (channel->options >> 2) & 1u,
+            [HF_CHANNEL_CALL_TYPE] = profile->contact_type,
+            [HF_CHANNEL_POWER] = profile->ultra_low ? 0 : channel->power
+        };
+        store_be32(payload + HF_CHANNEL_RX_HZ, channel->rx_10hz * 10u);
+        store_be32(payload + HF_CHANNEL_TX_HZ, channel->tx_10hz * 10u);
+        store_be32(payload + HF_CHANNEL_TARGET_ID,
+                    profile->contact_type == CALL_ALL ? DMR_ALL_CALL_ID : profile->contact_id);
+        return hf6853_command(modem, HF_CMD_CHANNEL, HF_REQUEST, payload, sizeof payload, HF_COMPUTE_SUM);
     }
-    case 2: {
+    case STEP_SLOT: {
         uint8_t option = channel->options & 1u;
-        return hf6853_command(modem, 0x62, 1, (uint8_t[]){option, option}, 2, false);
+        return hf6853_command(modem, HF_CMD_SLOT, HF_REQUEST, (uint8_t[]){option, option}, 2, HF_COMPUTE_SUM);
     }
-    case 3: return hf6853_command(modem, 0x02, 1, &profile->tx_level, 1, false);
-    case 4: return hf6853_command(modem, 0x0b, 1, &profile->rx_level, 1, false);
-    case 5: return hf6853_command(modem, 0x4d, 1, &profile->setting_4d, 1, false);
-    case 6: return hf6853_command(modem, 0x55, 1, &profile->setting_55, 1, false);
-    case 7: {
-        /* Direct frame at 0x08006E34, with its original zero checksum bytes. */
-        uint8_t payload[] = {profile->setting_5d,0x0a,0xff,0xc8,0x01,0x28,0xff,0x14,0x02,0x50,
-                             0xff,0x14,0x03,0x50,0xff,0x14,0x04,0x50,0xff,0x14,0x05,0x50};
-        return hf6853_command(modem, 0x5d, 1, payload, sizeof payload, true);
-    }
-    case 8: return hf6853_command(modem, 0x0c, 1, &profile->setting_0c, 1, false);
-    case 9: {
+    case STEP_TX_LEVEL:
+        return hf6853_command(modem, HF_CMD_TX_LEVEL, HF_REQUEST, &profile->tx_level, 1, HF_COMPUTE_SUM);
+    case STEP_RX_LEVEL:
+        return hf6853_command(modem, HF_CMD_RX_LEVEL, HF_REQUEST, &profile->rx_level, 1, HF_COMPUTE_SUM);
+    case STEP_SETTING_4D:
+        return hf6853_command(modem, HF_CMD_SETTING_4D, HF_REQUEST, &profile->setting_4d, 1, HF_COMPUTE_SUM);
+    case STEP_SETTING_55:
+        return hf6853_command(modem, HF_CMD_SETTING_55, HF_REQUEST, &profile->setting_55, 1, HF_COMPUTE_SUM);
+    case STEP_SETTING_5D:
+        return send_setting_5d(modem, profile->setting_5d);
+    case STEP_SETTING_0C:
+        return hf6853_command(modem, HF_CMD_SETTING_0C, HF_REQUEST, &profile->setting_0c, 1, HF_COMPUTE_SUM);
+    case STEP_MIC: {
         uint8_t payload[] = {profile->mic[0], profile->mic[1], 0, 0};
-        return hf6853_command(modem, 0x49, 1, payload, sizeof payload, false);
+        return hf6853_command(modem, HF_CMD_MIC, HF_REQUEST, payload, sizeof payload, HF_COMPUTE_SUM);
     }
-    case 10: {
+    case STEP_RADIO_ID: {
+        /* Only the local radio ID is little endian on the wire. */
         uint32_t id = profile->radio_id;
         uint8_t payload[] = {(uint8_t)id, (uint8_t)(id >> 8), (uint8_t)(id >> 16), (uint8_t)(id >> 24)};
-        return hf6853_command(modem, 0x2a, 1, payload, sizeof payload, false);
+        return hf6853_command(modem, HF_CMD_RADIO_ID, HF_REQUEST, payload, sizeof payload, HF_COMPUTE_SUM);
     }
-    case 11: {
+    case STEP_RX_GROUP: {
         uint8_t payload[1 + 4 * DMR_GROUP_SIZE] = {profile->group_count};
         for (unsigned i = 0; i < profile->group_count; ++i) {
             store_be32(payload + 1 + i * 4, profile->groups[i]);
         }
-        return hf6853_command(modem, 0x84, 1, payload, 1u + 4u * profile->group_count, !channel->rx_group);
+        return hf6853_command(modem, HF_CMD_RX_GROUP, HF_REQUEST, payload,
+                              1u + 4u * profile->group_count,
+                              channel->rx_group ? HF_COMPUTE_SUM : HF_ZERO_SUM);
     }
-    case 12: return hf6853_command(modem, 0x81, 1, (uint8_t[]){0, 0}, 2, false);
-    case BIAS_CONFIG_STEP: return set_runtime_bias(modem, profile);
+    case STEP_CONFIG_81:
+        return hf6853_command(modem, HF_CMD_CONFIG_81, HF_REQUEST, (uint8_t[]){0, 0}, 2, HF_COMPUTE_SUM);
+    case STEP_BIAS:
+        return set_runtime_bias(modem, profile);
     default: return false;
     }
 }
 
 static bool ptt_command(Hf6853 *modem, const DmrProfile *profile, bool down)
 {
-    uint8_t payload[5] = {profile->contact_type};
-    store_be32(payload + 1, profile->contact_id);
-    return hf6853_command(modem, 0x06, down ? 1 : 0xff, payload, sizeof payload, false);
+    uint8_t payload[HF_CALL_REQUEST_SIZE] = {[HF_CALL_TYPE] = profile->contact_type};
+    store_be32(payload + HF_CALL_DESTINATION, profile->contact_id);
+    return hf6853_command(modem, HF_CMD_CALL, down ? HF_REQUEST : HF_PTT_RELEASE,
+                          payload, sizeof payload, HF_COMPUTE_SUM);
 }
 
 static void fail(DmrRadio *dmr, Hf6853 *modem, uint32_t now)
@@ -243,7 +297,8 @@ static void deselect(DmrRadio *dmr, Hf6853 *modem, DmrSelection selection, uint3
         return;
     }
     /* Stock 0x0801AEF2 sends both raw frames before waiting for 0x42. */
-    if (!stop_receive(modem) || !hf6853_command(modem, 0x42, 1, (uint8_t[]){0xff}, 1, true)) {
+    if (!stop_receive(modem) || !hf6853_command(modem, HF_CMD_LEAVE_DMR, HF_REQUEST,
+                                               (uint8_t[]){0xff}, 1, HF_ZERO_SUM)) {
         fail(dmr, modem, now);
         return;
     }
@@ -266,7 +321,7 @@ static bool tx_blocked(const DmrRadio *dmr, const Hf6853 *modem, const DmrProfil
                        uint32_t now, bool tx_allowed)
 {
     uint8_t admit = profile->channel.tx_admit;
-    bool receiving = dmr->status.call.state == 0x60;
+    bool receiving = dmr->status.call.state == HF_CALL_RX_START;
     bool busy = modem->channel_busy && now - modem->busy_since_ms < 500u;
     return !tx_allowed || !profile->tx_permitted || (admit && receiving) || (admit == 1 && busy);
 }
@@ -302,8 +357,8 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         dmr->call_sequence = modem->call.sequence;
     }
     uint8_t call_event = event ? modem->call.state : 0;
-    bool tx_finished = call_event == 0x62 || call_event == 0x6e;
-    if (call_event == 0x6c && ((enabled && dmr->status.phase == DMR_LISTENING) ||
+    bool tx_finished = call_event == HF_CALL_TX_END || call_event == HF_CALL_TX_END_ALT;
+    if (call_event == HF_CALL_REPEATER_FAILED && ((enabled && dmr->status.phase == DMR_LISTENING) ||
         (dmr->status.phase >= DMR_KEYING && dmr->status.phase <= DMR_UNKEYING))) {
         fail(dmr, modem, now);
         return;
@@ -335,8 +390,8 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         if (modem->phase == HF6853_LISTEN && modem->stats.startup_sent) {
             board_dmr_speaker(false);
-            if (configure(modem, profile, 0)) {
-                dmr->step = 0;
+            if (configure(modem, profile, STEP_STOP_RX)) {
+                dmr->step = STEP_STOP_RX;
                 dmr->started = now;
                 dmr->status.phase = DMR_CONFIGURING;
             } else {
@@ -347,9 +402,10 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     case DMR_CONFIGURING: {
-        bool settle = dmr->step == 0;
+        bool settle = dmr->step == STEP_STOP_RX;
         /* These two original raw templates advance on any response or after 10 ticks. */
-        bool optional = dmr->step == 7 || (dmr->step == 11 && !profile->channel.rx_group);
+        bool optional = dmr->step == STEP_SETTING_5D ||
+                        (dmr->step == STEP_RX_GROUP && !profile->channel.rx_group);
         if (settle ? elapsed < 20u : modem->pending && elapsed < (optional ? 10u : 100u)) {
             break;
         }
@@ -361,14 +417,14 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             dmr->config_retried = true;
             dmr->started = now;
             dmr->status = (DmrStatus){.phase = DMR_STARTING};
-        } else if (!settle && !optional && (modem->pending || modem->reply_status != 0)) {
+        } else if (!settle && !optional && (modem->pending || modem->reply_status != HF_STATUS_OK)) {
             fail(dmr, modem, now);
-        } else if (++dmr->step == BIAS_CONFIG_STEP + (profile->ultra_low && profile->tx_permitted ? 1u : 0u)) {
+        } else if (++dmr->step == (profile->ultra_low && profile->tx_permitted ? STEP_DONE : STEP_BIAS)) {
             dmr->status.phase = DMR_LISTENING;
             dmr->ptt_latched = ptt || board_ptt_pressed();
             if (modem->receiving_call) {
                 dmr->status.call = modem->call;
-                dmr->status.call.state = 0x60;
+                dmr->status.call.state = HF_CALL_RX_START;
                 board_dmr_speaker(true);
             }
         } else {
@@ -399,10 +455,10 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             deselect(dmr, modem, selection, now);
             break;
         }
-        if (call_event == 0x60 || call_event == 0x6f || call_event == 0x6d) {
+        if (call_event == HF_CALL_RX_START || call_event == HF_CALL_RX_END || call_event == HF_CALL_RESET) {
             dmr->status.call = modem->call;
-            board_dmr_speaker(modem->call.state == 0x60);
-            if (call_event == 0x60) {
+            board_dmr_speaker(modem->call.state == HF_CALL_RX_START);
+            if (call_event == HF_CALL_RX_START) {
                 dmr->last_quality_query = now - 500u;
             }
         }
@@ -410,7 +466,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             if (modem->pending && elapsed < BIAS_REPLY_MS) {
                 break;
             }
-            if (modem->pending || modem->reply_status != 0) {
+            if (modem->pending || modem->reply_status != HF_STATUS_OK) {
                 fail(dmr, modem, now);
                 break;
             }
@@ -456,16 +512,16 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
     case DMR_KEYING:
         if (!ptt || !enabled || !tx_allowed || elapsed >= 1000u) {
             unkey(dmr, modem, profile, now);
-        } else if (call_event == 0x61) {
+        } else if (call_event == HF_CALL_TX_START) {
             dmr->status.phase = DMR_TX;
-        } else if (call_event == 0x6d || call_event == 0x75) {
+        } else if (call_event == HF_CALL_RESET || call_event == HF_CALL_STATE_75) {
             unkey(dmr, modem, profile, now);
         }
         break;
     case DMR_TX:
         if (!ptt || !enabled || !tx_allowed ||
             (profile->channel.tx_limit_ms && now - dmr->tx_started >= profile->channel.tx_limit_ms) ||
-            call_event == 0x6d || call_event == 0x75) {
+            call_event == HF_CALL_RESET || call_event == HF_CALL_STATE_75) {
             unkey(dmr, modem, profile, now);
         }
         break;
@@ -475,7 +531,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     case DMR_LEAVING:
-        if (dmr->step == 0 && ((!modem->pending && modem->reply_status == 0) || elapsed >= 20u)) {
+        if (dmr->step == 0 && ((!modem->pending && modem->reply_status == HF_STATUS_OK) || elapsed >= 20u)) {
             /* Stock waits up to 20 ms for 0x42, then settles for another 20 ms. */
             modem->pending = false;
             dmr->started = now;

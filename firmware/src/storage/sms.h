@@ -1,6 +1,7 @@
 #ifndef SMS_H
 #define SMS_H
 
+#include "spi_nor.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -9,7 +10,7 @@ enum {
     SMS_RECORD_SIZE = 256,
     SMS_BODY_OFFSET = 0x38,
     SMS_BODY_SIZE = 160,
-    SMS_SECTOR_SIZE = 4096,
+    SMS_SECTOR_SIZE = NOR_SECTOR_SIZE,
     SMS_PRESET_BASE = 0xd6000,
     SMS_DRAFT_BASE = 0xd7000,
     SMS_INBOX_BASE = 0xde000,

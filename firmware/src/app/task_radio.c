@@ -90,7 +90,7 @@ static void task_radio(void *argument)
         dmr_tick(&dmr, &modem, &active_dmr, xTaskGetTickCount(), selection,
                  ptt && board_ptt_pressed(), tx_power_ok);
         dmr.status.busy = dmr.status.phase == DMR_LISTENING && revision == active_revision &&
-                          (dmr.status.call.state == 0x60 ||
+                          (dmr.status.call.state == HF_CALL_RX_START ||
                            (modem.channel_busy && now - modem.busy_since_ms < 500u));
         dmr_tx_confirmed = dmr.status.phase == DMR_TX ||
                            (dmr_tx_confirmed && dmr.status.phase == DMR_UNKEYING);

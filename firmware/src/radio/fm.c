@@ -14,21 +14,25 @@ static const uint32_t limits[FM_BAND_COUNT][2] = {
 /* Only the fields consumed by FM RX, from stock 0x08023FDC.
  * The first eight bins cover VHF (135 MHz origin), and all 16 cover UHF. */
 const FmCalibration fm_factory_calibration = {
-    .header = {[0] = 0x9a, [8] = 6, [9] = 0, [10] = 6, [11] = 4},
+    .header = {
+        [0] = FM_CAL_MAGIC,
+        [FM_CAL_HIGH_PAIR] = 6, [FM_CAL_HIGH_SINGLE] = 0,
+        [FM_CAL_LOW_PAIR] = 6, [FM_CAL_LOW_SINGLE] = 4
+    },
     .row = {
         [FM_VHF] = {
             [1] = 0x80,
-            [48] = 42,42,42,42,42,42,42,42,40,40,40,40,40,40,40,40,
-            [64] = 75,75,75,75,75,75,75,75,80,80,80,80,80,80,80,80,
-            [80] = 40,40,40,40,40,40,40,40,35,35,35,35,35,35,35,35,
-            [96] = 75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,75
+            [FM_CAL_NOISE_WIDE] = 42,42,42,42,42,42,42,42,40,40,40,40,40,40,40,40,
+            [FM_CAL_RSSI_WIDE] = 75,75,75,75,75,75,75,75,80,80,80,80,80,80,80,80,
+            [FM_CAL_NOISE_NARROW] = 40,40,40,40,40,40,40,40,35,35,35,35,35,35,35,35,
+            [FM_CAL_RSSI_NARROW] = 75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,75
         },
         [FM_UHF] = {
             [0] = 0x32, 0x80,
-            [48] = 42,43,43,43,43,43,43,43,43,44,44,44,44,44,44,44,
-            [64] = 75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,
-            [80] = 42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,
-            [96] = 75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,75
+            [FM_CAL_NOISE_WIDE] = 42,43,43,43,43,43,43,43,43,44,44,44,44,44,44,44,
+            [FM_CAL_RSSI_WIDE] = 75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,
+            [FM_CAL_NOISE_NARROW] = 42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,
+            [FM_CAL_RSSI_NARROW] = 75,75,75,75,75,75,75,75,75,75,75,75,75,75,75,75
         }
     },
     .mic_gain = 15,
@@ -88,11 +92,13 @@ bool fm_tuning(const FmCalibration *calibration, const FmSettings *settings, FmT
     const uint8_t *row = calibration->row[band];
     uint16_t offset = (uint16_t)(row[0] | row[1] << 8);
     tuning->frequency_10hz = settings->frequency_10hz + offset - 0x8000u;
-    tuning->noise_threshold = threshold(row[(settings->narrow ? 80 : 48) + index], noise[settings->squelch]);
-    tuning->rssi_threshold = threshold(row[(settings->narrow ? 96 : 64) + index], rssi[settings->squelch]);
+    unsigned noise_base = settings->narrow ? FM_CAL_NOISE_NARROW : FM_CAL_NOISE_WIDE;
+    tuning->noise_threshold = threshold(row[noise_base + index], noise[settings->squelch]);
+    unsigned rssi_base = settings->narrow ? FM_CAL_RSSI_NARROW : FM_CAL_RSSI_WIDE;
+    tuning->rssi_threshold = threshold(row[rssi_base + index], rssi[settings->squelch]);
     tuning->uhf = band == FM_UHF;
-    tuning->pa = row[(settings->power == FM_POWER_HIGH ? 16 : 32) + index];
-    unsigned deviation = settings->narrow ? 10 : 3;
+    tuning->pa = row[(settings->power == FM_POWER_HIGH ? FM_CAL_PA_HIGH : FM_CAL_PA_LOW) + index];
+    unsigned deviation = settings->narrow ? FM_CAL_DEV_NARROW : FM_CAL_DEV_WIDE;
     tuning->deviation = (uint16_t)(row[deviation] | (uint16_t)row[deviation + 1] << 8);
     return true;
 }

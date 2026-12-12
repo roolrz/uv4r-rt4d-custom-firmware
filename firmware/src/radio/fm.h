@@ -5,6 +5,23 @@
 #include <stdint.h>
 #include "tone.h"
 
+/* Stock calibration header, followed by one row per band. */
+#define FM_CAL_MAGIC                 0x9au
+#define FM_CAL_HIGH_PAIR             8u
+#define FM_CAL_HIGH_SINGLE           9u
+#define FM_CAL_LOW_PAIR              10u
+#define FM_CAL_LOW_SINGLE            11u
+
+/* Byte offsets within one band row. Each lookup table has 16 bins. */
+#define FM_CAL_DEV_WIDE              3u
+#define FM_CAL_DEV_NARROW            10u
+#define FM_CAL_PA_HIGH               16u
+#define FM_CAL_PA_LOW                32u
+#define FM_CAL_NOISE_WIDE            48u
+#define FM_CAL_RSSI_WIDE             64u
+#define FM_CAL_NOISE_NARROW          80u
+#define FM_CAL_RSSI_NARROW           96u
+
 enum {
     FM_CAL_HEADER_SIZE = 32,
     FM_CAL_ROW_SIZE = 112,
