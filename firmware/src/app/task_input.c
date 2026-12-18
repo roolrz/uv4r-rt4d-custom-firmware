@@ -9,6 +9,13 @@ static StaticQueue_t queue_data;
 static uint8_t queue_storage[INPUT_QUEUE_LENGTH * sizeof(InputEvent)];
 static QueueHandle_t queue;
 
+void input_wait(TickType_t timeout)
+{
+    InputEvent event;
+    /* Leave the event queued for panel_read, including its original timestamp. */
+    (void)xQueuePeek(queue, &event, timeout);
+}
+
 bool input_read_event(InputEvent *event)
 {
     return xQueueReceive(queue, event, 0) == pdTRUE;

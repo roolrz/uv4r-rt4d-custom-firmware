@@ -16,11 +16,15 @@ enum {
 
 typedef enum { BOARD_LED_OFF, BOARD_LED_RX, BOARD_LED_TX } BoardRadioLed;
 
+void board_afsk_start(const uint8_t *tones, unsigned bits);
+bool board_afsk_done(void);
+void board_afsk_stop(void);
 void board_init(void);
 void board_delay_us(uint32_t us);
 uint32_t board_keys(void);
 bool board_ptt_pressed(void);
 void board_radio_led(BoardRadioLed state);
+const char *board_led_pins(void);
 void board_swd_enable(bool enabled);
 bool board_swd_attached(void);
 uint32_t board_boot_elapsed_ms(void);
@@ -46,9 +50,9 @@ bool board_hf_write(const uint8_t *bytes, size_t size);
 bool board_hf_read(uint8_t *byte);
 typedef struct {
     uint32_t overrun, framing, noise, parity, full, peak;
-} BoardHfUartStats;
+} BoardUartStats;
 
-BoardHfUartStats board_hf_uart_stats(void);
+BoardUartStats board_hf_uart_stats(void);
 uint32_t board_hf_dropped(void);
 void board_hf_flush(void);
 bool board_status_write(const uint8_t *bytes, size_t size);
@@ -56,6 +60,8 @@ void board_service_uart_enable(bool enabled);
 bool board_service_uart_read(uint8_t *byte);
 bool board_service_uart_write(const uint8_t *bytes, size_t size);
 uint32_t board_service_rx_dropped(void);
+uint32_t board_service_rx_count(void);
+BoardUartStats board_service_uart_stats(void);
 void board_service_rx_flush(void);
 
 #endif

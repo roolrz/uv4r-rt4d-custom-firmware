@@ -6,6 +6,8 @@
 typedef struct {
     uint32_t frequency_10hz;
     uint32_t tuned_at;
+    uint32_t expected_10hz;
+    uint32_t readback_10hz;
     uint16_t rssi;
     bool active;
     bool valid;
@@ -22,7 +24,9 @@ typedef struct {
     FmSettings settings;
     uint32_t last_sample;
     uint32_t tx_started;
+    bool packet_tx;
     bool ptt_latched;
+    bool reset_on_retry;
 } FmReceiver;
 
 void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,

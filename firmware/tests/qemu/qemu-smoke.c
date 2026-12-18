@@ -3,6 +3,7 @@
 #include "board.h"
 #include "dmr.h"
 #include "fm_rx.h"
+#include "bk4819.h"
 #include "hf6853.h"
 #include <string.h>
 
@@ -17,6 +18,9 @@ static bool bk_enabled;
 static bool analog_route;
 static bool speaker_muted;
 static bool break_readback;
+static unsigned bk_resets;
+static bool fail_cold_tune;
+static unsigned tunes_since_reset;
 static bool ptt;
 static bool selected_uhf;
 static bool dmr_audio;
@@ -29,9 +33,13 @@ static void mock_power(bool enabled)
     modem_power = enabled;
 }
 
+static unsigned stop_count, leave_count;
+
 static bool mock_write(const uint8_t *bytes, size_t size)
 {
     configASSERT(size <= sizeof sent_frame);
+    if (bytes[1] == 0x3e) ++stop_count;
+    if (bytes[1] == 0x42) ++leave_count;
     memcpy(sent_frame, bytes, size);
     sent_size = size;
     return true;
@@ -72,13 +80,20 @@ void board_bk_write(uint8_t reg, uint16_t value)
 {
     configASSERT(bk_enabled && reg < 128);
     configASSERT(reg != 0x30 || value == 0x0200 || value == 0xbff1 || value == 0xc1fe);
+    if (reg == BK_REG_RESET && value == BK_RESET_ASSERT) {
+        ++bk_resets;
+        tunes_since_reset = 0;
+    }
+    if (reg == BK_REG_FREQ_HIGH) ++tunes_since_reset;
     bk_registers[reg] = value;
 }
 
 uint16_t board_bk_read(uint8_t reg)
 {
     configASSERT(bk_enabled && reg < 128);
-    return break_readback && reg == 0x38 ? 0 : bk_registers[reg];
+    if (fail_cold_tune && tunes_since_reset == 1 && reg == BK_REG_FREQ_HIGH)
+        return bk_registers[reg] ^ 1u;
+    return break_readback && reg == BK_REG_FREQ_LOW ? 0 : bk_registers[reg];
 }
 
 void board_route_analog(void)
@@ -141,6 +156,19 @@ static void verify_fm_rx(void)
 {
     FmReceiver receiver = {0};
     FmSettings settings = {.frequency_10hz = FM_DEFAULT_10HZ, .squelch = 3};
+    /* Reproduce a persistent first-tune failure after every reset on CH19. */
+    fail_cold_tune = true;
+    settings.frequency_10hz = 40990000u;
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, false, false);
+    configASSERT(!receiver.status.valid && speaker_muted && !receiver.status.transmitting);
+    configASSERT((receiver.status.expected_10hz ^ receiver.status.readback_10hz) == 0x10000u);
+    unsigned resets = bk_resets;
+    vTaskDelay(41);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, false, false);
+    configASSERT(receiver.status.valid && bk_resets == resets && tunes_since_reset == 2);
+    fail_cold_tune = false;
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, false, false, false, false);
+    settings.frequency_10hz = FM_DEFAULT_10HZ;
     unsigned before = worker_iterations;
     fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
     configASSERT(worker_iterations > before && receiver.status.valid && analog_route && speaker_muted);
@@ -177,10 +205,14 @@ static void verify_fm_rx(void)
     ++settings.frequency_10hz;
     fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, true, ptt, false);
     configASSERT(!receiver.status.valid && speaker_muted);
+    resets = bk_resets;
+    vTaskDelay(41);
+    fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, true, true);
+    configASSERT(!receiver.status.valid && !receiver.status.transmitting && bk_resets == resets);
     break_readback = false;
     vTaskDelay(250);
     fm_rx_update(&receiver, &fm_factory_calibration, &settings, true, false, ptt, false);
-    configASSERT(receiver.status.valid && speaker_muted);
+    configASSERT(receiver.status.valid && speaker_muted && bk_resets == resets + 1);
     fm_rx_update(&receiver, &fm_factory_calibration, &settings, false, false, ptt, false);
     configASSERT(!receiver.status.active && !analog_route && speaker_muted);
 }
@@ -316,7 +348,19 @@ static void verify_dmr(void)
     Hf6853 modem = {.io = {mock_power, mock_write}, .phase = HF6853_LISTEN, .stats.startup_sent = true};
     DmrRadio dmr = {0};
     uint32_t now = xTaskGetTickCount();
+    /* FM cold start with a responsive baseband but missing leave ACK. */
+    stop_count = leave_count = 0;
+    configASSERT(!dmr_prepare_fm(&dmr, &modem, now));
+    configASSERT(stop_count == 1 && leave_count == 1 && dmr.status.phase == DMR_LEAVING);
+    configASSERT(sent_size == sizeof leave && memcmp(sent_frame, leave, sent_size) == 0);
+    for (unsigned ms = 1; ms <= 40; ++ms) {
+        dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
+        configASSERT(dmr_prepare_fm(&dmr, &modem, now) == (ms == 40));
+    }
+    configASSERT(dmr_prepare_fm(&dmr, &modem, ++now));
+    configASSERT(stop_count == 1 && leave_count == 1);
     dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, false, true);
+    configASSERT(!dmr.fm_released);
     for (unsigned i = 0; i < sizeof config / sizeof config[0]; ++i) {
         configASSERT(sent_size == config[i][7] + 9u && memcmp(sent_frame, config[i], sent_size) == 0);
         if (i != 7 && i != 11) {
@@ -377,6 +421,7 @@ static void verify_dmr(void)
     now += 20;
     dmr_tick(&dmr, &modem, &profile, now, DMR_OFF, false, true);
     configASSERT(dmr.status.phase == DMR_IDLE);
+    configASSERT(dmr_prepare_fm(&dmr, &modem, now) && leave_count == 2);
     dmr.status.phase = DMR_UNKEYING;
     dmr.started = now;
     modem_power = true;

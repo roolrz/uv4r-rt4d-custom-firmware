@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static unsigned page;
+static unsigned page, column, data_bytes;
 static unsigned page_writes;
 static unsigned font_reads;
 static uint8_t panel[8][128];
@@ -22,11 +22,14 @@ void board_lcd_write(bool data, const uint8_t *bytes, size_t size)
         memcpy(startup + startup_count, bytes, size);
         startup_count += size;
     } else if (data) {
-        assert(page < 8 && size == 128);
-        memcpy(panel[page], bytes, size);
+        assert(page < 8 && size && column + size <= 128);
+        data_bytes += size;
+        memcpy(panel[page] + column, bytes, size);
         ++page_writes;
     } else if (size == 3 && bytes[0] >= 0xb0 && bytes[0] <= 0xb7) {
         page = 0xb7 - bytes[0];
+        assert((bytes[1] & 0xf0) == 0x10 && bytes[2] < 16);
+        column = ((bytes[1] & 15u) << 4) | bytes[2];
     }
 }
 
@@ -110,8 +113,14 @@ int main(void)
     lcd_invert_rect(126, 62, 4, 4);
     lcd_present();
     assert(panel[7][125] == 0 && panel[7][126] == 0x03 && panel[7][127] == 0x03);
+    data_bytes = 0;
     lcd_invert_rect(127, 63, 1, 1);
     lcd_present();
+    assert(data_bytes == 1);
+    lcd_invert_rect(0, 63, 1, 1);
+    lcd_invert_rect(120, 63, 1, 1);
+    lcd_present();
+    assert(data_bytes == 3 && panel[7][0] == 1 && panel[7][120] == 1);
     assert(panel[7][126] == 0x03 && panel[7][127] == 0x02);
 
     lcd_begin();

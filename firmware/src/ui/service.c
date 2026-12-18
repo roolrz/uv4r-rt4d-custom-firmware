@@ -70,7 +70,7 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     unsigned slot = view->mode == RADIO_VFO ? 0u : view->slot + 1u;
     static const char *const pages[] = {
         "HOME", "MENU", "CHANNELS", "FM-SETTINGS", "SMS", "TOOLS", "DIAGNOSTICS", "CPS", "DETAILS", "ZONES",
-        "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE"
+        "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE", "PACKETS"
     };
     line_text(&line, "DM-UV4R ");
     line_text(&line, mode);
@@ -85,9 +85,21 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     line_text(&line, " RF=");
     line_text(&line, rf);
     if (view->mode != RADIO_MEMORY_DMR && fm->active && fm->frequency_10hz == frequency) {
-        line_text(&line, " RSSI=");
-        line_number(&line, fm->rssi);
+        if (fm->valid) {
+            line_text(&line, " RSSI=");
+            line_number(&line, fm->rssi);
+        } else {
+            /* Both calibrated words, high register 0x39 then low 0x38. */
+            line_text(&line, " SET=");
+            for (int shift = 24; shift >= 0; shift -= 8)
+                line_hex(&line, (uint8_t)(fm->expected_10hz >> shift));
+            line_text(&line, " GOT=");
+            for (int shift = 24; shift >= 0; shift -= 8)
+                line_hex(&line, (uint8_t)(fm->readback_10hz >> shift));
+        }
     }
+    line_text(&line, " LED=");
+    line_text(&line, board_led_pins());
     line_text(&line, " BAT=");
     if (battery.valid) {
         line_number(&line, battery.mv);
@@ -235,7 +247,7 @@ static void hf_command(Console *console, const RadioView *view, const char *op)
         hf_trace_clear();
         console_write("OK trace cleared\r\n");
     } else if (!strcmp(op, "uart")) {
-        BoardHfUartStats uart = board_hf_uart_stats();
+        BoardUartStats uart = board_hf_uart_stats();
         Line line = {0};
         line_text(&line, "OK ORE=");
         line_number(&line, uart.overrun);
@@ -282,6 +294,7 @@ static void hf_command(Console *console, const RadioView *view, const char *op)
 
 ConsoleResult console_command(Console *console, RadioView *view, const FmStatus *fm, const DmrStatus *dmr)
 {
+    if (packet_command(console->line)) return CONSOLE_CONTINUE;
     char *args[3];
     size_t count = console_split(console->line, args, sizeof args / sizeof args[0]);
     if (!count) {
@@ -289,7 +302,9 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
     }
     if (count == 1 && !strcmp(args[0], "help")) {
         console_write("hf on|off|stats|uart|trace|clear|version|quality|restart\r\n"
-                      "help | status | swd [status|on|off] | exit\r\n"
+                      "packet | mdc id HEX4 | aprs call CALL-SSID\r\n"
+                      "aprs pos DDMM.mmN/DDDMM.mmE- | aprs msg CALL TEXT\r\n"
+                      "help | status | led 13|14|off | swd [status|on|off] | exit\r\n"
                       "vfo set <MHz> | channel show|select|store <1-1024>\r\n"
                       "codeplug info | codeplug record <1-1024>\r\n");
     } else if (count == 2 && !strcmp(args[0], "hf")) {
@@ -306,6 +321,18 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
     } else if (count == 1 && !strcmp(args[0], "exit")) {
         console_write("OK bye\r\n");
         return CONSOLE_EXIT;
+    } else if (count == 2 && !strcmp(args[0], "led")) {
+        BoardRadioLed led;
+        if (!strcmp(args[1], "13")) led = BOARD_LED_TX;
+        else if (!strcmp(args[1], "14")) led = BOARD_LED_RX;
+        else if (!strcmp(args[1], "off")) led = BOARD_LED_OFF;
+        else {
+            console_write("ERR led 13|14|off\r\n");
+            return CONSOLE_CONTINUE;
+        }
+        console_write(!device_test_led(led) ? "ERR SWD or LED busy\r\n" :
+                      led == BOARD_LED_TX ? "OK PA13 2s\r\n" :
+                      led == BOARD_LED_RX ? "OK PA14 2s\r\n" : "OK off\r\n");
     } else if (count <= 2 && !strcmp(args[0], "swd")) {
         if (count == 2 && !strcmp(args[1], "on")) {
             device_set_swd(true);

@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 typedef struct {
-    char line[80];
+    char line[100];
     size_t used;
     bool hf_live;
     bool discard;

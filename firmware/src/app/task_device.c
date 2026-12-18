@@ -19,6 +19,22 @@ BatteryStatus device_read_battery(void)
     return snapshot;
 }
 
+static BoardRadioLed test_led;
+static TickType_t test_start;
+
+bool device_test_led(BoardRadioLed led)
+{
+    taskENTER_CRITICAL();
+    bool available = swd_mode == SWD_OFF && led_request == BOARD_LED_OFF;
+    if (available) {
+        test_led = led;
+        test_start = xTaskGetTickCount();
+    }
+    taskEXIT_CRITICAL();
+    if (available) xTaskNotifyGive(handle);
+    return available;
+}
+
 void device_set_led(BoardRadioLed led)
 {
     taskENTER_CRITICAL();
@@ -89,6 +105,11 @@ static void task_device(void *argument)
         SwdMode next = swd_request;
         swd_request = SWD_BOOT;
         BoardRadioLed led = led_request;
+        if (led != BOARD_LED_OFF || next == SWD_MANUAL ||
+            xTaskGetTickCount() - test_start >= pdMS_TO_TICKS(2000)) {
+            test_led = BOARD_LED_OFF;
+        }
+        if (led == BOARD_LED_OFF) led = test_led;
         uint8_t light = light_request;
         taskEXIT_CRITICAL();
         if (next == SWD_BOOT) {

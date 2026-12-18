@@ -21,11 +21,12 @@ KERNEL := $(FREERTOS)/tasks.c $(FREERTOS)/list.c $(FREERTOS)/queue.c $(PORT)/por
 BSP := $(CMSIS)/device_support/system_at32f423.c $(addprefix $(DRIVERS)/src/at32f423_,crm.c gpio.c usart.c adc.c spi.c)
 APP_SOURCES := src/app/main.c src/app/hf_trace.c src/app/task_radio.c src/app/task_device.c src/app/task_input.c
 BOARD_SOURCES := src/board/startup.S src/board/board.c src/board/keypad.c src/board/lcd.c
-RADIO_SOURCES := src/radio/hf6853.c src/radio/dmr.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
+PACKET_SOURCES := src/radio/mdc1200.c src/radio/aprs.c
+RADIO_SOURCES := $(PACKET_SOURCES) src/radio/packet_radio.c src/radio/hf6853.c src/radio/dmr.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
 SERVICE_SOURCES := src/service/cps.c src/service/console.c
-STORAGE_SOURCES := src/storage/codeplug.c src/storage/sms.c src/storage/vfo_store.c
+STORAGE_SOURCES := src/storage/resume.c src/storage/power_store.c src/storage/packet_store.c src/storage/codeplug.c src/storage/sms.c src/storage/vfo_store.c
 UI_SOURCES := src/ui/task_ui.c src/ui/channels.c src/ui/editors.c src/ui/format.c \
-	src/ui/home.c src/ui/messages.c src/ui/panel_input.c src/ui/screens.c src/ui/service.c
+	src/ui/packet_ui.c src/ui/home.c src/ui/messages.c src/ui/panel_input.c src/ui/screens.c src/ui/service.c
 SOURCES := $(BOARD_SOURCES) $(APP_SOURCES) $(RADIO_SOURCES) $(SERVICE_SOURCES) $(STORAGE_SOURCES) $(UI_SOURCES)
 LINKER := src/board/application.ld
 LINK_FLAGS := -nostartfiles --specs=nosys.specs --specs=nano.specs -Wl,--gc-sections
@@ -101,7 +102,13 @@ $(BUILD)/dmuv4r-dev.hex: $(BUILD)/dmuv4r-dev.elf
 $(BUILD)/dmuv4r-dev-app.bin: $(BUILD)/dmuv4r-dev.elf
 	$(CROSS)objcopy -O binary $< $@
 
-test: $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms $(BUILD)/test-lcd $(BUILD)/test-keypad
+$(BUILD)/test-packet: tests/host/packet.c src/storage/codeplug.c src/storage/power_store.c src/storage/power_store.h src/storage/packet_store.c src/storage/packet_store.h $(PACKET_SOURCES) src/radio/packet.h src/service/crc16.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) $(filter %.c,$^) -o $@
+
+test: $(BUILD)/test-resume $(BUILD)/test-packet $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms $(BUILD)/test-lcd $(BUILD)/test-keypad
+	$(BUILD)/test-resume
+	$(BUILD)/test-packet
 	$(BUILD)/test-hf6853
 	$(BUILD)/test-fm
 	$(BUILD)/test-cps
@@ -109,6 +116,10 @@ test: $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms 
 	$(BUILD)/test-lcd
 	$(BUILD)/test-keypad
 	python3 -B -m unittest discover -s tests/host -p test_ptt.py
+
+$(BUILD)/test-resume: tests/host/resume.c src/storage/resume.c src/storage/resume.h src/storage/codeplug.c src/storage/codeplug.h src/board/spi_nor.h src/service/crc16.h Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) $(filter %.c,$^) -o $@
 
 $(BUILD)/test-hf6853: tests/host/hf6853.c src/radio/hf6853.c src/radio/hf6853.h src/radio/hf6853_protocol.h Makefile
 	@mkdir -p $(@D)
@@ -119,7 +130,7 @@ $(BUILD)/test-fm: $(FM_TEST_SOURCES) src/storage/codeplug.h src/radio/fm.h src/r
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) $(FM_TEST_SOURCES) -o $@
 
-$(BUILD)/test-cps: tests/host/cps.c src/service/cps.c src/service/cps.h src/board/spi_nor.h Makefile
+$(BUILD)/test-cps: tests/host/cps.c src/service/cps.c src/service/cps.h src/board/spi_nor.h src/service/crc16.h Makefile
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/cps.c src/service/cps.c -o $@
 
@@ -150,6 +161,6 @@ clean:
 	rm -rf "$(OBJECT_DIR)"
 	rm -f "$(BUILD)/dmuv4r-dev.elf" "$(BUILD)/dmuv4r-dev.map" "$(BUILD)/dmuv4r-dev.hex" \
 		"$(BUILD)/dmuv4r-dev-app.bin" "$(BUILD)/test-hf6853" "$(BUILD)/test-fm" "$(BUILD)/test-cps" "$(BUILD)/test-sms" \
-		"$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf" "$(PACKAGE)"
+		"$(BUILD)/test-resume" "$(BUILD)/test-packet" "$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf" "$(PACKAGE)"
 
 -include $(OBJECTS:.o=.d)

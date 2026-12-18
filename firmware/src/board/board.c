@@ -52,13 +52,14 @@ static uint8_t received[UART_BUFFER_SIZE];
 static volatile uint32_t rx_write;
 static volatile uint32_t rx_read;
 static volatile uint32_t rx_dropped;
-static volatile BoardHfUartStats rx_stats;
+static volatile BoardUartStats rx_stats;
 static bool adc_ready;
 enum { SERVICE_UART_BUFFER_SIZE = 2048 };
 static uint8_t service_received[SERVICE_UART_BUFFER_SIZE];
 static volatile uint32_t service_rx_write;
 static volatile uint32_t service_rx_read;
 static volatile uint32_t service_rx_dropped;
+static volatile BoardUartStats service_stats;
 static volatile bool service_uart_enabled;
 static volatile bool swd_pins_enabled;
 
@@ -260,6 +261,9 @@ void board_swd_enable(bool enabled)
     } else {
         /* Stock 0x08014AE8 drives both LED pins low with no pull. */
         GPIOA->clr = red_led.mask | green_led.mask;
+        GPIOA->odrvr = (GPIOA->odrvr & ~field_mask) |
+                       (GPIO_DRIVE_STRENGTH_MODERATE << SWDIO_SHIFT) |
+                       (GPIO_DRIVE_STRENGTH_MODERATE << SWCLK_SHIFT);
         mode = GPIO_MODE_OUTPUT;
         pull = 0;
     }
@@ -279,16 +283,24 @@ uint32_t board_boot_elapsed_ms(void)
     return DWT->CYCCNT / (system_core_clock / 1000u);
 }
 
+/* Read the pad levels independently of the requested colour. */
+const char *board_led_pins(void)
+{
+    if (swd_pins_enabled) return "SWD";
+    uint32_t pins = GPIOA->idt & (red_led.mask | green_led.mask);
+    if (pins == red_led.mask) return "PA13";
+    if (pins == green_led.mask) return "PA14";
+    return pins ? "BOTH" : "OFF";
+}
+
 void board_radio_led(BoardRadioLed state)
 {
     if (swd_pins_enabled) {
         return;
     }
     uint32_t lit = state == BOARD_LED_TX ? red_led.mask : state == BOARD_LED_RX ? green_led.mask : 0u;
-    GPIOA->clr = (red_led.mask | green_led.mask) & ~lit;
-    if (lit) {
-        GPIOA->scr = lit;
-    }
+    uint32_t clear = (red_led.mask | green_led.mask) & ~lit;
+    GPIOA->scr = (clear << 16) | lit;
 }
 
 void board_tx_band(bool uhf)
@@ -604,7 +616,9 @@ static bool uart_wait(usart_type *uart, uint32_t flag)
     uint32_t start = DWT->CYCCNT;
     while (usart_flag_get(uart, flag) == RESET) {
         if (DWT->CYCCNT - start >= timeout_cycles) {
-            return false;
+            /* The 2 ms keypad scan can preempt the UI between reading STS
+             * and checking CYCCNT. The UART keeps shifting while we sleep. */
+            return usart_flag_get(uart, flag) != RESET;
         }
     }
     return true;
@@ -639,9 +653,9 @@ bool board_hf_read(uint8_t *byte)
     return true;
 }
 
-BoardHfUartStats board_hf_uart_stats(void)
+BoardUartStats board_hf_uart_stats(void)
 {
-    BoardHfUartStats stats;
+    BoardUartStats stats;
     uint32_t before;
     do {
         before = rx_dropped;
@@ -695,6 +709,7 @@ void board_service_uart_enable(bool enabled)
         service_rx_read = 0;
         service_rx_write = 0;
         service_rx_dropped = 0;
+        service_stats = (BoardUartStats){0};
         /* Service mode switches the shared PTT pin to USART6 RX. */
         gpio_pin_mux_config(GPIOA, GPIO_PINS_SOURCE12, GPIO_MUX_8);
         pin_mode(ptt, GPIO_MODE_MUX, GPIO_PULL_UP, GPIO_OUTPUT_PUSH_PULL);
@@ -704,7 +719,9 @@ void board_service_uart_enable(bool enabled)
         usart_receiver_enable(USART6, TRUE);
         usart_interrupt_enable(USART6, USART_RDBF_INT, TRUE);
         NVIC_ClearPendingIRQ(USART6_IRQn);
-        NVIC_SetPriority(USART6_IRQn, 6);
+        /* Like USART3, this ISR only touches the ring and counters. It
+         * must run even during FreeRTOS critical sections (87 us/byte). */
+        NVIC_SetPriority(USART6_IRQn, (configMAX_SYSCALL_INTERRUPT_PRIORITY >> (8 - configPRIO_BITS)) - 1u);
         NVIC_EnableIRQ(USART6_IRQn);
     } else {
         NVIC_DisableIRQ(USART6_IRQn);
@@ -743,6 +760,16 @@ uint32_t board_service_rx_dropped(void)
     return service_rx_dropped;
 }
 
+uint32_t board_service_rx_count(void)
+{
+    return service_rx_write;
+}
+
+BoardUartStats board_service_uart_stats(void)
+{
+    return service_stats;
+}
+
 void board_service_rx_flush(void)
 {
     service_rx_read = service_rx_write;
@@ -755,12 +782,78 @@ void USART6_IRQHandler(void)
     if (status & (USART_RDBF_FLAG | errors)) {
         uint8_t byte = (uint8_t)usart_data_receive(USART6);
         uint32_t write = service_rx_write;
-        if (!(status & errors) && write - service_rx_read < SERVICE_UART_BUFFER_SIZE) {
+        uint32_t used = write - service_rx_read;
+        if (!(status & errors) && used < SERVICE_UART_BUFFER_SIZE) {
+            if (used + 1u > service_stats.peak) service_stats.peak = used + 1u;
             service_received[write & (SERVICE_UART_BUFFER_SIZE - 1u)] = byte;
             __DMB();
             service_rx_write = write + 1;
         } else {
+            if (status & USART_ROERR_FLAG) ++service_stats.overrun;
+            if (status & USART_FERR_FLAG) ++service_stats.framing;
+            if (status & USART_NERR_FLAG) ++service_stats.noise;
+            if (status & USART_PERR_FLAG) ++service_stats.parity;
+            if (!(status & errors)) ++service_stats.full;
             ++service_rx_dropped;
         }
     }
+}
+
+/* TMR7 owns the BK serial bus exclusively between start and stop. The ISR
+ * performs at most one write per bit, without calling any FreeRTOS service. */
+static const uint8_t *afsk_data;
+static unsigned afsk_count, afsk_index;
+static bool afsk_tone;
+static volatile bool afsk_complete;
+
+void TMR7_GLOBAL_IRQHandler(void)
+{
+    TMR7->ists = 0;
+    if (afsk_index >= afsk_count) {
+        TMR7->ctrl1_bit.tmren = 0;
+        afsk_complete = true;
+        return;
+    }
+    unsigned i = afsk_index++;
+    bool next = (afsk_data[i/8] & (0x80u >> (i%8))) != 0;
+    if (!i || next != afsk_tone) {
+        board_bk_write(BK_REG_TONE1_FREQ, next ? BK_TONE_WORD(1200) : BK_TONE_WORD(2200));
+        afsk_tone = next;
+    }
+}
+
+void board_afsk_start(const uint8_t *tones, unsigned bits)
+{
+    crm_clocks_freq_type clocks;
+    crm_clocks_freq_get(&clocks);
+    uint32_t hz = clocks.apb1_freq * (clocks.apb1_freq == clocks.ahb_freq ? 1u : 2u);
+    crm_periph_clock_enable(CRM_TMR7_PERIPH_CLOCK, TRUE);
+    crm_periph_reset(CRM_TMR7_PERIPH_RESET, TRUE);
+    crm_periph_reset(CRM_TMR7_PERIPH_RESET, FALSE);
+    afsk_data = tones;
+    afsk_index = 0;
+    afsk_count = bits;
+    afsk_complete = false;
+    TMR7->div = 3;
+    TMR7->pr = (hz + 2400u) / 4800u - 1u;
+    TMR7->swevt_bit.ovfswtr = 1;
+    TMR7->ists = 0;
+    NVIC_ClearPendingIRQ(TMR7_GLOBAL_IRQn);
+    NVIC_SetPriority(TMR7_GLOBAL_IRQn, 4);
+    NVIC_EnableIRQ(TMR7_GLOBAL_IRQn);
+    TMR7->iden_bit.ovfien = 1;
+    TMR7->ctrl1_bit.tmren = 1;
+}
+
+bool board_afsk_done(void) { return afsk_complete; }
+
+void board_afsk_stop(void)
+{
+    NVIC_DisableIRQ(TMR7_GLOBAL_IRQn);
+    __DSB();
+    __ISB();
+    TMR7->ctrl1_bit.tmren = 0;
+    TMR7->iden = 0;
+    NVIC_ClearPendingIRQ(TMR7_GLOBAL_IRQn);
+    crm_periph_clock_enable(CRM_TMR7_PERIPH_CLOCK, FALSE);
 }

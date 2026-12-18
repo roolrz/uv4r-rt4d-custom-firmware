@@ -20,6 +20,11 @@ typedef struct {
     uint16_t used;
     uint16_t expected;
     bool connected;
+    bool web_session;
+    bool crc_pending;
+    uint16_t sector_crc;
+    uint32_t received, overrun, line_errors, full, peak;
+    uint32_t copy_overlaps, copy_peak, partial_frames, tx_failures;
     uint32_t blocks_read;
     uint32_t sectors_written;
     uint32_t errors;

@@ -80,7 +80,7 @@ void draw_menu(unsigned cursor, RadioMode mode)
     const char *const items[] = {
         LABEL("信道列表", "Channels"), LABEL("收发信息", "Radio info"),
         mode == RADIO_MEMORY_DMR ? LABEL("数字设置", "DMR settings") : LABEL("模拟设置", "FM settings"),
-        LABEL("短消息", "Messages"), LABEL("区域", "Zones"), LABEL("工具", "Tools")
+        LABEL("短消息", "Messages"), LABEL("区域", "Zones"), LABEL("工具", "Tools"), "MDC / APRS"
     };
     draw_list(LABEL("菜单", "Menu"), items, MENU_COUNT, cursor);
 }
@@ -92,7 +92,8 @@ void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
         LABEL("保存频率", "Save VFO"),
         LABEL("保存为新信道", "Save as channel"),
         LABEL("屏幕与按键", "Display and keys"),
-        LABEL("诊断", "Diagnostics"), LABEL("串口调试", "Serial console"),
+        LABEL("诊断", "Diagnostics"), LABEL("全局用户功率", "Global power"),
+        LABEL("串口调试", "Serial console"),
         LABEL("电脑写频", "PC programming"),
         LABEL("电脑备份", "PC backup")
     };
@@ -137,7 +138,7 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
         draw_line(y, &line);
         if (read_channel(slot, &channel) == CHANNEL_READY) {
             if (index == cursor) {
-                lcd_text(103, 0, channel.stock.mode == STOCK_DMR ? "DMR" : "FM");
+                lcd_text(103, 0, channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
             }
             lcd_text(34, y, *channel.name ? channel.name : LABEL("未命名", "Unnamed"));
         }

@@ -7,6 +7,15 @@
 #include "lcd.h"
 #include "sms.h"
 #include "ui.h"
+#include "packet_store.h"
+#include "power_store.h"
+#include "resume.h"
+static uint8_t resume_record[RESUME_BYTES] = {
+    'C','H','1',2,1,0,0,0,0xff,0xff,5,0,ALL_CHANNELS,0
+};
+static volatile unsigned resume_writes;
+static uint8_t power_flash[32];
+static uint8_t mode_flash[4]={255,255,255,255};
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -14,13 +23,18 @@
 
 unsigned int system_core_clock = 16000000u;
 static StaticTask_t check_task;
-static StackType_t check_stack[256];
+static StackType_t check_stack[480];
 static uint32_t keys;
 static char lines[64][40];
 static BoardRadioLed led;
 static bool font_attached;
 static bool supply_voltage;
 static uint16_t detector = 2;
+static volatile unsigned detector_reads;
+static volatile uint16_t radio_irq;
+static bool afsk_active;
+static volatile bool afsk_done;
+static PacketBits sent_bits;
 static uint16_t rf[128];
 static char large_frequency[17];
 static char channel_title[24];
@@ -150,6 +164,93 @@ static void verify_dmr_call(void)
     CHECK(home_icons[STATUS_ICON][4] == 0xff);
 }
 
+static void inject_fifo(const uint8_t *bytes, unsigned size)
+{
+    for (unsigned i=0; i<size; i+=2) {
+        rf[0x5f]=bytes[i] | (i+1<size ? bytes[i+1]<<8 : 0);
+        radio_irq=0x1000 | (i ? 0 : 2);
+        vTaskDelay(i ? 3 : 7);
+        CHECK(!radio_irq);
+    }
+    vTaskDelay(230);
+}
+
+static void verify_packets(void)
+{
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    CHECK(!strcmp(lines[0],"MDC / APRS"));
+    /* Type a new ID with both numeric and alphabetic modes. */
+    for (int i=0; i<5; ++i) tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_1);
+    tap(KEY_2);
+    tap(KEY_HASH);
+    tap(KEY_2);
+    tap(KEY_3);
+    tap(KEY_MENU);
+    CHECK(!strcmp(lines[32],"ID 12AD"));
+    for (int i=0; i<5; ++i) tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(rf[0x59]==0x1008 && rf[0x5a]==0x7240);
+    static const uint8_t mdc[] = {0xb6,0x21,0xc0,0xc6,0xfa,0x2a,0x4c,0xf9,0xff,0xed,0xeb,0x0c,0xc5,0x33};
+    inject_fifo(mdc,sizeof mdc);
+    CHECK(strstr(lines[49],"1234"));
+    supply_voltage=true;
+    vTaskDelay(1100);
+    keys=KEY_PTT;
+    vTaskDelay(80);
+    CHECK(led==BOARD_LED_TX && (rf[0x59]&0x0800) && !(rf[0x30]&4));
+    radio_irq=0x8000;
+    vTaskDelay(15);
+    CHECK(led==BOARD_LED_TX && (rf[0x30]&4));
+    keys=0;
+    vTaskDelay(90);
+    CHECK(led!=BOARD_LED_TX);
+    for (unsigned i=0; i<2; ++i) {
+        tap(KEY_MENU);
+        tap(KEY_UP);
+        tap(KEY_MENU);
+        tap(KEY_DOWN);
+        tap(KEY_MENU);
+        CHECK(rf[0x5a]==0xfefe);
+        keys=KEY_PTT;
+        vTaskDelay(90);
+        CHECK(afsk_active && led==BOARD_LED_TX && !(rf[0x30]&4));
+        afsk_done=true;
+        vTaskDelay(100);
+        CHECK(!afsk_active && led!=BOARD_LED_TX && !(rf[0x36]&0x80));
+        keys=0;
+        vTaskDelay(80);
+        if (!i) {
+            inject_fifo(sent_bits.bytes+4,(sent_bits.bits+7)/8-4);
+            CHECK(strstr(lines[49],"POS N0CALL-7"));
+        } else {
+            static AprsDecoder rx;
+            PacketReport report;
+            bool ok=false;
+            for (unsigned j=0; j<sent_bits.bits; ++j)
+                ok |= aprs_receive(&rx,sent_bits.bytes[j/8] & (128u>>(j%8)),&report);
+            CHECK(ok && !strcmp(report.to,"TEST-1") && !strcmp(report.text,"Hello world"));
+            static PacketConfig incoming={.call="TEST-1",.target="N0CALL-7",.mode=APRS_MESSAGE,.text="On air"};
+            static PacketBits incoming_bits;
+            CHECK(aprs_encode(&incoming,&incoming_bits));
+            inject_fifo(incoming_bits.bytes+4,(incoming_bits.bits+7)/8-4);
+            CHECK(strstr(lines[49],"MSG TEST-1"));
+            keys=KEY_PTT;
+            vTaskDelay(75);
+            CHECK(afsk_active);
+            keys=0;
+            vTaskDelay(60);
+            CHECK(!afsk_active && !(rf[0x36]&0x80));
+        }
+    }
+    supply_voltage=false;
+    vTaskDelay(550);
+}
+
 static void check_ui(void *argument)
 {
     (void)argument;
@@ -158,15 +259,19 @@ static void check_ui(void *argument)
     CHECK(strcmp(large_frequency, "145.50000") == 0);
     CHECK(strstr(lines[35], "7") && strstr(lines[35], "6.25 KHZ"));
     CHECK(strstr(status_line, "VFO SLOT=0 RX=145.50000 MHZ PAGE=HOME"));
+    supply_voltage = true;
     vTaskDelay(9650);
     CHECK(!powered && power_ons == 1 && analog_route && swd_pins && led == BOARD_LED_OFF);
     vTaskDelay(400);
     CHECK(!swd_pins && led == BOARD_LED_RX);
     CHECK(strcmp(lines[49], "接收") == 0 && home_icons[STATUS_ICON][4] == 0xff);
+    CHECK(!resume_writes);
     tap(KEY_BACK);
+    CHECK(resume_writes == 1 && resume_record[3] == 3);
     CHECK(strcmp(lines[0], "B FM0006") == 0);
     CHECK(strcmp(channel_title, "上海BR4AD") == 0 && !*large_frequency);
     tap(KEY_MENU);
+    tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
@@ -179,20 +284,57 @@ static void check_ui(void *argument)
     CHECK(strcmp(lines[0], "B FM0007") == 0);
     CHECK(strcmp(channel_title, "未命名信道") == 0 && !*large_frequency);
     CHECK(home_icons[SCAN_ICON][2] == 0xff);
+    CHECK(rf[0x59]!=0x1008);
+    CHECK(resume_writes == 1 && stock_le16(resume_record+10)==5);
     detector = 2;
     tap(KEY_7);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "B FM0007") == 0);
+    CHECK(rf[0x59]==0x1008 && rf[0x5a]==0x7240);
+    CHECK(resume_writes == 2 && stock_le16(resume_record+10)==6 && resume_record[13]==0);
     fault_address = STOCK_CHANNEL_BASE + 5 * STOCK_RECORD_SIZE;
     fault_reads = 2;
     tap(KEY_DOWN);
     CHECK(strcmp(lines[0], "B FM0006") == 0 && fault_reads == 0);
+    CHECK(rf[0x59]!=0x1008);
     fault_address = STOCK_CHANNEL_BASE + 6 * STOCK_RECORD_SIZE;
     fault_reads = 3;
     tap(KEY_UP);
     CHECK(strcmp(lines[0], "B FM0006") == 0 && strstr(lines[49], "读信道失败"));
     tap(KEY_UP);
     CHECK(strcmp(lines[0], "B FM0007") == 0);
+    CHECK(rf[0x59]==0x1008 && rf[0x5a]==0x7240);
+    unsigned before = detector_reads;
+    vTaskDelay(100);
+    /* 20 idle sync checks + 5 FM samples per 100 ms, with tick margin. */
+    CHECK(detector_reads - before <= 28 && detector_reads - before >= 18);
+    for (unsigned i = 0; i < 8; ++i) {
+        bool mdc = (i & 1u) != 0;
+        keys = mdc ? KEY_UP : KEY_DOWN;
+        vTaskDelay(35);
+        CHECK(!strcmp(lines[0], mdc ? "B FM0007" : "B FM0006"));
+        CHECK((rf[0x59] == 0x1008) == mdc);
+        keys = 0;
+        vTaskDelay(30);
+    }
+    CHECK(resume_writes == 12);
+    tap(KEY_DOWN);
+    tap_front(FRONT_GREEN);
+    CHECK(!strcmp(lines[0],"MDC / APRS"));
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    CHECK(strstr(lines[32],"呼号"));
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_HASH);
+    CHECK(stock_le16(mode_flash)==0xb005 && rf[0x5a]==0xfefe);
+    tap(KEY_UP);
+    CHECK(rf[0x5a]==0x7240);
+    tap(KEY_DOWN);
+    CHECK(rf[0x5a]==0xfefe);
+    tap(KEY_PTT);
+    CHECK(!afsk_active && led!=BOARD_LED_TX);
+    tap(KEY_UP);
     tap(KEY_AMBIGUOUS | KEY_DOWN | KEY_BACK);
     CHECK(strcmp(lines[0], "B FM0007") == 0);
     tap(KEY_AMBIGUOUS | KEY_MENU | KEY_UP);
@@ -214,6 +356,8 @@ static void check_ui(void *argument)
     tap(KEY_8);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "B FM0008") == 0 && strstr(lines[49], "已切到全信道"));
+    CHECK(resume_record[13]==ALL_CHANNELS && stock_le16(resume_record+10)==7);
+    supply_voltage = false;
     fault_address = STOCK_ZONE_BASE;
     fault_reads = 3;
     tap(KEY_HASH);
@@ -246,6 +390,7 @@ static void check_ui(void *argument)
     tap(KEY_BACK);
     CHECK(strcmp(lines[0], "A FM VFO") == 0 && power_glyph == 'U');
     tap(KEY_MENU);
+    tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
     tap(KEY_DOWN);
@@ -320,6 +465,26 @@ static void check_ui(void *argument)
     tap(KEY_SIDE1);
     CHECK(power_glyph == 'L');
 
+    /* Confirm an FM channel follows user power, then check a fixed neighbour. */
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    for (unsigned i = 1; i < FM_EDIT_POWER; ++i) tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(!strcmp(lines[0], "信道功率"));
+    tap(KEY_HASH);
+    tap(KEY_UP);
+    CHECK(!strcmp(lines[0], "全局用户功率") && !strcmp(lines[16], "高功率"));
+    tap(KEY_MENU);
+    tap(KEY_BACK);
+    tap(KEY_BACK);
+    CHECK(power_glyph == 'H' && stock_le16(power_flash) == 0xb405);
+    tap(KEY_BACK);
+    CHECK(power_glyph == 'L' && strstr(lines[0], "B FM0007"));
+    tap(KEY_BACK);
+    CHECK(power_glyph == 'H' && strstr(lines[0], "A FM0006"));
+
     reply_to_hf = true;
     reject_profile = true;
     tap(KEY_4);
@@ -353,12 +518,15 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "数字功率") == 0 && strcmp(lines[16], "超低功率") == 0);
-    tap(KEY_UP);
+    tap(KEY_HASH);
+    CHECK(!strcmp(lines[0], "全局用户功率") && !strcmp(lines[16], "高功率"));
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     tap(KEY_BACK);
     tap(KEY_BACK);
     vTaskDelay(220);
     CHECK(power_glyph == 'L' && hf_power == 0 && hf_bias_writes == 2);
+    CHECK(stock_le16(power_flash+4) == 0xb003 && user_power() == FM_POWER_LOW);
     tap_front(FRONT_GREEN);
     CHECK(strcmp(lines[0], "设定呼叫目标") == 0);
     tap_front(FRONT_RED);
@@ -439,6 +607,7 @@ static void check_ui(void *argument)
 
     tap(KEY_MENU);
     tap(KEY_UP);
+    tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "工具") == 0);
     tap(KEY_MENU);
@@ -479,6 +648,12 @@ static void check_ui(void *argument)
     CHECK(strstr(serial_output, "DM-UV4R CONSOLE 1"));
     command("help\r\n", "swd [status|on|off]");
     command("status\n", "RF=SERVICE-OFF");
+    command("mdc id 12x4\r", "ERR packet");
+    command("mdc id 12ab\r", "OK select");
+    command("aprs call N0CALL-7\r", "OK select");
+    command("aprs pos 3112.00N/12130.00E-\r", "OK select");
+    command("aprs msg TEST-1 Hello world\r", "OK select");
+    command("packet\r", "ID=12AB CALL=N0CALL-7 POS=3112.00N/12130.00E- TO=TEST-1");
     debugger_attached = true;
     command("swd\r", "SWD=OFF");
     CHECK(!swd_pins);
@@ -493,8 +668,15 @@ static void check_ui(void *argument)
     command("\r", "ERR invalid or overlong input");
     command("swd onn\b\r\n", "SWD=MANUAL");
     CHECK(swd_pins);
+    command("led 13\r", "ERR SWD");
     command("swd off\r", "SWD=OFF");
     CHECK(!swd_pins);
+    command("led 13\r", "OK PA13");
+    CHECK(led == BOARD_LED_TX);
+    command("led 14\r", "OK PA14");
+    CHECK(led == BOARD_LED_RX);
+    command("led off\r", "OK off");
+    CHECK(led == BOARD_LED_OFF);
     command("channel show 6\r", "OK SLOT=6 ANALOG RX=");
     command("channel select 99999\r", "ERR slot range");
     command("vfo set 146.520001\r", "ERR frequency");
@@ -556,6 +738,16 @@ static void check_ui(void *argument)
     command("channel select 1024\r", "OK channel selected");
     command("exit\r", "OK bye");
     CHECK(!cps_active && strcmp(lines[0], "工具") == 0);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    CHECK(!strcmp(lines[0], "全局用户功率"));
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    CHECK(user_power() == FM_POWER_HIGH && stock_le16(power_flash+8) == 0xc001);
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(user_power() == FM_POWER_LOW);
     for (unsigned i = 0; i < 5; ++i) {
         tap(KEY_UP);
     }
@@ -586,6 +778,7 @@ static void check_ui(void *argument)
     tap_front(FRONT_RED);
     vTaskDelay(120);
     CHECK(strstr(lines[0], "A FM1024") && !dmr_audio && analog_route);
+    verify_packets();
     tap_front(FRONT_RED);
     vTaskDelay(220);
     CHECK(strstr(lines[0], "B DMR0004") && !analog_route && strcmp(lines[49], "守候") == 0);
@@ -650,7 +843,48 @@ static void check_ui(void *argument)
     CHECK(frame_stalled && battery_samples > samples_before_stall && dmr_audio);
     vTaskDelay(250);
     CHECK(strstr(lines[0], "A DMR0043") && !dmr_audio);
-    semihost(4, "Radio, device and keypad scheduling under LCD load, DMR A/B, SWD, shell, CPS and SMS OK (mocked board)\n");
+    supply_voltage = true;
+    vTaskDelay(600);
+    queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
+    vTaskDelay(30);
+    CHECK(led == BOARD_LED_RX);
+    keys = KEY_PTT;
+    vTaskDelay(120);
+    CHECK(radio_read_status().dmr.phase == DMR_KEYING && led == BOARD_LED_TX);
+    vTaskDelay(120);
+    CHECK(radio_read_status().dmr.phase == DMR_KEYING && led == BOARD_LED_OFF);
+    queue_hf_reply(6, 0x61, NULL, 0);
+    vTaskDelay(40);
+    CHECK(radio_read_status().dmr.phase == DMR_TX && led == BOARD_LED_TX);
+    queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
+    vTaskDelay(30);
+    CHECK(led == BOARD_LED_TX);
+    keys = 0;
+    vTaskDelay(50);
+    queue_hf_reply(6, 0x62, NULL, 0);
+    vTaskDelay(40);
+    CHECK(radio_read_status().dmr.phase == DMR_LISTENING && led == BOARD_LED_OFF);
+    queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
+    vTaskDelay(30);
+    CHECK(led == BOARD_LED_RX);
+
+    /* A repeater ends the call before the operator releases PTT. Fresh
+     * activity must not light RX until release, and must not rekey TX. */
+    keys = KEY_PTT;
+    vTaskDelay(70);
+    CHECK(led == BOARD_LED_TX);
+    queue_hf_reply(6, 0x61, NULL, 0);
+    vTaskDelay(40);
+    CHECK(radio_read_status().dmr.phase == DMR_TX && led == BOARD_LED_TX);
+    queue_hf_reply(6, 0x6e, NULL, 0);
+    vTaskDelay(30);
+    queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
+    vTaskDelay(40);
+    CHECK(radio_read_status().dmr.busy && led == BOARD_LED_OFF);
+    keys = 0;
+    vTaskDelay(40);
+    CHECK(led == BOARD_LED_RX);
+    semihost(4, "MDC1200 and APRS FIFO/PTT, radio, device and keypad scheduling under LCD load, DMR A/B, SWD, shell, CPS and SMS OK (mocked board)\n");
     semihost(0x20, (uint32_t[]){0x20026u, 0});
     radio_panic();
 }
@@ -658,6 +892,10 @@ static void check_ui(void *argument)
 void board_init(void)
 {
     memset(draft, 0xff, sizeof draft);
+    unsigned crc = packet_crc(resume_record,14,0xffff);
+    resume_record[14] = crc;
+    resume_record[15] = crc >> 8;
+    memset(power_flash, 0xff, sizeof power_flash);
     memset(written_channel, 0xff, sizeof written_channel);
     swd_pins = true;
     xTaskCreateStatic(check_ui, "UICheck", sizeof check_stack / sizeof check_stack[0],
@@ -678,16 +916,28 @@ void board_tx_band(bool uhf) { CHECK(supply_voltage && !uhf); }
 void board_backlight(uint8_t level) { (void)level; }
 void board_bk_bus_enable(void) {}
 void board_bk_write(uint8_t reg, uint16_t value) { rf[reg] = value; }
-uint16_t board_bk_read(uint8_t reg) { return reg == 0x0c ? detector : reg == 0x67 ? 160 : rf[reg]; }
+uint16_t board_bk_read(uint8_t reg)
+{
+    if (reg == 0x02) {
+        uint16_t flags = radio_irq;
+        radio_irq = 0;
+        return flags;
+    }
+    if (reg == 0x0c) {
+        ++detector_reads;
+        return detector | (radio_irq ? 1u : 0u);
+    }
+    return reg == 0x67 ? 160 : rf[reg];
+}
 void board_route_analog(void) { analog_route = true; }
 void board_route_digital(void) { analog_route = false; }
 void board_dmr_speaker(bool enabled) { dmr_audio = enabled; }
 void board_speaker_mute(bool muted) { (void)muted; }
 void board_hf_prepare(void) {}
 void board_hf_flush(void) { reply_at = reply_size; }
-BoardHfUartStats board_hf_uart_stats(void)
+BoardUartStats board_hf_uart_stats(void)
 {
-    return (BoardHfUartStats){.overrun = hf_losses, .peak = 13};
+    return (BoardUartStats){.overrun = hf_losses, .peak = 13};
 }
 uint32_t board_hf_dropped(void) { return hf_losses; }
 
@@ -718,7 +968,11 @@ bool board_hf_read(uint8_t *byte)
 
 bool board_hf_write(const uint8_t *bytes, size_t size)
 {
-    CHECK(powered && size >= HF6853_FRAME_OVERHEAD && bytes[1] != 6);
+    CHECK(powered && size >= HF6853_FRAME_OVERHEAD);
+    if (bytes[1] == 6) {
+        CHECK(supply_voltage && hf_frequency_hz == 145500000u);
+        return true; /* The test supplies delayed call events. */
+    }
     if (bytes[1] == 0x42) {
         ++leave_commands;
         if (drop_leave_ack) {
@@ -762,7 +1016,9 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
     static const uint8_t vfo_b[STOCK_RECORD_SIZE] = {0x40,0,0,0,0,0x10,0x19,0x9d,2,0x10,0x19,0x9d,2};
     static const uint8_t preset[SMS_RECORD_SIZE] = {[SMS_BODY_OFFSET] = 'T', 'E', 'S', 'T'};
     memset(bytes, 0xff, size);
-    if (address == 0 && size == FM_CAL_HEADER_SIZE) {
+    if (address >= RESUME_BASE && address + size <= RESUME_END) {
+        if (address == RESUME_BASE + resume_writes * RESUME_BYTES) memcpy(bytes,resume_record,RESUME_BYTES);
+    } else if (address == 0 && size == FM_CAL_HEADER_SIZE) {
         memcpy(bytes, fm_factory_calibration.header, size);
         bytes[0] = 0x9a;
     } else if ((address == FM_CAL_HEADER_SIZE || address == FM_CAL_HEADER_SIZE + FM_CAL_ROW_SIZE) &&
@@ -772,6 +1028,24 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
         bytes[3] = 0x80;
         bytes[4] = 0x30;
         bytes[34] = 20;
+    } else if (address == MODES_ADDRESS && size == MODES_SIZE) {
+        memcpy(bytes+MODES_LOG,mode_flash,4);
+    } else if (address == MODES_ADDRESS+MODES_LOG && size == 4) {
+        memcpy(bytes,mode_flash,4);
+    } else if (address >= POWER_ADDRESS && address + size <= POWER_ADDRESS + POWER_SIZE) {
+        if (address == POWER_ADDRESS && size == POWER_SIZE)
+            memcpy(bytes + POWER_LOG, power_flash, sizeof power_flash);
+        else {
+            CHECK(address >= POWER_ADDRESS + POWER_LOG &&
+                  address + size <= POWER_ADDRESS + POWER_LOG + sizeof power_flash);
+            memcpy(bytes, power_flash + (address - POWER_ADDRESS - POWER_LOG), size);
+        }
+    } else if (address == MDC_STORE_ADDRESS && size == MDC_STORE_SIZE) {
+        /* Enable only FM0007. */
+        memcpy(bytes, (uint8_t[MDC_STORE_SIZE]){'U','V','4','M',1,255,0x40}, size);
+        uint16_t crc = packet_crc(bytes, size-2, 0xffff);
+        bytes[size-2] = crc;
+        bytes[size-1] = crc >> 8;
     } else if (address == 0x2000 && size == sizeof config) {
         memcpy(bytes, config, size);
     } else if (address == 0x20d60c && size == 28) {
@@ -783,11 +1057,11 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
     } else if (address == STOCK_STATE_BASE) {
         CHECK(size == STOCK_STATE_SIZE);
         memcpy(bytes, (const uint8_t[STOCK_STATE_SIZE]){
-            [5] = 10, [6] = 1, [0x15] = 2, [0x18] = 0xff, [0x1f] = 2, [0x21] = 1
+            [1] = 1, [5] = 10, [6] = 1, [0x15] = 2, [0x18] = 0xff, [0x1f] = 2, [0x21] = 1
         }, size);
     } else if (address == STOCK_ZONE_BASE) {
         CHECK(size == STOCK_ZONE_SIZE);
-        memcpy(bytes, (const uint8_t[]){3,0,5,0}, 4);
+        memcpy(bytes, (const uint8_t[]){3,0,6,0}, 4);
         memcpy(bytes + 4, "测试区域", sizeof "测试区域");
         memcpy(bytes + 20, (const uint8_t[]){5,0,6,0,3,0}, 6);
     } else if (address >= STOCK_CHANNEL_BASE + (STOCK_CHANNEL_COUNT - 1u) * STOCK_RECORD_SIZE &&
@@ -812,6 +1086,9 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
         CHECK(size == STOCK_RECORD_SIZE);
         memcpy(bytes, vfo_a, size);
         bytes[0] = 0;
+        /* Split channel 43. RX 145.500 MHz, TX 144.900 MHz. */
+        uint32_t uplink = 14490000;
+        memcpy(bytes + 9, &uplink, sizeof uplink);
         memcpy(bytes + 0x20, "测试数字", sizeof "测试数字");
     } else if (address == 0x5e000) {
         CHECK(size == 21);
@@ -831,6 +1108,26 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
 bool board_flash_program_page(const uint8_t id[3], uint32_t address, const uint8_t *bytes, size_t size)
 {
     (void)id;
+    if (address >= RESUME_BASE && address < RESUME_END) {
+        CHECK(size == RESUME_BYTES && address == RESUME_BASE + (resume_writes+1)*RESUME_BYTES);
+        CHECK(!memcmp(bytes,"CH1",3) && stock_le16(bytes+14) == packet_crc(bytes,14,0xffff));
+        memcpy(resume_record,bytes,size);
+        ++resume_writes;
+        return true;
+    }
+    if (address == MODES_ADDRESS+MODES_LOG && size==4) {
+        CHECK(stock_le32(mode_flash)==UINT32_MAX);
+        memcpy(mode_flash,bytes,4);
+        return true;
+    }
+    if (address >= POWER_ADDRESS + POWER_LOG && address + size <= POWER_ADDRESS + POWER_SIZE) {
+        CHECK(size == 4 && !(address % 4));
+        CHECK(address + size <= POWER_ADDRESS + POWER_LOG + sizeof power_flash);
+        uint8_t *dest = power_flash + (address - POWER_ADDRESS - POWER_LOG);
+        CHECK(stock_le32(dest) == UINT32_MAX);
+        memcpy(dest, bytes, size);
+        return true;
+    }
     uint32_t new_slot = STOCK_CHANNEL_BASE + (STOCK_CHANNEL_COUNT - 1u) * STOCK_RECORD_SIZE;
     if (address >= new_slot && address + size <= new_slot + sizeof written_channel) {
         uint8_t *out = written_channel + address - new_slot;
@@ -889,11 +1186,17 @@ bool board_service_uart_write(const uint8_t *bytes, size_t size)
     serial_output[current + size] = '\0';
     return true;
 }
+uint32_t board_service_rx_count(void) { return 0; }
+BoardUartStats board_service_uart_stats(void) { return (BoardUartStats){0}; }
 uint32_t board_service_rx_dropped(void) { return serial_losses; }
 void board_service_rx_flush(void) { serial_input = NULL; }
 void board_swd_enable(bool enabled) { swd_pins = enabled; }
 bool board_swd_attached(void) { return debugger_attached; }
 uint32_t board_boot_elapsed_ms(void) { return 0; }
+const char *board_led_pins(void)
+{
+    return swd_pins ? "SWD" : led == BOARD_LED_TX ? "PA13" : led == BOARD_LED_RX ? "PA14" : "OFF";
+}
 void board_radio_led(BoardRadioLed state) { led = swd_pins ? BOARD_LED_OFF : state; }
 void lcd_init(uint8_t contrast_setting) { CHECK(contrast_setting == 8); }
 void lcd_set_contrast(uint8_t contrast_setting) { CHECK(contrast_setting == 5); }
@@ -934,7 +1237,7 @@ void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 }
 void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 {
-    CHECK(x == 1 && y == 1 && w == 9 && h == 13);
+    CHECK(((x == 1 && w == 9) || (x == 63 && w == 7)) && y == 1 && h == 13);
 }
 void lcd_highlight(unsigned y) { CHECK(y < 64); }
 
@@ -960,3 +1263,14 @@ void lcd_centered_text(unsigned y, unsigned height, const char *label)
     CHECK(y == 16 && height == 32 && strlen(label) < sizeof channel_title);
     strcpy(channel_title, label);
 }
+
+void board_afsk_start(const uint8_t *tones, unsigned bits)
+{
+    CHECK(!afsk_active && bits && bits<=sizeof sent_bits.bytes*8);
+    memcpy(sent_bits.bytes,tones,(bits+7)/8);
+    sent_bits.bits=bits;
+    afsk_active=true;
+    afsk_done=false;
+}
+bool board_afsk_done(void) { return afsk_done; }
+void board_afsk_stop(void) { CHECK(afsk_active); afsk_active=false; }

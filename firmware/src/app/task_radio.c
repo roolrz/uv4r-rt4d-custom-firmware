@@ -1,9 +1,11 @@
 #include "app_tasks.h"
 #include "task.h"
 #include "hf_trace.h"
+#include "packet_radio.h"
 
 static StaticTask_t task_data;
-static StackType_t stack[384];
+static StackType_t stack[480];
+static PacketConfig packet;
 static RadioConfig config;
 static RadioRequest request;
 static RadioStatus status;
@@ -38,14 +40,19 @@ bool radio_hf_control(HfControl action)
     return accept;
 }
 
-void radio_set_request(const RadioRequest *next)
+uint32_t radio_set_request(const RadioRequest *next)
 {
     taskENTER_CRITICAL();
     if (!next->hf_live || next->dmr_revision != request.dmr_revision) {
         control = HF_CONTROL_NONE;
     }
+    /* Two or more arrivals here would overrun a single-byte UART if the
+     * kernel critical section masked the programming port interrupt. */
+    uint32_t before = board_service_rx_count();
     request = *next;
+    uint32_t arrivals = board_service_rx_count() - before;
     taskEXIT_CRITICAL();
+    return arrivals;
 }
 
 RadioStatus radio_read_status(void)
@@ -54,6 +61,13 @@ RadioStatus radio_read_status(void)
     RadioStatus snapshot = status;
     taskEXIT_CRITICAL();
     return snapshot;
+}
+
+void radio_read_packet(PacketReport *report)
+{
+    taskENTER_CRITICAL();
+    *report = *packet_last();
+    taskEXIT_CRITICAL();
 }
 
 static void task_radio(void *argument)
@@ -68,6 +82,8 @@ static void task_radio(void *argument)
     TickType_t last_ptt_release = xTaskGetTickCount();
     bool ptt_armed = false;
     bool dmr_tx_confirmed = false;
+    bool own_activity = false;
+    uint32_t own_activity_ms = 0;
     uint32_t dropped = board_hf_dropped();
     hf6853_start(&modem, io, last_ptt_release);
     modem.on_frame = hf_received;
@@ -87,6 +103,7 @@ static void task_radio(void *argument)
             hf6853_receive(&modem, byte, now);
         }
         taskENTER_CRITICAL();
+        packet = request.packet;
         FmSettings fm = request.fm;
         bool fm_enabled = request.fm_enabled;
         bool monitor = request.monitor;
@@ -114,7 +131,8 @@ static void task_radio(void *argument)
         }
         bool tx_power_ok = device_read_battery().tx_allowed && config.settings_valid;
         /* PA12 is the TX interlock. A release must bypass the panel event queue. */
-        bool ptt = board_ptt_pressed();
+        bool ptt_down = board_ptt_pressed();
+        bool ptt = ptt_down;
         if (!keying) {
             ptt_armed = false;
         } else if (!ptt) {
@@ -124,15 +142,16 @@ static void task_radio(void *argument)
             last_ptt_release = now;
         }
         ptt = ptt && ptt_armed && now - last_ptt_release >= pdMS_TO_TICKS(12);
-        bool analog = fm_enabled && !digital && dmr.status.phase == DMR_IDLE &&
-                      (modem.phase == HF6853_LISTEN || modem.phase == HF6853_POWER_OFF);
+        bool analog = fm_enabled && !digital && dmr_prepare_fm(&dmr, &modem, now);
         uint32_t tx_frequency = fm.tx_10hz ? fm.tx_10hz : fm.frequency_10hz;
         bool fm_tx_allowed = tx_power_ok && !fm.receive_only &&
                              stock_tx_frequency_allowed(config.stock_settings, tx_frequency);
-        fm_rx_update(&receiver, config.calibration, &fm, analog, monitor, ptt, fm_tx_allowed);
+        packet_radio_update(&receiver, config.calibration, &fm, analog, monitor, ptt,
+                            fm_tx_allowed, &packet, now);
         if (!analog && !(selection == DMR_SELECTED && dmr.status.phase == DMR_ERROR)) {
             hf6853_tick(&modem, xTaskGetTickCount());
         }
+        bool was_keyed = dmr.status.phase >= DMR_KEYING && dmr.status.phase <= DMR_UNKEYING;
         dmr_tick(&dmr, &modem, &active_dmr, xTaskGetTickCount(), selection,
                  ptt && board_ptt_pressed(), tx_power_ok);
         dmr.status.busy = dmr.status.phase == DMR_LISTENING && revision == active_revision &&
@@ -140,8 +159,26 @@ static void task_radio(void *argument)
                            (modem.channel_busy && now - modem.busy_since_ms < 500u));
         dmr_tx_confirmed = dmr.status.phase == DMR_TX ||
                            (dmr_tx_confirmed && dmr.status.phase == DMR_UNKEYING);
-        bool transmitting = receiver.status.transmitting || dmr_tx_confirmed;
-        bool carrier = receiver.status.rf_carrier || dmr.status.busy;
+        /* Briefly indicate that the PTT frame was sent. Only a TX start
+         * event may keep the lamp on through the rest of the call. */
+        bool access_pulse = dmr.status.phase == DMR_KEYING &&
+                            xTaskGetTickCount() - dmr.tx_started < pdMS_TO_TICKS(180);
+        bool transmitting = receiver.status.transmitting || dmr_tx_confirmed || access_pulse;
+        /* An HF6853 activity report can outlive our PTT release. Do not
+         * display our own burst as RX. Keep the busy/admission logic intact. */
+        if (!modem.channel_busy || now - own_activity_ms >= 500u ||
+            modem.busy_since_ms != own_activity_ms) own_activity = false;
+        if (was_keyed && modem.channel_busy) {
+            own_activity = true;
+            own_activity_ms = modem.busy_since_ms;
+        }
+        /* A repeater can continue reporting downlink activity while the
+         * operator holds PTT, even after an early end-of-TX notification.
+         * Only the TX state machine can request the TX lamp. */
+        bool split_ptt = ptt_down && active_dmr.channel.rx_10hz != active_dmr.channel.tx_10hz;
+        bool dmr_carrier = dmr.status.busy && !split_ptt &&
+                           (!own_activity || dmr.status.call.state == HF_CALL_RX_START);
+        bool carrier = (analog && receiver.status.rf_carrier) || dmr_carrier;
         device_set_led(!show_led ? BOARD_LED_OFF : transmitting ? BOARD_LED_TX :
                        carrier ? BOARD_LED_RX : BOARD_LED_OFF);
         taskENTER_CRITICAL();

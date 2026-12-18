@@ -81,17 +81,17 @@ static uint8_t pixel_wire_byte(uint8_t bits)
     return (uint8_t)(((bits & 0xaau) >> 1) | ((bits & 0x55u) << 1));
 }
 
-static void write_page(unsigned page, const uint8_t pixels[WIDTH])
+static void write_span(unsigned page, unsigned start, const uint8_t *pixels, unsigned count)
 {
     /* The original positioning function uses page 0xB7 as the top line. */
     uint8_t position[] = {(uint8_t)(LCD_PAGE_BASE + PAGES - 1u - page),
-                          LCD_COLUMN_HIGH_ZERO, LCD_COLUMN_LOW_ZERO};
+                          LCD_COLUMN_HIGH_ZERO | (start >> 4), LCD_COLUMN_LOW_ZERO | (start & 15u)};
     uint8_t wire[WIDTH];
-    for (unsigned col = 0; col < WIDTH; ++col) {
+    for (unsigned col = 0; col < count; ++col) {
         wire[col] = pixel_wire_byte(pixels[col]);
     }
     board_lcd_write(false, position, sizeof position);
-    board_lcd_write(true, wire, sizeof wire);
+    board_lcd_write(true, wire, count);
 }
 
 static uint8_t frame[PAGES][WIDTH];
@@ -280,9 +280,19 @@ void lcd_frequency(unsigned x, unsigned y, const char *digits)
 void lcd_present(void)
 {
     for (unsigned page = 0; page < PAGES; ++page) {
-        if (memcmp(frame[page], displayed[page], WIDTH) != 0) {
-            write_page(page, frame[page]);
-            memcpy(displayed[page], frame[page], WIDTH);
+        const uint8_t *src = frame[page];
+        uint8_t *dst = displayed[page];
+        unsigned col = 0;
+        while (col < WIDTH) {
+            while (col < WIDTH && src[col] == dst[col]) ++col;
+            if (col == WIDTH) break;
+            unsigned start = col, end = col + 1;
+            /* A new address costs three command bytes. Merge shorter gaps. */
+            while (++col < WIDTH && col - end <= 3u) {
+                if (src[col] != dst[col]) end = col + 1;
+            }
+            write_span(page, start, src + start, end - start);
+            memcpy(dst + start, src + start, end - start);
         }
     }
 }

@@ -16,7 +16,11 @@ radio_vectors:
     .word Default_Handler
     .endr
     .word USART3_IRQHandler
-    .rept 31
+    .rept 15
+    .word Default_Handler
+    .endr
+    .word TMR7_GLOBAL_IRQHandler
+    .rept 15
     .word Default_Handler
     .endr
     .word USART6_IRQHandler
@@ -86,6 +90,8 @@ Reset_Handler:
 Default_Handler:
     cpsid i
     b .
+.weak TMR7_GLOBAL_IRQHandler
+.thumb_set TMR7_GLOBAL_IRQHandler, Default_Handler
 .weak USART3_IRQHandler
 .thumb_set USART3_IRQHandler, Default_Handler
 .weak USART6_IRQHandler

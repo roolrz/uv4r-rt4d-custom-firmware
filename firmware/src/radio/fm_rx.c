@@ -111,7 +111,7 @@ static void receiver_initialize(const FmCalibration *calibration)
 }
 
 static bool receiver_tune(const FmSettings *settings, const FmCalibration *calibration,
-                          const FmTuning *tuning)
+                          const FmTuning *tuning, FmStatus *status)
 {
     /* FM with carrier squelch, based on stock 0x0801AD8C / 0x08004078. */
     static const uint8_t glitch[FM_SQL_MAX + 1] = {30,50,70,90,110,130,150,170,190,210,255};
@@ -134,7 +134,11 @@ static bool receiver_tune(const FmSettings *settings, const FmCalibration *calib
     bk_update(BK_REG_AFC, BK_AFC_DISABLE, 0);
     receiver_enable();
     bk_update(BK_REG_GPIO, BK_ROUTE_MASK, tuning->uhf ? BK_ROUTE_UHF_RX : BK_ROUTE_VHF_RX);
-    return board_bk_read(BK_REG_FREQ_LOW) == lo && board_bk_read(BK_REG_FREQ_HIGH) == hi;
+    uint16_t actual_lo = board_bk_read(BK_REG_FREQ_LOW);
+    uint16_t actual_hi = board_bk_read(BK_REG_FREQ_HIGH);
+    status->expected_10hz = tuning->frequency_10hz;
+    status->readback_10hz = ((uint32_t)actual_hi << 16) | actual_lo;
+    return status->readback_10hz == status->expected_10hz;
 }
 
 static bool tone_changed(RadioTone previous, RadioTone current)
@@ -171,7 +175,7 @@ static void transmitter_off(FmPower power)
     board_bk_write(BK_REG_AF_OUTPUT, BK_AF_MUTE);
 }
 
-static bool transmitter_on(const FmCalibration *calibration, const FmSettings *settings)
+static bool transmitter_on(const FmCalibration *calibration, const FmSettings *settings, bool packet)
 {
     FmSettings tx = *settings;
     tx.frequency_10hz = settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
@@ -204,7 +208,7 @@ static bool transmitter_on(const FmCalibration *calibration, const FmSettings *s
     }
     board_bk_write(BK_REG_CTCSS_DETECT, BK_CTCSS_THRESHOLDS);
     board_bk_write(BK_REG_ENABLE, BK_ENABLE_IDLE);
-    board_bk_write(BK_REG_ENABLE, BK_ENABLE_TX);
+    board_bk_write(BK_REG_ENABLE, packet ? BK_ENABLE_TX & ~BK_MIC_ADC : BK_ENABLE_TX);
     board_tx_band(tuning.uhf);
     bk_update(BK_REG_GPIO, BK_ROUTE_MASK, tuning.uhf ? BK_ROUTE_UHF_TX : BK_ROUTE_VHF_TX);
     /* Ultra low keeps the calibrated low-power bias and reduces both BK4819 gain stages.
@@ -235,7 +239,11 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
     }
 
     uint32_t now = xTaskGetTickCount();
-    bool retry_tune = status->active && !status->valid && now - status->tuned_at >= 250u;
+    /* Allow the same warm retune as a channel change before resetting the
+     * chip. A reset on every retry can repeat a cold-start readback failure. */
+    uint32_t retry_ms = receiver->reset_on_retry ? 250u : 40u;
+    bool retry_tune = status->active && !status->valid &&
+                      now - status->tuned_at >= pdMS_TO_TICKS(retry_ms);
     if (status->transmitting) {
         if (ptt && tx_allowed && !settings->scan && !tune_changed &&
             settings->power == receiver->settings.power &&
@@ -257,13 +265,15 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
             receiver->ptt_latched = ptt;
             return;
         }
-        if (!status->active || retry_tune) {
+        bool reset = !status->active || (!tune_changed && receiver->reset_on_retry);
+        if (reset) {
             receiver_initialize(calibration);
         }
-        bool valid = receiver_tune(settings, calibration, &tuning);
+        *status = (FmStatus){.frequency_10hz = settings->frequency_10hz, .active = true};
+        status->valid = receiver_tune(settings, calibration, &tuning, status);
+        receiver->reset_on_retry = !status->valid && !reset && !tune_changed;
         now = xTaskGetTickCount();
-        *status = (FmStatus){.frequency_10hz = settings->frequency_10hz,
-                             .tuned_at = now, .active = true, .valid = valid};
+        status->tuned_at = now;
         receiver->settings = *settings;
         receiver->last_sample = now;
         receiver->ptt_latched = ptt || board_ptt_pressed();
@@ -277,19 +287,20 @@ void fm_rx_update(FmReceiver *receiver, const FmCalibration *calibration,
         bool busy = carrier && (settings->tx_admit != 2 || radio_tone_matches(settings->rx_tone, detector));
         if (status->valid && tx_allowed && calibration->from_flash && !settings->scan &&
             (!settings->tx_admit || !busy)) {
-            status->transmitting = transmitter_on(calibration, settings);
+            status->transmitting = transmitter_on(calibration, settings, receiver->packet_tx);
             status->audio = false;
             status->rf_carrier = false;
             status->carrier = false;
             receiver->tx_started = xTaskGetTickCount();
             if (status->transmitting) {
                 receiver->settings.power = settings->power;
+                receiver->settings.tx_10hz = settings->tx_10hz;
                 return;
             }
             FmTuning tuning;
             transmitter_off(settings->power);
             status->valid = fm_tuning(calibration, settings, &tuning) &&
-                            receiver_tune(settings, calibration, &tuning);
+                            receiver_tune(settings, calibration, &tuning, status);
             status->tuned_at = xTaskGetTickCount();
             receiver->last_sample = status->tuned_at;
             now = status->tuned_at;

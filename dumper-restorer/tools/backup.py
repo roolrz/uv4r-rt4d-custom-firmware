@@ -46,6 +46,14 @@ class Reader:
         self.tx = tx
         self.flush = flush
 
+    def read_available(self, timeout):
+        if not select.select([self.rx], [], [], timeout)[0]:
+            return b""
+        data = os.read(self.rx, 4096)
+        if not data:
+            raise OSError("serial link closed")
+        return data
+
     def read_exact(self, size, deadline):
         result = bytearray()
         while len(result) < size:

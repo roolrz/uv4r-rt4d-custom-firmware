@@ -8,7 +8,7 @@
 #include "sms.h"
 
 /* Private types and functions shared by the UI task modules. */
-enum { MENU_COUNT = 6, TOOL_COUNT = 8, LIST_ROWS = 3 };
+enum { MENU_COUNT = 7, TOOL_COUNT = 9, LIST_ROWS = 3 };
 
 extern bool chinese_ui;
 #define LABEL(zh, en) (chinese_ui ? (zh) : (en))
@@ -20,7 +20,7 @@ typedef enum {
 } ChannelResult;
 typedef enum {
     HOME, MENU, CHANNELS, FM_OPTIONS, SMS, TOOLS, INFO, CPS, DETAILS, ZONES, DMR_OPTIONS, DISPLAY_OPTIONS,
-    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE
+    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS
 } Screen;
 
 typedef struct {
@@ -34,7 +34,6 @@ typedef struct {
     FmSettings memory_fm;
     DmrProfile memory_dmr;
     MemoryChannel channel;
-    uint8_t dmr_ultra_slots[(STOCK_CHANNEL_COUNT + 7u) / 8u];
     unsigned slot;
     unsigned side;
     unsigned zone_index;
@@ -59,6 +58,7 @@ typedef struct {
     unsigned value;
     unsigned count;
     bool editing;
+    bool follow;
     char entry[10];
     const char *error;
 } FmEditor;
@@ -96,14 +96,7 @@ typedef struct {
     bool calls;
 } DmrDirectory;
 
-typedef struct {
-    unsigned cursor;
-    unsigned value;
-    unsigned count;
-    bool editing;
-    char entry[10];
-    const char *error;
-} DmrEditor;
+typedef FmEditor DmrEditor;
 
 typedef enum { CONSOLE_CONTINUE, CONSOLE_EXIT, CONSOLE_CHANNEL_STORED } ConsoleResult;
 
@@ -137,12 +130,19 @@ unsigned channel_index(ChannelList list, unsigned slot);
 ChannelResult read_channel(unsigned slot, MemoryChannel *channel);
 ChannelResult select_channel(RadioView *view, unsigned slot, bool scanning);
 ChannelResult activate_zone(RadioView *view, unsigned index);
-void load_working_side(RadioView *view, unsigned side);
+RadioView *restore_selection(RadioView sides[2]);
+bool remember_selection(const RadioView *view);
 ChannelResult step_memory(RadioView *view, bool next, bool scanning);
 FmSettings *fm_settings(RadioView *view);
 const char *fm_power_label(FmPower power);
 FmPower dmr_power(const RadioView *view);
-void set_dmr_power(RadioView *view, FmPower power);
+void power_load(uint8_t *scratch);
+bool follows_user(const RadioView *view);
+FmPower user_power(void);
+void sync_power(RadioView *view);
+void cycle_power(RadioView *view);
+const char *save_user_power(RadioView *view, FmPower level);
+const char *save_power(RadioView *view, bool follow, FmPower level);
 void request_dmr_profile(const DmrProfile *profile);
 
 void line_char(Line *line, char c);
@@ -165,6 +165,15 @@ typedef struct {
     bool monitoring;
 } HomeViewState;
 
+void packet_ui_load(uint8_t *scratch);
+bool append_packet_mode(unsigned offset, const uint8_t entry[4]);
+void packet_ui_refresh(RadioView *, PacketConfig *);
+void packet_menu_open(Screen from);
+const char *channel_signal(unsigned slot);
+Screen packet_menu_key(RadioView *, uint32_t, const char **);
+void draw_packets(const RadioView *view, const char *notice);
+bool packet_command(char *);
+bool draw_packet_banner(unsigned y);
 void draw_home(const RadioView *view, const HomeViewState *state);
 void draw_menu(unsigned cursor, RadioMode mode);
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice);
@@ -181,12 +190,12 @@ void enter_digit(char entry[10], unsigned *count, unsigned digit, bool vfo);
 uint32_t parse_entry(const char *entry, unsigned base);
 const char *channel_error(ChannelResult result);
 bool confirm_entry(RadioView *view, const char *entry, unsigned count, const char **notice);
-bool handle_fm_editor(FmEditor *editor, FmSettings *settings, bool vfo, uint32_t pressed);
+bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed);
 bool handle_display_options(DisplaySettings *display, uint32_t pressed);
 bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed);
 bool directory_scan(DmrDirectory *dir);
 bool select_directory_target(const DmrDirectory *dir, RadioView *view);
-void draw_fm_options(const FmSettings *settings, bool vfo, const FmEditor *editor);
+void draw_fm_options(const RadioView *view, const FmEditor *editor);
 void draw_display_options(const DisplaySettings *display);
 void draw_dmr_directory(const DmrDirectory *dir, const char *notice);
 void draw_dmr_options(const RadioView *view, const DmrEditor *editor);

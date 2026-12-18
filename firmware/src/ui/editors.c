@@ -142,8 +142,40 @@ static void draw_fm_value(Line *line, const FmSettings *settings, unsigned field
     }
 }
 
-void draw_fm_options(const FmSettings *settings, bool vfo, const FmEditor *editor)
+static void draw_memory_power(const FmEditor *editor, bool digital)
 {
+    lcd_text(2, 0, editor->follow ? LABEL("全局用户功率", "Global power") :
+                    digital ? LABEL("数字功率", "DMR power") : LABEL("信道功率", "Channel power"));
+    lcd_text(2, 16, fm_power_label((FmPower)editor->value));
+    lcd_text(2, 32, editor->follow ? LABEL("#改为信道独立", "# Use fixed") :
+                                      LABEL("#改为跟随全局", "# Use global"));
+    lcd_text(2, 49, editor->error ? editor->error :
+                    editor->follow ? LABEL("确认影响所有跟随", "OK saves for all") :
+                                     LABEL("确认保存 返回取消", "OK save BACK undo"));
+}
+
+static void memory_power_key(FmEditor *editor, RadioView *view, uint32_t pressed)
+{
+    editor->error = NULL;
+    if (pressed & KEY_HASH) {
+        editor->follow = !editor->follow;
+        if (editor->follow) editor->value = user_power();
+    } else if (pressed & (KEY_UP | KEY_DOWN)) {
+        editor->value = move_selection(editor->value, FM_POWER_COUNT, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+    } else if (pressed & KEY_MENU) {
+        editor->error = save_power(view, editor->follow, (FmPower)editor->value);
+        editor->editing = editor->error != NULL;
+    }
+}
+
+void draw_fm_options(const RadioView *view, const FmEditor *editor)
+{
+    bool vfo = view->mode == RADIO_VFO;
+    const FmSettings *settings = vfo ? &view->vfo : &view->memory_fm;
+    if (!vfo && editor->editing && editor->cursor == FM_EDIT_POWER) {
+        draw_memory_power(editor, false);
+        return;
+    }
     Line line = {0};
     unsigned selected = editor->cursor;
     if (editor->editing) {
@@ -172,6 +204,7 @@ void draw_fm_options(const FmSettings *settings, bool vfo, const FmEditor *edito
             line_text(&line, fm_field_label(field));
             line_char(&line, ' ');
         }
+        if (field == FM_EDIT_POWER && follows_user(view)) line_text(&line, LABEL("全局", "Global "));
         draw_fm_value(&line, settings, field, editor);
         draw_line(y, &line);
         if (field == selected) {
@@ -241,8 +274,10 @@ static bool fm_apply_edit(FmSettings *settings, FmEditor *editor)
     return true;
 }
 
-bool handle_fm_editor(FmEditor *editor, FmSettings *settings, bool vfo, uint32_t pressed)
+bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
 {
+    FmSettings *settings = fm_settings(view);
+    bool vfo = view->mode == RADIO_VFO;
     bool move = (pressed & (KEY_UP | KEY_DOWN)) != 0;
     unsigned field = editor->cursor;
     if (pressed & KEY_BACK) {
@@ -258,6 +293,7 @@ bool handle_fm_editor(FmEditor *editor, FmSettings *settings, bool vfo, uint32_t
             editor->cursor = first + move_selection(field - first, FM_EDIT_COUNT - first, pressed);
         } else if (pressed & KEY_MENU) {
             editor->editing = true;
+            editor->follow = follows_user(view);
             editor->value = fm_edit_value(settings, field);
             editor->entry[0] = '\0';
             editor->count = 0;
@@ -266,6 +302,10 @@ bool handle_fm_editor(FmEditor *editor, FmSettings *settings, bool vfo, uint32_t
         return true;
     }
 
+    if (!vfo && field == FM_EDIT_POWER) {
+        memory_power_key(editor, view, pressed);
+        return true;
+    }
     int digit = key_digit(pressed);
     bool tone = field == FM_EDIT_RX_TONE || field == FM_EDIT_TX_TONE;
     if (pressed & KEY_MENU) {
@@ -475,11 +515,8 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             lcd_text(2, 34, editor->value ? LABEL("组呼 上下切换", "Group, use arrows") :
                                           LABEL("单呼 上下切换", "Private, arrows"));
         } else if (editor->cursor == DMR_EDIT_POWER) {
-            lcd_text(2, 0, LABEL("数字功率", "DMR power"));
-            lcd_text(2, 16, fm_power_label((FmPower)editor->value));
-            if (editor->value == FM_POWER_ULTRA_LOW) {
-                lcd_text(2, 32, LABEL("输出功率待实测", "Output unmeasured"));
-            }
+            draw_memory_power(editor, true);
+            return;
         } else {
             lcd_text(2, 0, editor->cursor == DMR_EDIT_SLOT ? LABEL("时隙", "Time slot") :
                                                            LABEL("色码", "Color code"));
@@ -517,6 +554,7 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             line_text(&line, LABEL("重读码表信道", "Reload channel"));
             break;
         case DMR_EDIT_POWER:
+            if (follows_user(view)) line_text(&line, LABEL("全局", "Global "));
             line_text(&line, fm_power_label(dmr_power(view)));
             break;
         }
@@ -547,6 +585,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             }
         } else if (pressed & KEY_MENU) {
             editor->editing = true;
+            editor->follow = follows_user(view);
             editor->value = editor->cursor == DMR_EDIT_SLOT ? profile->channel.time_slot :
                             editor->cursor == DMR_EDIT_COLOR ? profile->channel.color_code :
                             editor->cursor == DMR_EDIT_POWER ? dmr_power(view) :
@@ -555,6 +594,10 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             editor->count = 0;
             editor->error = NULL;
         }
+        return true;
+    }
+    if (editor->cursor == DMR_EDIT_POWER) {
+        memory_power_key(editor, view, pressed);
         return true;
     }
     int digit = key_digit(pressed);
@@ -576,8 +619,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
         if (editor->cursor == DMR_EDIT_SLOT) {
             editor->value = editor->value == 1 ? 2u : 1u;
         } else {
-            unsigned choices = editor->cursor == DMR_EDIT_POWER ? FM_POWER_COUNT : 16;
-            editor->value = move_selection(editor->value, choices, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+            editor->value = move_selection(editor->value, 16, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
         }
     }
     if (pressed & KEY_MENU) {
@@ -594,10 +636,6 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             break;
         case DMR_EDIT_SLOT: profile->channel.time_slot = (uint8_t)editor->value; break;
         case DMR_EDIT_COLOR: profile->channel.color_code = (uint8_t)editor->value; break;
-        case DMR_EDIT_POWER:
-            view->memory_scan = false;
-            set_dmr_power(view, (FmPower)editor->value);
-            break;
         }
         view->channel.stock = profile->channel;
         request_dmr_profile(profile);

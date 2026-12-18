@@ -1,4 +1,5 @@
 #include "cps.h"
+#include "crc16.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -31,9 +32,9 @@ static bool write_reply(const uint8_t *bytes, size_t size)
 
 static bool write_sector(uint32_t address, const uint8_t data[CPS_SECTOR_SIZE])
 {
-    assert(address == 0x4000 && cps_writable_sector(address));
+    assert((address == 0x4000 || address == 0xf000 || address == 0x5e000 || address == 0xc6000) && cps_writable_sector(address));
     for (unsigned i = 0; i < CPS_SECTOR_SIZE; ++i) {
-        assert(data[i] == i / CPS_BLOCK_SIZE + 1u);
+        assert(data[i] == i / CPS_BLOCK_SIZE + 1u + (address == 0xf000 ? 44u : 0u));
     }
     ++sector_calls;
     return !reject_sector;
@@ -113,5 +114,52 @@ int main(void)
     send(&cps, exit, sizeof exit, 601);
     send_block(&cps, 0x91, 0);
     assert(reply[0] == 0x4a && sector_calls == 2);
+    static const uint8_t web[] = {0x34,'U','V',0x11,0xf0};
+    send(&cps,hello,sizeof hello,700);
+    send_block(&cps,0x91,44);
+    assert(reply[0]==0x4a);
+    send(&cps,web,sizeof web,701);
+    assert(reply_size==7 && !memcmp(reply,"UV4R",4) && reply[4]==2 && reply[5]==1);
+    const uint8_t stats[] = {0x34,'U','V',0x13,0xf2};
+    cps.overrun = 0x1234;
+    send(&cps,stats,sizeof stats,702);
+    assert(reply_size==49 && !memcmp(reply,"UVRX",4) && reply[24]==0x34 && reply[25]==0x12);
+    uint8_t sum=0;
+    for (unsigned i=0; i<48; ++i) sum+=reply[i];
+    assert(reply[48]==sum && !cps.crc_pending);
+    send_block(&cps,0x91,44);
+    assert(reply[0]==0x4a);
+    const uint8_t invalid[] = {0x34,0,0,0x12,0x46};
+    send(&cps,invalid,sizeof invalid,702);
+    for (unsigned b=44; b<48; ++b) send_block(&cps,0x91,b);
+    assert(reply[0]==0x4a && sector_calls==2);
+    send(&cps,hello,sizeof hello,703);
+    send(&cps,web,sizeof web,704);
+    const uint8_t crc[] = {0x34,198,237,0x12,249};
+    send(&cps,crc,sizeof crc,705);
+    assert(reply[0]==6);
+    send_block(&cps,0x92,0);
+    assert(reply[0]==0x4a);
+    send_block(&cps,0x91,44);
+    send_block(&cps,0x91,46);
+    assert(reply[0]==0x4a);
+    for (unsigned b=45; b<48; ++b) send_block(&cps,0x91,b);
+    assert(reply[0]==6 && sector_calls==3);
+    for (unsigned part=0; part<2; ++part) {
+        uint8_t cmd=0x94+part;
+        unsigned sector=part ? 0xc6 : 0x5e;
+        uint8_t image[CPS_SECTOR_SIZE];
+        for (unsigned i=0;i<sizeof image;++i) image[i]=1+i/CPS_BLOCK_SIZE;
+        uint16_t sum16=packet_crc(image,sizeof image,0xffffu^sector);
+        uint8_t arm[]={0x34,sum16>>8,sum16,0x12,0};
+        for (unsigned i=0;i<4;++i) arm[4]+=arm[i];
+        send(&cps,arm,sizeof arm,706);
+        send_block(&cps,cmd,part ? 20 : 208);
+        assert(reply[0]==0x4a);
+        for (unsigned i=0;i<4;++i) send_block(&cps,cmd,i);
+        assert(reply[0]==6 && sector_calls==4+part);
+    }
+    send(&cps,exit,sizeof exit,800);
+    assert(!cps.web_session);
     puts("CPS read, codeplug sector assembly, retry and protected range checks OK");
 }

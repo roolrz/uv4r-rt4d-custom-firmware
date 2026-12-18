@@ -6,7 +6,9 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
-from tempfile import NamedTemporaryFile
+import re
+import subprocess
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -101,6 +103,64 @@ def exchange(reader, frame, label, reply_timeout):
         raise UnexpectedReply(label, response)
 
 
+def mac_serial_paths(port):
+    """macOS can publish both a native and a Prolific driver for one PL2303."""
+    if sys.platform != "darwin":
+        return []
+    match = re.fullmatch(r"/dev/(?:tty|cu)\.(?:usbserial-|PL2303-USBtoUART)([0-9a-fA-F]+)", port)
+    if not match:
+        return []
+    return [f"/dev/{kind}.{driver}{match[1]}" for kind in ("cu", "tty")
+            for driver in ("usbserial-", "PL2303-USBtoUART")]
+
+
+def reconnect_pl2303(port, report):
+    paths = [name for name in mac_serial_paths(port) if Path(name).exists()]
+    if not paths:
+        raise RuntimeError("No matching macOS PL2303 serial port")
+    # Build only on recovery. Never use a cached binary or a privileged reset.
+    with TemporaryDirectory(prefix="dmuv4r-usb-") as tmp:
+        helper = Path(tmp) / "reconnect"
+        commands = [
+            ["/usr/bin/clang", PROJECT / "tools/pl2303_macos.c", "-framework", "IOKit",
+             "-framework", "CoreFoundation", "-o", helper],
+            ["/usr/sbin/lsof", "-t", *paths],
+            [helper, port],
+        ]
+        for cmd in commands:
+            try:
+                result = subprocess.run(cmd, capture_output=True, timeout=15, text=True)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(f"USB recovery unavailable: {exc}") from exc
+            if cmd[0] == "/usr/sbin/lsof":
+                if result.stdout.strip():
+                    raise RuntimeError("PL2303 in use. Close other serial clients before reconnecting.")
+                if result.returncode == 1 and not result.stderr.strip():
+                    continue
+                raise RuntimeError("Cannot check whether the PL2303 is busy: " + result.stderr.strip())
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "USB recovery failed")
+            if result.stdout.strip():
+                report(result.stdout.strip())
+
+
+def wait_idle(reader, report):
+    """A flush clears the host queue, but a stuck USB adapter can refill it."""
+    deadline = time.monotonic() + 0.6
+    data = bytearray()
+    while len(data) < 4096 and time.monotonic() < deadline:
+        part = reader.read_available(0.08)
+        if not part:
+            if data:
+                report(f"Discarded {len(data)} stale bytes before CONNECT")
+            return
+        data.extend(part)
+    if len(data) >= 64 and data.count(data[0]) == len(data):
+        raise InitialHandshakeFailure(
+            f"Stuck idle RX: {len(data)} copies of {data[0]:02x} before CONNECT")
+    raise RuntimeError(f"Serial input active before CONNECT ({len(data)} bytes). Check upgrade mode.")
+
+
 def handshake(reader, pause=time.sleep, report=print):
     acknowledged = 0
     restarts = 0
@@ -108,6 +168,7 @@ def handshake(reader, pause=time.sleep, report=print):
     try:
         # Let bytes already in flight when the port was opened reach the input queue.
         pause(0.05)
+        wait_idle(reader, report)
         while acknowledged < 3:
             # Only clear input before CONNECT. A fast ACK may arrive as send() returns.
             reader.flush()
@@ -127,6 +188,8 @@ def handshake(reader, pause=time.sleep, report=print):
                 saw_ack = True
                 acknowledged += 1
                 pause(0.05)
+                if reader.read_available(0):
+                    raise RuntimeError("Unexpected extra input after CONNECT ACK")
     except (RuntimeError, OSError) as error:
         retryable = not saw_ack and (isinstance(error, InitialHandshakeFailure) or
                                      isinstance(error.__cause__, TimeoutError))
@@ -137,18 +200,28 @@ def handshake(reader, pause=time.sleep, report=print):
     report("PTT handshake acknowledged 3/3")
 
 
-def run_ptt(port, payload=None, report=print, pause=time.sleep):
-    for attempt in range(2):
-        with open_serial(port) as reader:
-            try:
+def run_ptt(port, payload=None, report=print, pause=time.sleep, usb_recovery=True):
+    # Only failures before the first ACK can reach the next attempt. Never
+    # change serial ports, replay an erase or resume an interrupted upload.
+    recover = usb_recovery and bool(mac_serial_paths(port))
+    for attempt in range(3 if recover else 2):
+        if attempt == 2:
+            report("No CONNECT acknowledged. Re-enumerating the PL2303 once.")
+            reconnect_pl2303(port, report)
+            pause(0.5)
+        try:
+            with open_serial(port) as reader:
                 if payload is None:
                     return handshake(reader, pause=pause, report=report)
                 return install(reader, payload, pause=pause, report=report)
-            except InitialHandshakeFailure as error:
-                if attempt:
-                    raise
+        except InitialHandshakeFailure as error:
+            if attempt == 0:
                 report(f"{error} Closing and reopening {port} once.")
-        pause(0.5)
+                pause(0.5)
+            elif attempt == 1 and recover:
+                report(str(error))
+            else:
+                raise
 
 
 def install(reader, payload, pause=time.sleep, report=print):
@@ -182,12 +255,19 @@ def main(argv=None):
     commands.add_parser("verify", help="compare the PTT package with the build and factory image")
     probe = commands.add_parser("probe", help="check the PTT handshake only")
     flash = commands.add_parser("flash", help="erase and write the application area over the programming port")
+    reconnect = commands.add_parser("reconnect", help="macOS: re-enumerate a PL2303 without sending serial data")
+    reconnect.add_argument("--port", required=True)
     for serial_command in (probe, flash):
+        serial_command.add_argument("--no-usb-recovery", action="store_true",
+                                    help="do not re-enumerate a stuck macOS PL2303")
         serial_command.add_argument("--port", required=True, help="serial device, for example /dev/cu.usbserial-2010")
     args = parser.parse_args(argv)
 
+    if args.command == "reconnect":
+        reconnect_pl2303(args.port, progress)
+        return
     if args.command == "probe":
-        run_ptt(args.port, report=progress)
+        run_ptt(args.port, report=progress, usb_recovery=not args.no_usb_recovery)
         return
 
     package = args.build / PACKAGE_NAME
@@ -200,7 +280,7 @@ def main(argv=None):
     progress(f"{package.resolve()}  {len(payload):,} bytes  SHA-256 {sha256(payload).hexdigest()}")
     if args.command == "flash":
         verify_spi_backup()
-        run_ptt(args.port, payload, report=progress)
+        run_ptt(args.port, payload, report=progress, usb_recovery=not args.no_usb_recovery)
         progress("Transfer complete. Release PTT and power on normally to verify startup.")
 
 

@@ -1,5 +1,8 @@
 #include "ui.h"
 #include "vfo_store.h"
+#include "power_store.h"
+#include "packet_store.h"
+#include "resume.h"
 
 #include <string.h>
 
@@ -14,6 +17,9 @@ static uint8_t stock_settings[DMR_SETTINGS_SIZE] = {
 static uint8_t stock_submode;
 static uint8_t stock_state[STOCK_STATE_SIZE] = {[5] = FM_DEFAULT_STEP};
 static bool stock_settings_valid;
+static bool primary_settings;
+static PowerStore powers;
+static bool power_writable;
 
 static uint8_t flash_id[3];
 static bool flash_present;
@@ -22,6 +28,8 @@ static const FmSettings default_vfo = {
 };
 
 static VfoStore vfo_store;
+static ResumeLog resume_log;
+static Selection last_selection;
 
 static uint16_t usable_slots[STOCK_CHANNEL_COUNT];
 static unsigned usable_count;
@@ -97,6 +105,7 @@ static void load_radio_settings(void)
                 for (size_t i = 0; i < sizeof candidate; ++i) {
                     stock_settings[i] = candidate[i];
                 }
+                primary_settings = address == 0x2000;
                 stock_settings_valid = true;
                 break;
             }
@@ -366,18 +375,19 @@ ChannelResult select_channel(RadioView *view, unsigned slot, bool scanning)
     }
     if (channel.stock.mode == STOCK_DMR) {
         view->mode = RADIO_MEMORY_DMR;
-        digital.ultra_low = (view->dmr_ultra_slots[slot / 8u] & (1u << (slot % 8u))) != 0;
         view->memory_dmr = digital;
-        request_dmr_profile(&digital);
+        sync_power(view);
+        request_dmr_profile(&view->memory_dmr);
     } else {
         view->mode = RADIO_MEMORY_FM;
         view->memory_fm = base_fm_settings();
         load_fm_channel(&view->memory_fm, &channel.stock);
+        sync_power(view);
     }
     return CHANNEL_READY;
 }
 
-ChannelResult activate_zone(RadioView *view, unsigned index)
+static ChannelResult enter_zone(RadioView *view, unsigned index, unsigned preferred)
 {
     ChannelResult result = read_zone(index, &zone_work);
     if (result != CHANNEL_READY) {
@@ -396,6 +406,10 @@ ChannelResult activate_zone(RadioView *view, unsigned index)
     ChannelList list = {zone_work.members, count};
     unsigned last = view->zone.count && index == view->zone_index ? view->zone.last[view->side] :
                                                                   zone_work.last[view->side];
+    if (preferred < STOCK_CHANNEL_COUNT) {
+        if (channel_index(list, preferred) == count) return CHANNEL_EMPTY;
+        last = preferred;
+    }
     unsigned saved = channel_index(list, last);
     unsigned start = saved < count ? saved : 0;
     bool read_failed = false;
@@ -415,11 +429,29 @@ ChannelResult activate_zone(RadioView *view, unsigned index)
     return read_failed ? CHANNEL_READ_ERROR : CHANNEL_EMPTY;
 }
 
-void load_working_side(RadioView *view, unsigned side)
+ChannelResult activate_zone(RadioView *view, unsigned index)
+{
+    return enter_zone(view,index,UINT16_MAX);
+}
+
+static void load_working_side(RadioView *view, unsigned side, const Selection *saved_state)
 {
     view->side = side;
     view->zone_index = stock_state[0x18u + side];
     read_vfo(&view->vfo, side);
+    if (saved_state) {
+        unsigned slot = saved_state->slot[side], zone = saved_state->zone[side];
+        bool loaded = zone != ALL_CHANNELS && slot < STOCK_CHANNEL_COUNT &&
+                      enter_zone(view,zone,slot) == CHANNEL_READY;
+        if (!loaded && slot < STOCK_CHANNEL_COUNT)
+            loaded = select_channel(view,slot,false) == CHANNEL_READY;
+        if (saved_state->vfo[side]) {
+            view->mode = RADIO_VFO;
+            return;
+        }
+        if (loaded) return;
+        /* A CPS edit may have removed the channel. Fall back to the stock selection. */
+    }
     uint8_t mode = stock_state[0x14u + side];
     if (mode == 1) {
         unsigned saved = stock_le16(stock_state + 0x1au + 2u * side);
@@ -430,6 +462,51 @@ void load_working_side(RadioView *view, unsigned side)
         return;
     }
     view->mode = RADIO_VFO;
+}
+
+static bool program_resume(uint32_t address, const uint8_t *data, size_t size)
+{
+    return flash_present && address >= RESUME_BASE && address < RESUME_END &&
+           size == RESUME_BYTES && address % RESUME_BYTES == 0 &&
+           board_flash_program_page(flash_id,address,data,size);
+}
+
+static bool erase_resume(uint32_t address)
+{
+    return flash_present && (address == RESUME_BASE || address == RESUME_BASE + NOR_SECTOR_SIZE) &&
+           board_flash_erase_sector(flash_id,address);
+}
+
+static void capture_side(Selection *state, const RadioView *view)
+{
+    unsigned i = view->side;
+    state->slot[i] = view->memory_valid ? view->slot : UINT16_MAX;
+    state->zone[i] = view->zone_active ? view->zone_index : ALL_CHANNELS;
+    state->vfo[i] = view->mode == RADIO_VFO;
+}
+
+RadioView *restore_selection(RadioView sides[2])
+{
+    ResumeIo io = {read_stock, program_resume, erase_resume};
+    const Selection *saved = resume_open(&resume_log,io) ? &resume_log.saved : NULL;
+    last_selection.active = saved ? saved->active : stock_state[1];
+    for (unsigned i=0; i<2; ++i) {
+        load_working_side(&sides[i],i,saved);
+        capture_side(&last_selection,&sides[i]);
+    }
+    return &sides[last_selection.active];
+}
+
+bool remember_selection(const RadioView *view)
+{
+    if (view->memory_scan || view->vfo.scan) return true;
+    Selection next = last_selection;
+    next.active = view->side;
+    capture_side(&next,view);
+    if (selection_equal(&next,&last_selection)) return true;
+    if (!device_read_battery().tx_allowed) return true; /* Defer until supply recovers. */
+    last_selection = next;
+    return resume_save(&resume_log,&next);
 }
 
 ChannelResult step_memory(RadioView *view, bool next, bool scanning)
@@ -465,14 +542,98 @@ FmPower dmr_power(const RadioView *view)
     return view->memory_dmr.channel.power ? FM_POWER_HIGH : FM_POWER_LOW;
 }
 
-void set_dmr_power(RadioView *view, FmPower power)
+bool append_packet_mode(unsigned offset, const uint8_t entry[4])
 {
-    uint8_t *flags = &view->dmr_ultra_slots[view->slot / 8u];
-    uint8_t mask = (uint8_t)(1u << (view->slot % 8u));
-    view->memory_dmr.ultra_low = power == FM_POWER_ULTRA_LOW;
-    *flags = (uint8_t)((*flags & ~mask) | (view->memory_dmr.ultra_low ? mask : 0));
-    view->memory_dmr.channel.power = power == FM_POWER_HIGH;
-    view->channel.stock.power = view->memory_dmr.channel.power;
+    uint8_t verify[4];
+    uint32_t address = MODES_ADDRESS + offset;
+    return primary_settings && offset >= MODES_LOG && offset < MODES_SIZE && offset%4 == 0 &&
+           read_stock(address,verify,4) && stock_le32(verify)==UINT32_MAX &&
+           board_flash_program_page(flash_id,address,entry,4) &&
+           read_stock(address,verify,4) && !memcmp(verify,entry,4);
+}
+
+void power_load(uint8_t *scratch)
+{
+    powers = (PowerStore){0};
+    power_writable = primary_settings && read_stock(POWER_ADDRESS, scratch, POWER_SIZE) &&
+                     power_decode(&powers, scratch);
+}
+
+bool follows_user(const RadioView *view)
+{
+    return view->mode != RADIO_VFO && power_choice(&powers, view->slot) == POWER_FOLLOW;
+}
+
+FmPower user_power(void) { return powers.user; }
+
+void sync_power(RadioView *view)
+{
+    if (view->mode == RADIO_VFO) return;
+    unsigned choice = power_choice(&powers, view->slot);
+    FmPower level = choice == POWER_FOLLOW ? powers.user : choice ? (FmPower)(choice - 1u) :
+                    view->channel.stock.power ? FM_POWER_HIGH : FM_POWER_LOW;
+    if (view->mode == RADIO_MEMORY_DMR) {
+        view->memory_dmr.ultra_low = level == FM_POWER_ULTRA_LOW;
+        view->memory_dmr.channel.power = level == FM_POWER_HIGH;
+    } else {
+        view->memory_fm.power = level;
+    }
+}
+
+static void apply_power(RadioView *view, bool follow, FmPower level)
+{
+    power_set(&powers, view->slot, follow, level);
+    sync_power(view);
+    if (view->mode == RADIO_MEMORY_DMR) request_dmr_profile(&view->memory_dmr);
+}
+
+void cycle_power(RadioView *view)
+{
+    FmPower level = view->mode == RADIO_MEMORY_DMR ? dmr_power(view) : fm_settings(view)->power;
+    level = (level + 1u) % FM_POWER_COUNT;
+    if (view->mode == RADIO_VFO) view->vfo.power = level;
+    else apply_power(view, follows_user(view), level);
+}
+
+static const char *append_power(unsigned slot, bool follow, FmPower level)
+{
+    if (!power_writable || level >= FM_POWER_COUNT) return LABEL("功率区受保护", "Power locked");
+    if (powers.next >= POWER_SIZE) return LABEL("请用CPS整理", "Compact via CPS");
+    uint32_t address = POWER_ADDRESS + powers.next;
+    uint8_t entry[4], verify[4];
+    power_entry(entry, slot, follow, level);
+    /* Only append into a verified erased slot. Never erase primary settings on the panel. */
+    if (!read_stock(address, verify, 4) || stock_le32(verify) != UINT32_MAX ||
+        !board_flash_program_page(flash_id, address, entry, 4) ||
+        !read_stock(address, verify, 4) || memcmp(entry, verify, 4)) {
+        power_writable = false;
+        return LABEL("保存失败", "Save failed");
+    }
+    powers.next += 4;
+    return NULL;
+}
+
+const char *save_user_power(RadioView *view, FmPower level)
+{
+    const char *error = append_power(POWER_USER_ONLY, true, level);
+    if (error) return error;
+    powers.user = level;
+    if (follows_user(view)) {
+        sync_power(view);
+        if (view->mode == RADIO_MEMORY_DMR) request_dmr_profile(&view->memory_dmr);
+    }
+    return NULL;
+}
+
+const char *save_power(RadioView *view, bool follow, FmPower level)
+{
+    if (view->mode == RADIO_VFO || view->slot >= STOCK_CHANNEL_COUNT)
+        return LABEL("请选择信道", "Select channel");
+    const char *error = append_power(view->slot, follow, level);
+    if (error) return error;
+    view->memory_scan = false;
+    apply_power(view, follow, level);
+    return NULL;
 }
 
 RadioConfig configure_stock(void)

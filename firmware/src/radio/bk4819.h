@@ -52,6 +52,43 @@
 #define BK_REG_STOCK_7B             0x7bu
 #define BK_REG_MIC_GAIN             0x7du
 
+/* FSK FIFO and tone generator. FIFO words contain the earlier byte in bits 7:0. */
+#define BK_REG_IRQ_STATUS           0x02u
+#define BK_REG_SYNC_STATUS          0x0bu
+#define BK_SYNC_NEGATIVE            (1u << 7)
+#define BK_REG_IRQ_MASK             0x3fu
+#define BK_REG_TX_FILTER            0x2bu
+#define BK_REG_FSK_MODE             0x58u
+#define BK_REG_FSK_CONTROL          0x59u
+#define BK_REG_SYNC_HIGH            0x5au
+#define BK_REG_SYNC_LOW             0x5bu
+#define BK_REG_FSK_CRC              0x5cu
+#define BK_REG_FSK_LENGTH           0x5du
+#define BK_REG_FIFO_THRESHOLD       0x5eu
+#define BK_REG_FIFO                 0x5fu
+#define BK_REG_TONES                0x70u
+#define BK_REG_TONE2_FREQ           0x72u
+#define BK_IRQ_PENDING              (1u << 0)
+#define BK_IRQ_SYNC                 (1u << 1)
+#define BK_IRQ_FIFO                 (1u << 12)
+#define BK_IRQ_RX_DONE              (1u << 13)
+#define BK_IRQ_TX_DONE              (1u << 15)
+#define BK_MIC_ADC                  (1u << 2)
+#define BK_FSK_CLEAR                (3u << 14)
+#define BK_FSK_RX                   (1u << 12)
+#define BK_FSK_TX                   (1u << 11)
+#define BK_FSK_SYNC32               (1u << 3)
+#define BK_FSK_TX_1800              (1u << 13)
+#define BK_FSK_RX_1800              ((7u << 10) | (1u << 1))
+#define BK_FSK_RX_2400              ((4u << 10) | (4u << 1))
+#define BK_FSK_GAIN                 (3u << 8)
+#define BK_FSK_ENABLE               1u
+#define BK_FSK_CRC_OFF              0x5625u
+#define BK_FSK_TONE2                ((1u << 7) | 96u)
+#define BK_AFSK_TONE1               ((1u << 15) | (64u << 8))
+#define BK_TONE_WORD(hz)            (((hz) * 338311u + 16384u) >> 15)
+#define BK_TX_FLAT                  ((1u << 2) | 1u)
+
 /* Detector status and RSSI readback. */
 #define BK_CARRIER                  (1u << 1)
 #define BK_CTCSS_FOUND              (1u << 10)

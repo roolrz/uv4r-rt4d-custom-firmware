@@ -307,6 +307,19 @@ static void deselect(DmrRadio *dmr, Hf6853 *modem, DmrSelection selection, uint3
     dmr->status.phase = DMR_LEAVING;
 }
 
+/* HF6853_LISTEN only means the six startup frames have finished. Even
+ * when booting straight into FM, hand the BK4819 back before driving it.
+ * DMR_LEAVING owns both the reply timeout and the settling interval. */
+bool dmr_prepare_fm(DmrRadio *dmr, Hf6853 *modem, uint32_t now)
+{
+    if (dmr->status.phase != DMR_IDLE) return false;
+    if (modem->phase == HF6853_POWER_OFF) return true;
+    if (modem->phase != HF6853_LISTEN) return false;
+    if (dmr->fm_released) return true;
+    deselect(dmr, modem, DMR_OFF, now);
+    return false;
+}
+
 static void unkey(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now)
 {
     if (!ptt_command(modem, profile, false)) {
@@ -368,6 +381,9 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
               DmrSelection selection, bool ptt, bool tx_allowed)
 {
     bool enabled = selection == DMR_SELECTED;
+    if (enabled || modem->phase != HF6853_LISTEN) {
+        dmr->fm_released = false;
+    }
     uint32_t elapsed = now - dmr->started;
     Hf6853Events events = modem->events;
     modem->events = (Hf6853Events){0};
@@ -551,6 +567,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             dmr->started = now;
             dmr->step = 1;
         } else if (dmr->step == 1 && elapsed >= 20u) {
+            dmr->fm_released = modem->phase == HF6853_LISTEN;
             dmr->status = (DmrStatus){0};
         }
         break;

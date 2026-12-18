@@ -31,6 +31,11 @@ class Loader:
         if reply is not None:
             self.pending.extend(reply)
 
+    def read_available(self, timeout):
+        data = bytes(self.pending)
+        self.pending.clear()
+        return data
+
     def read_exact(self, size, deadline):
         if size != 1:
             raise AssertionError("expected a one-byte bootloader ACK")
@@ -89,8 +94,7 @@ class PttTest(unittest.TestCase):
         self.assertEqual(loader.flush_at, list(range(6)))
 
     def test_flushes_stale_input_before_each_connect(self):
-        loader = Loader({1: ptt.ACK + b"\x00", 2: ptt.NAK + ptt.ACK,
-                         3: ptt.ACK + b"\xe0", 4: ptt.ACK + ptt.NAK}, pending=b"\xff\x00")
+        loader = Loader({2: ptt.NAK + ptt.ACK}, pending=b"\xff\x00")
 
         def pause(seconds):
             if not loader.frames or seconds == 0.15:
@@ -171,6 +175,59 @@ class PttTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No erase"):
                 ptt.run_ptt("/unused", pause=lambda _: None, report=lambda _: None)
         self.assertEqual([x.frames for x in loaders], [[ptt.CONNECT], [ptt.CONNECT]])
+
+    def test_stuck_mac_rx_reenumerates_before_first_connect_only(self):
+        for byte in (0x96, 0x06, 0xff):
+            loaders = [Loader(pending=bytes([byte])*4096), Loader(pending=bytes([byte])*4096), Loader()]
+            with patch.object(ptt.sys, "platform", "darwin"), \
+                 patch.object(ptt, "open_serial", side_effect=[nullcontext(x) for x in loaders]), \
+                 patch.object(ptt, "reconnect_pl2303") as reconnect:
+                ptt.run_ptt("/dev/cu.usbserial-2010", self.payload, pause=lambda _: None, report=lambda _: None)
+                reconnect.assert_called_once()
+            self.assertEqual(loaders[0].frames + loaders[1].frames, [])
+            self.assertEqual(loaders[2].frames[:4], [ptt.CONNECT]*3 + [ptt.ERASE_APP])
+            self.assertEqual(len(loaders[2].frames), 250)
+
+    def test_stuck_mac_rx_bounded_and_opt_out(self):
+        for enable in (True, False):
+            loaders = [Loader(pending=b"\x96"*4096) for _ in range(3)]
+            with patch.object(ptt.sys, "platform", "darwin"), \
+                 patch.object(ptt, "open_serial", side_effect=[nullcontext(x) for x in loaders]) as serial, \
+                 patch.object(ptt, "reconnect_pl2303") as reconnect:
+                with self.assertRaisesRegex(RuntimeError, "Stuck idle RX.*96.*No erase"):
+                    ptt.run_ptt("/dev/tty.PL2303-USBtoUART2010", self.payload, pause=lambda _: None,
+                                report=lambda _: None, usb_recovery=enable)
+                self.assertEqual(serial.call_count, 3 if enable else 2)
+                self.assertEqual(reconnect.call_count, int(enable))
+                self.assertTrue(all(not loader.frames for loader in loaders))
+
+    def test_no_mac_recovery_after_ack_or_unrelated_traffic(self):
+        for loader in (Loader({1: ptt.ACK*2}), Loader({3: ptt.ACK+b"\xe0"}),
+                       Loader({2: None}), Loader({4: None}), Loader({9: None}),
+                       Loader(pending=b"unrelated"*512)):
+            with patch.object(ptt.sys, "platform", "darwin"), \
+                 patch.object(ptt, "open_serial", return_value=nullcontext(loader)) as serial, \
+                 patch.object(ptt, "reconnect_pl2303") as reconnect:
+                with self.assertRaises(RuntimeError):
+                    ptt.run_ptt("/dev/cu.usbserial-2010", self.payload, pause=lambda _: None, report=lambda _: None)
+                self.assertEqual(serial.call_count, 1)
+                reconnect.assert_not_called()
+                if len(loader.frames) <= 3:
+                    self.assertNotIn(ptt.ERASE_APP, loader.frames)
+
+    def test_recovery_rejects_busy_or_unrelated_ports(self):
+        with patch.object(ptt.sys, "platform", "darwin"), \
+             patch.object(ptt.Path, "exists", return_value=True), \
+             patch.object(ptt.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "No matching"):
+                ptt.reconnect_pl2303("/dev/cu.wchusbserial2120", print)
+            run.assert_not_called()
+            run.side_effect = [ptt.subprocess.CompletedProcess([],0,"",""),
+                               ptt.subprocess.CompletedProcess([],0,"1234","")]
+            with self.assertRaisesRegex(RuntimeError, "in use"):
+                ptt.reconnect_pl2303("/dev/cu.usbserial-2010", print)
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("/dev/tty.PL2303-USBtoUART2010",run.call_args.args[0])
 
     def test_two_uploads_same_pty_with_stale_input(self):
         master, slave = pty.openpty()

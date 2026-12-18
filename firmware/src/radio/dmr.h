@@ -67,6 +67,7 @@ typedef struct {
     uint32_t last_quality_query;
     bool ptt_latched;
     bool config_retried;
+    bool fm_released;
 } DmrRadio;
 
 typedef enum { DMR_PROFILE_READY, DMR_PROFILE_UNSUPPORTED, DMR_PROFILE_READ_ERROR } DmrProfileResult;
@@ -77,6 +78,7 @@ bool dmr_set_target(DmrProfile *profile, uint32_t decimal, bool group);
 bool dmr_read_contact(DmrFlashRead read, unsigned index, DmrContact *contact);
 bool dmr_read_log_peer(DmrFlashRead read, unsigned index, DmrLogPeer *peer);
 void dmr_id_text(char out[DMR_ID_TEXT_SIZE], uint32_t packed);
+bool dmr_prepare_fm(DmrRadio *dmr, Hf6853 *modem, uint32_t now);
 void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
               DmrSelection selection, bool ptt, bool tx_allowed);
 

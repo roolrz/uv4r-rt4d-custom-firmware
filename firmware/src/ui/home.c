@@ -178,6 +178,7 @@ static void draw_header(const RadioView *view, const FmSettings *settings, const
     }
     FmPower power = digital ? dmr_power(view) : settings->power;
     lcd_text(POWER_X, 0, power == FM_POWER_ULTRA_LOW ? "U" : power == FM_POWER_HIGH ? "H" : "L");
+    if (follows_user(view)) lcd_invert_rect(POWER_X, 1, 7, 13);
     lcd_invert_rect(1, 1, 9, 13);
     if (state->locked) {
         draw_icon(LOCK_ICON_X, 4, ICON_LOCK);
@@ -237,6 +238,9 @@ void draw_home(const RadioView *view, const HomeViewState *state)
     }
     HomeStatus status = digital ? dmr_home_status(&view->memory_dmr, state->dmr) :
                                   fm_home_status(settings, state->fm, state->monitoring);
+    if (!digital && state->fm->valid && !state->fm->transmitting && !state->fm->tx_blocked) {
+        if (draw_packet_banner(STATUS_Y)) return;
+    }
     draw_status(status);
     if (digital && status == HOME_RECEIVE) {
         draw_call(state->dmr);

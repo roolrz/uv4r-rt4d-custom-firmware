@@ -42,8 +42,8 @@ def receive(fd, ends, deadline, waiting_for_console=False):
 
 def request(reader, command):
     encoded = command.strip().encode("ascii")
-    if len(encoded) > 79 or any(byte != 9 and not 32 <= byte <= 126 for byte in encoded):
-        raise ValueError("use one printable ASCII command of up to 79 characters")
+    if len(encoded) > 99 or any(byte != 9 and not 32 <= byte <= 126 for byte in encoded):
+        raise ValueError("use one printable ASCII command of up to 99 characters")
     deadline = monotonic() + 5
     reader.send(encoded + b"\r", deadline)
     return receive(reader.rx, (PROMPT, BYE), deadline)

@@ -5,6 +5,7 @@
 #include "board.h"
 #include "dmr.h"
 #include "fm_rx.h"
+#include "packet.h"
 #include "hf6853.h"
 
 enum { UI_PRIORITY = 1, INPUT_PRIORITY, DEVICE_PRIORITY, RADIO_PRIORITY };
@@ -16,6 +17,7 @@ typedef struct {
 } RadioConfig;
 
 typedef struct {
+    PacketConfig packet;
     FmSettings fm;
     DmrProfile dmr;
     uint32_t dmr_revision;
@@ -58,15 +60,19 @@ void task_input_start(void);
 
 typedef enum { HF_CONTROL_NONE, HF_VERSION, HF_QUALITY, HF_RESTART } HfControl;
 bool radio_hf_control(HfControl action);
-void radio_set_request(const RadioRequest *request);
+/* Return the number of programming UART bytes received inside the copy. */
+uint32_t radio_set_request(const RadioRequest *request);
 RadioStatus radio_read_status(void);
+void radio_read_packet(PacketReport *report);
 
 BatteryStatus device_read_battery(void);
 void device_set_backlight(uint8_t level);
+bool device_test_led(BoardRadioLed led);
 void device_set_led(BoardRadioLed led);
 void device_set_swd(bool enabled);
 SwdMode device_swd_mode(void);
 
+void input_wait(TickType_t timeout);
 bool input_read_event(InputEvent *event);
 
 #endif
