@@ -1,3 +1,8 @@
+# Private Web CPS projects and generated release bundles
+DM-UV4R-*.json
+/dist/
+/web-cps/release-bundle.js
+
 # Local workspace and analysis
 /.agent
 .DS_Store
@@ -5,6 +10,7 @@ __pycache__/
 *.py[cod]
 
 # Keep vendor images, extracted firmware and disassembly private.
+/hf685x/vendor/
 /hf685x/*.bin
 /hf685x/*.exe
 /hf685x/*.elf

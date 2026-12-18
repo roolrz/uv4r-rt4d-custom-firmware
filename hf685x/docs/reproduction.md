@@ -20,7 +20,7 @@ make -C hf685x check
 make -C hf685x reproduce
 ```
 
-原厂 BIN 默认位于 `.agent/数字固件更新/FM100B_V1.2.0.32_20260130.bin`。另存时给 `import`、`verify`、`check`、`reproduce` 传 `IMAGE=/绝对路径/文件.bin`。仅运行 `make -C hf685x research` 不需要原厂包，前提是已完成导入。
+原厂 BIN 默认位于 `hf685x/vendor/FM100B_V1.2.0.32_20260130.bin`。另存时给 `import`、`verify`、`check`、`reproduce` 传 `IMAGE=/绝对路径/文件.bin`。仅运行 `make -C hf685x research` 不需要原厂包，前提是已完成导入。
 
 | 本地路径，相对于 hf685x | 用途 |
 |---|---|

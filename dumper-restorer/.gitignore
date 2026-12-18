@@ -1,3 +1,4 @@
+build/
 factory/
 radio-backup/
 radio-rebuilt/
@@ -5,3 +6,8 @@ backup.json
 spi-nor.json
 merge.json
 *.part
+*.elf
+*.bin
+*.hex
+*.map
+*.o

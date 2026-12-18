@@ -1,17 +1,76 @@
-# DM‑UV4R 固件工程
+# DM-UV4R Open Firmware, Web CPS & Tools
 
-面向 DM‑UV4R 的 FreeRTOS 固件，提供模拟 FM、DMR 和面板操作。
+[English](README.md) · [中文说明](README_ZH.md)
 
-- 应用固件、串口调试和 PTT 升级工具。 [firmware](firmware/)
-- 转储固件、备份和恢复工具。 [dumper-restorer](dumper-restorer/)
-- 网页写频工程，尚未实现。 [web-cps](web-cps/)
-- HF685x 数字模块固件重建、校验和基带实验。 [hf685x](hf685x/)
+Open-source FreeRTOS firmware, browser-based Web CPS (with guided backup, firmware flashing, and restore), read-only Flash dumper, and offline HF685x digital module research for the **DM-UV4R** handheld transceiver (AT32F423 + BK4819 + HF6853 + 16 MiB SPI NOR).
 
-安装 Arm GNU Toolchain、Make、Python 和 QEMU 后，从仓库根目录运行。
+> [!WARNING]
+> **Work in Progress & Disclaimer — Read Before Flashing**
+>
+> - **Experimental status**: All four components in this repository are **under active development and not yet complete**. Features such as APRS over-the-air interoperability, experimental DMR ultra-low power, and some edge cases still require thorough real-hardware testing.
+> - **Back up before flashing**: Flashing firmware carries inherent risk (power loss, unstable USB-serial cables, hardware revision differences). **Always back up your radio's SPI NOR (especially factory RF calibration at `0x000000–0x001FFF` and fonts at `0x164000–0x251FFF`) and Bootloader before flashing.** See [Flash Memory Layout & Protection Rules](docs/flash-layout.md).
+> - **No warranty & RF compliance**: Licensed under **GNU GPLv3** (`AS IS`, without warranty of any kind). You are solely responsible for complying with local amateur radio regulations regarding frequency bands, power limits, and digital/packet transmissions.
+> - **No proprietary vendor files**: This repository contains **source code only** and distributes no vendor firmware, factory dumps, or vocoder binaries.
+> - **Release bundles are version-matched**: Published release archives bundle the matching Web CPS (codeplug editor + dumper backup + firmware flasher/restorer) together with the pre-built open-source firmware and dumper binaries from the same version. Cross-version compatibility between releases is not guaranteed.
+
+## Repository Overview
+
+| Directory | Description | Status |
+| --- | --- | --- |
+| [`firmware/`](firmware/) | Standalone FreeRTOS V11.3.0 application for AT32F423 (`0x08002800`), supporting analog FM, DMR via HF6853, 128×64 GBK UI, power-off channel resume, 3-level/global power, experimental MDC1200 & APRS, SMS browser, USART6 debug console, and PTT flashing tools. | Active WIP |
+| [`web-cps/`](web-cps/) | Zero-dependency static HTML/CSS/JS Web CPS (Web Serial + optional Python local serial bridge `local.py`). Edits FM/DMR channels, contacts, RX groups, device settings, MDC1200/APRS, and includes a guided **Firmware & Backup** workflow (flash Dumper → full backup ZIP → flash/restore firmware → safe codeplug restore from `spi-nor.bin`). | Active WIP |
+| [`dumper-restorer/`](dumper-restorer/) | Read-only 2 KiB dumper (`0x08002800–0x08002FFF`) and Python backup/merge CLI for dumping MCU Flash (including the 10 KiB Bootloader), AT32 system boot memory, user option bytes, and external SPI NOR. | Functional |
+| [`hf685x/`](hf685x/) | Offline modular reconstruction, C adapter verification, and M17 baseband experiments for the HF685x (FM100B V1.2.0.32) digital module. **Research & QEMU simulation only — DO NOT flash to a radio.** | Research WIP |
+| [`docs/flash-layout.md`](docs/flash-layout.md) | Verified AT32F423 & SPI NOR memory map, mandatory read-only protection boundaries, and backup contents. | Reference |
+| [`tools/release.py`](tools/release.py) | Builds the open-source firmware + dumper and packages a self-contained, version-matched release archive with Web CPS. | Tooling |
+
+## Using a Release Package (Recommended for End Users)
+
+Each GitHub Release provides a version-matched archive (`dmuv4r-<version>.zip`) containing:
+- `web-cps/` — Static Web CPS with the **matching pre-built open-source firmware and dumper** pre-loaded and SHA-256 verified.
+- `firmware/` & `dumper/` — Raw `.bin` and `.hex` binaries + `SHA256SUMS.txt`.
+- `docs/flash-layout.md` & `LICENSE`.
+
+Quick start:
+1. Open `web-cps/index.html` in desktop Chrome/Edge (or run `python3 web-cps/local.py` / double-click `web-cps/reconnect.command` on macOS for the local Python serial bridge).
+2. Switch to the **固件与备份 (Firmware & Backup)** tab and read the disclaimer.
+3. Follow the guided 3-step workflow:
+   - **Step 1 (Flash Dumper)**: Power off → hold PTT and power on → release PTT when green LED lights → flash the bundled Dumper.
+   - **Step 2 (Read Full Backup)**: Power cycle normally (no PTT) → verify green LED blinks briefly → connect Dumper and download the verified `.zip` backup (`backup.json`, `mcu-flash.bin`, `at32-boot-memory.bin`, `at32-user-data.bin`, `spi-nor.bin`).
+   - **Step 3 (Flash / Restore Firmware)**: Enter PTT upgrade mode again → flash the bundled open-source firmware, or select your own `.bin`/`.hex` (such as a stock V3.16 application `.hex` to restore stock firmware).
+
+> [!IMPORTANT]
+> Never flash a full-chip HEX starting at `0x08000000` (such as `mcu-rebuilt.hex`). The PTT flasher validates that application images start at `0x08002800`, fit within 246 KiB, and have a valid initial MSP below `0x2000C000`.
+
+## Building & Testing from Source
+
+Prerequisites: **Arm GNU Toolchain** (`arm-none-eabi-gcc`), **GNU Make**, **Python 3**, **QEMU** (`qemu-system-arm`), and **Chrome/Chromium** (for Web CPS browser tests).
 
 ```sh
+# Build & test main MCU firmware (host unit tests + QEMU smoke & UI tests)
 make -C firmware all test qemu-smoke
-make -C dumper-restorer test
+
+# Build & test read-only dumper
+make -C dumper-restorer all test
+
+# Run Web CPS local transport tests & headless browser tests
+python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py'
+python3 -B web-cps/tests/run.py
+
+# Run HF685x container & boundary unit tests (no vendor image required)
+make -C hf685x test
+
+# Build a complete version-matched release bundle in dist/
+make release
 ```
 
-原厂镜像、实机备份和含原厂资源的升级包保存在本地。打包和刷写说明见 [固件 README](firmware/README.md#ptt-打包和烧录)。
+The first `firmware` build fetches pinned commits of [FreeRTOS Kernel V11.3.0](https://github.com/FreeRTOS/FreeRTOS-Kernel) and [Artery AT32F423 Firmware Library](https://github.com/ArteryTek/AT32F423_Firmware_Library). For offline builds, pass `FREERTOS=/path/to/FreeRTOS-Kernel AT32=/path/to/AT32F423_Firmware_Library`.
+
+## License & Third-Party Notices
+
+This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
+
+Third-party components fetched at build time remain under their respective licenses:
+- **FreeRTOS Kernel** — MIT License ([upstream LICENSE](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/9b777ae5c5b8e9e456065a00294d1e5f5f9facf5/LICENSE.md))
+- **Artery AT32F423 Firmware Library** — Clear BSD / Artery copyright notice ([upstream LICENSE](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/LICENSE))
+- Hardware pinout and protocol research cross-checked against public community documentation including [OpenRTX (RT-4D)](https://github.com/OpenRTX/OpenRTX), [uv-k5-firmware-custom](https://github.com/OneOfEleven/uv-k5-firmware-custom), and BK4819 register documentation.

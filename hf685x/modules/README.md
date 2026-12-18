@@ -4,7 +4,7 @@
 
 ## 从仓库根目录构建
 
-需要 Python 3、Make、Arm GNU Toolchain。运行对照测试还需要 qemu-system-arm。默认从本机 `.agent/数字固件更新/FM100B_V1.2.0.32_20260130.bin` 读取原厂包。如有需要，首次构建传入 `IMAGE=/绝对路径/原厂包.bin`。拆分器验证版本和校验，直接解包，无须先运行旧的汇编导入流程。
+需要 Python 3、Make、Arm GNU Toolchain。运行对照测试还需要 qemu-system-arm。默认从本机 `hf685x/vendor/FM100B_V1.2.0.32_20260130.bin` 读取原厂包。如有需要，首次构建传入 `IMAGE=/绝对路径/原厂包.bin`。拆分器验证版本和校验，直接解包，无须先运行旧的汇编导入流程。
 
 ```sh
 make -C hf685x modules-stock

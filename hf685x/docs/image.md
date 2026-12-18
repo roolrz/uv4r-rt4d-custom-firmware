@@ -7,15 +7,15 @@
 只需 Python 3 标准库即可校验和提取。用自己的文件设置下列路径。在仓库根目录运行。最后一条还需要 Arm GNU Toolchain 和支持 versatilepb 的 QEMU。工具不会连接串口，EXE 只按字节读取。
 
 ```sh
-bin=".agent/数字固件更新/FM100B_V1.2.0.32_20260130.bin"
-exe=".agent/数字固件更新/HF685X_UP/HF685X Software upgrade tools.exe"
+bin="hf685x/vendor/FM100B_V1.2.0.32_20260130.bin"
+exe="hf685x/vendor/HF685X Software upgrade tools.exe"
 python3 -B hf685x/tests/test_unpack.py
 python3 -B -m hf685x.tools.unpack "$bin"
 python3 -B -m hf685x.tools.check_layout "$bin" "$exe"
 python3 -B -m hf685x.tools.probe "$bin"
 ```
 
-提取时使用 `python3 -B -m hf685x.tools.unpack "$bin" --out .agent/hf685x/extracted`。输出目录须为新目录。生成的 `app.bin` 是 ARM 分析视图，`rbl.bin` 是 96 字节元数据。二者都不能直接交给升级工具。不要提交原厂镜像、派生二进制或反汇编。
+提取时使用 `python3 -B -m hf685x.tools.unpack "$bin" --out hf685x/build/extracted`。输出目录须为新目录。生成的 `app.bin` 是 ARM 分析视图，`rbl.bin` 是 96 字节元数据。二者都不能直接交给升级工具。不要提交原厂镜像、派生二进制或反汇编。
 
 | 样本 | SHA-256 |
 |---|---|

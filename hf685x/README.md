@@ -1,4 +1,10 @@
-# HF685x 数字模块
+# HF685x 数字模块 / HF685x Digital Module (WIP Research)
+
+> **Disclaimer / 免责声明**
+>
+> 本子工程尚处于开发与研究阶段，仅用于互操作性分析、模块化重建研究与离线 QEMU 仿真。仓库**不包含**任何原厂固件、声码器二进制或反汇编输出。构建产物**严禁直接刷入实机**——模块引导程序未随原厂升级包提供，启动校验与故障恢复机制尚未确认，盲目刷写可能导致数字模块永久变砖。
+>
+> This subproject is an **incomplete work-in-progress** intended strictly for interoperability research and offline QEMU simulation. No proprietary vendor firmware, vocoder binaries, or disassemblies are included. **Never flash any build output from this directory to a physical radio**—the module bootloader is unavailable and recovery is unverified.
 
 本工程用于离线研究 DM-UV4R 配套的 FM100B V1.2.0.32。应用按原地址拆成 34 个对象。声码器、共享表和未替换的代码沿用本地原厂二进制。采样、任务队列、串口接收和帧校验可单独切换为 C 实现。
 
@@ -6,7 +12,7 @@
 
 运行 `make -C hf685x help` 可查看常用目标，`make -C hf685x test` 可在没有原厂文件的情况下测试容器和模块边界。
 
-需要 Python 3、Make、Arm GNU Toolchain，运行对照测试另需 QEMU。将原厂包放在仓库的 `.agent/数字固件更新/FM100B_V1.2.0.32_20260130.bin`，也可在首次构建时指定 `IMAGE=/绝对路径/文件.bin`。从仓库根目录运行下列命令。
+需要 Python 3、Make、Arm GNU Toolchain，运行对照测试另需 QEMU。将自行合法获取的原厂包放在 `hf685x/vendor/FM100B_V1.2.0.32_20260130.bin`（该目录由 Git 忽略），也可在首次构建时指定 `IMAGE=/绝对路径/FM100B_V1.2.0.32_20260130.bin`。从仓库根目录运行下列命令。
 
 ```sh
 # 重组原厂应用，核对全部字节

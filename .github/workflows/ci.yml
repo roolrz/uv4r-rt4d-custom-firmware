@@ -1,0 +1,41 @@
+name: Build, Test & Release Check
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi qemu-system-arm python3
+
+      - name: Build & test firmware (host + QEMU)
+        run: make -C firmware all test qemu-smoke
+
+      - name: Build & test dumper-restorer
+        run: make -C dumper-restorer all test
+
+      - name: Run HF685x offline unit tests
+        run: make -C hf685x test
+
+      - name: Run Web CPS local & browser tests
+        run: |
+          python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py'
+          python3 -B web-cps/tests/run.py
+
+      - name: Build version-matched release bundle
+        run: python3 -B tools/release.py --skip-build
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dmuv4r-release-bundle
+          path: dist/dmuv4r-*.zip

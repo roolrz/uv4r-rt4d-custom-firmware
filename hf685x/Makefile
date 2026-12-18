@@ -1,5 +1,5 @@
 # The first import is explicit. Rebuilding an imported tree needs no vendor BIN.
-IMAGE ?= ../.agent/数字固件更新/FM100B_V1.2.0.32_20260130.bin
+IMAGE ?= vendor/FM100B_V1.2.0.32_20260130.bin
 BUILD ?= build
 LOCAL := $(BUILD)/local
 PRODUCT := $(BUILD)/FM100B-reproduced.bin
