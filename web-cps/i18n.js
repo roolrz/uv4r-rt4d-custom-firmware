@@ -1,0 +1,108 @@
+'use strict';
+// Lightweight zero-dependency Chinese / English i18n for DM-UV4R Web CPS.
+const I18N_STORAGE_KEY = 'dmuv4r-cps-lang';
+let LANG = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('lang');
+    if (q === 'en' || q === 'zh') return q;
+    const saved = localStorage.getItem(I18N_STORAGE_KEY);
+    if (saved === 'en' || saved === 'zh') return saved;
+  } catch {}
+  return 'zh';
+})();
+
+const t = (zh, en) => LANG === 'en' ? en : zh;
+
+const STATIC_TEXT = {
+  'nav.channels': ['信道管理', 'Channels'],
+  'nav.settings': ['设备设置', 'Settings'],
+  'nav.mdc': ['MDC1200', 'MDC1200'],
+  'nav.packet': ['APRS', 'APRS'],
+  'nav.contacts': ['数字联系人', 'Contacts'],
+  'nav.groups': ['接收组', 'RX Groups'],
+  'nav.maintenance': ['固件与备份', 'Firmware & Backup'],
+  'btn.close': ['断开', 'Disconnect'],
+  'btn.refreshPorts': ['刷新串口', 'Refresh Ports'],
+  'btn.write': ['写入电台', 'Write to Radio'],
+  'btn.load': ['打开项目', 'Open Project'],
+  'btn.download': ['导出项目', 'Export Project'],
+  'btn.add': ['＋ 新建', '+ New'],
+  'btn.up': ['↑ 上移', '↑ Move Up'],
+  'btn.down': ['↓ 下移', '↓ Move Down'],
+  'btn.remove': ['删除', 'Delete'],
+  'btn.revert': ['撤销操作', 'Undo'],
+  'btn.deleteEntry': ['删除', 'Delete'],
+  'btn.undo': ['还原', 'Revert'],
+  'btn.save': ['应用到项目', 'Apply'],
+  'btn.cancel': ['取消', 'Cancel'],
+  'btn.confirm': ['确认写入', 'Confirm Write'],
+  'btn.flashCancel': ['取消', 'Cancel'],
+  'btn.flashConfirm': ['确认刷写', 'Confirm Flash'],
+  'list.title': ['信道', 'Channels'],
+  'list.allModes': ['全部模式', 'All Modes'],
+  'list.organizeNote': ['按可见顺序交换编号，分区仍引用原编号', 'Swaps slot numbers in visible order; zones still reference original slots'],
+  'list.empty': ['没有符合条件的信道', 'No matching channels'],
+  'th.slot': ['编号', 'Slot'],
+  'th.name': ['信道名', 'Name'],
+  'th.mode': ['模式', 'Mode'],
+  'th.rx': ['接收 MHz', 'RX MHz'],
+  'th.tx': ['发射 MHz', 'TX MHz'],
+  'th.power': ['功率', 'Power'],
+  'dir.allKinds': ['全部类型', 'All Types'],
+  'dir.groupCall': ['组呼', 'Group Call'],
+  'dir.privateCall': ['单呼', 'Private Call'],
+  'dir.allCall': ['全呼', 'All Call'],
+  'dlg.writeTitle': ['确认写入电台', 'Confirm Write to Radio'],
+  'dlg.writeNote': ['请保持供电和串口连接，写入期间不要操作电台。建议先导出项目备份。', 'Keep power and serial cable connected; do not operate the radio while writing. Exporting a project backup first is recommended.'],
+  'dlg.flashTitle': ['确认刷写固件', 'Confirm Firmware Flash'],
+  'dlg.flashNote': ['请保持供电和串口连接，擦写期间切勿断电或拔线。', 'Keep power and serial cable connected; never power off or unplug during erase/write.']
+};
+
+const STATIC_ATTR = {
+  search: ['placeholder', '搜索编号、名称、频率', 'Search slot, name, frequency'],
+  searchAria: ['aria-label', '搜索信道', 'Search channels'],
+  filterAria: ['aria-label', '筛选模式', 'Filter mode'],
+  adapterAria: ['aria-label', '选择串口', 'Select serial port'],
+  find: ['placeholder', '搜索名称、ID 或编号', 'Search name, ID, or index'],
+  findAria: ['aria-label', '查找通讯录', 'Search directory'],
+  kindFilterAria: ['aria-label', '呼叫类型', 'Call type']
+};
+
+function applyStaticI18n() {
+  document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
+  document.title = t('DM-UV4R · Web CPS', 'DM-UV4R · Web CPS');
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    const entry = STATIC_TEXT[el.dataset.i18n];
+    if (entry) el.textContent = t(entry[0], entry[1]);
+  }
+  const setAttr = (sel, key) => {
+    const el = document.querySelector(sel);
+    const entry = STATIC_ATTR[key];
+    if (el && entry) el.setAttribute(entry[0], t(entry[1], entry[2]));
+  };
+  setAttr('#search', 'search');
+  setAttr('#search', 'searchAria');
+  setAttr('#filter', 'filterAria');
+  setAttr('#adapter', 'adapterAria');
+  setAttr('#find', 'find');
+  setAttr('#find', 'findAria');
+  setAttr('#kindFilter', 'kindFilterAria');
+  const toggle = document.querySelector('#langToggle');
+  if (toggle) toggle.textContent = LANG === 'en' ? '中文' : 'English';
+}
+
+function setLang(next) {
+  if (next !== 'zh' && next !== 'en') return;
+  if (typeof canLeave === 'function' && !canLeave()) return;
+  const wasIntro = document.querySelector('#notice')?.textContent === (typeof introText === 'function' ? introText() : '');
+  LANG = next;
+  try { localStorage.setItem(I18N_STORAGE_KEY, LANG); } catch {}
+  if (typeof refreshI18nTables === 'function') refreshI18nTables();
+  applyStaticI18n();
+  const sel = document.querySelector('#adapter');
+  if (sel && sel.options.length && sel.options[0].value === '') {
+    sel.options[0].textContent = sel.options.length > 1 ? t('请选择串口', 'Select serial port') : t('未找到串口', 'No serial ports found');
+  }
+  if (typeof render === 'function') render();
+  if (wasIntro && typeof notice === 'function' && typeof introText === 'function') notice(introText());
+}

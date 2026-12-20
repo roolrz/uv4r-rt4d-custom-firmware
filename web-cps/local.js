@@ -19,7 +19,7 @@ class LocalRadio extends Radio {
     this.reply=new Uint8Array(await response.arrayBuffer());
   }
   async receive(size,stage) {
-    check(this.reply.length===size,stage+'回复长度错误');
+    check(this.reply.length===size,t(stage+'回复长度错误',stage+' reply length mismatch'));
     return this.reply;
   }
   async close() {
@@ -43,15 +43,15 @@ class LocalPttFlasher {
     return new Uint8Array(await response.arrayBuffer());
   }
   async flash(payload, report) {
-    check(payload.length===PTT_APP_SIZE,'PTT 镜像必须为 246 KiB');
-    report('PTT 握手（本机串口）',1,3);
+    check(payload.length===PTT_APP_SIZE,t('PTT 镜像必须为 246 KiB','PTT image must be exactly 246 KiB'));
+    report(t('PTT 握手（本机串口）','PTT handshake (local serial)'),1,3);
     await this.post('ptt-open');
     try {
-      report('正在擦除应用区 0x08002800–0x0803FFFF（最多约 45 秒）',0,PTT_BLOCK_COUNT);
+      report(t('正在擦除应用区 0x08002800–0x0803FFFF（最多约 45 秒）','Erasing application Flash 0x08002800–0x0803FFFF (up to 45 s)'),0,PTT_BLOCK_COUNT);
       await this.post('ptt-erase');
       for (let i=0;i<PTT_BLOCK_COUNT;i++) {
         await this.post('ptt-block',pttBlockFrame(payload,i*PTT_BLOCK_SIZE));
-        report('写入应用块',i+1,PTT_BLOCK_COUNT);
+        report(t('写入应用块','Writing block'),i+1,PTT_BLOCK_COUNT);
       }
     } finally {
       await this.post('ptt-close').catch(()=>{});

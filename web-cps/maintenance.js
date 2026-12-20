@@ -11,17 +11,28 @@ const PTT_ERASE_APP = Uint8Array.of(0x39, 0x33, 0x05, 0x55, 0x0c);
 const PTT_HANDSHAKE_RESTARTS = 8;
 
 const DUMPER_REGIONS = [
-  {id: 1, name: 'mcu-flash.bin', label: '主控 Flash（含 10 KiB Bootloader）', est: '约 25 秒'},
-  {id: 3, name: 'at32-boot-memory.bin', label: 'AT32 系统启动存储器（20 KiB）', est: '约 2 秒'},
-  {id: 4, name: 'at32-user-data.bin', label: 'AT32 用户系统数据（512 B）', est: '< 1 秒'},
-  {id: 2, name: 'spi-nor.bin', label: '外置 SPI NOR 全片（含射频校准、字库、码表、语音）', est: '16 MiB 约 25 分钟'}
+  {id: 1, name: 'mcu-flash.bin',
+    labelZh: '主控 Flash（含 10 KiB Bootloader）', labelEn: 'MCU Internal Flash (includes 10 KiB Bootloader)',
+    estZh: '约 25 秒', estEn: '~25 s'},
+  {id: 3, name: 'at32-boot-memory.bin',
+    labelZh: 'AT32 系统启动存储器（20 KiB）', labelEn: 'AT32 System Boot Memory (20 KiB)',
+    estZh: '约 2 秒', estEn: '~2 s'},
+  {id: 4, name: 'at32-user-data.bin',
+    labelZh: 'AT32 用户系统数据（512 B）', labelEn: 'AT32 User System Data (512 B)',
+    estZh: '< 1 秒', estEn: '< 1 s'},
+  {id: 2, name: 'spi-nor.bin',
+    labelZh: '外置 SPI NOR 全片（含射频校准、字库、码表、语音）', labelEn: 'External SPI NOR Full Dump (RF calibration, fonts, codeplug, voice)',
+    estZh: '16 MiB 约 25 分钟', estEn: '~25 min for 16 MiB'}
 ];
-const DUMPER_STATUS = {
-  1: '请求格式无效',
-  2: '读取地址超出范围',
-  3: '设备读取失败（访问故障）',
-  4: '请求 CRC-32 校验失败'
-};
+function dumperStatusText(code) {
+  const map = {
+    1: t('请求格式无效', 'Bad request'),
+    2: t('读取地址超出范围', 'Address range unavailable'),
+    3: t('设备读取失败（访问故障）', 'Device read fault'),
+    4: t('请求 CRC-32 校验失败', 'Request CRC-32 mismatch')
+  };
+  return map[code] || t('设备返回错误码 ' + code, 'Device error status ' + code);
+}
 
 // Standard IEEE 802.3 CRC-32 (matches Python zlib.crc32 and dumper-restorer/src/main.c).
 const CRC32_TABLE = (() => {
@@ -112,16 +123,17 @@ function parseIntelHex(text) {
     const line = lines[idx].trim();
     if (!line) continue;
     check(!eof && line.startsWith(':') && line.length >= 11 && line.length % 2 === 1,
-      'Intel HEX 第 ' + (idx + 1) + ' 行格式错误');
+      t('Intel HEX 第 ' + (idx + 1) + ' 行格式错误', 'Invalid Intel HEX record on line ' + (idx + 1)));
     const rec = new Uint8Array((line.length - 1) / 2);
     let sum = 0;
     for (let i = 0; i < rec.length; i++) {
       const v = parseInt(line.slice(1 + i * 2, 3 + i * 2), 16);
-      check(!Number.isNaN(v), 'Intel HEX 第 ' + (idx + 1) + ' 行包含非十六进制字符');
+      check(!Number.isNaN(v), t('Intel HEX 第 ' + (idx + 1) + ' 行包含非十六进制字符', 'Non-hex character on Intel HEX line ' + (idx + 1)));
       rec[i] = v;
       sum = (sum + v) & 0xff;
     }
-    check(rec.length === rec[0] + 5 && sum === 0, 'Intel HEX 第 ' + (idx + 1) + ' 行长度或校验和错误');
+    check(rec.length === rec[0] + 5 && sum === 0,
+      t('Intel HEX 第 ' + (idx + 1) + ' 行长度或校验和错误', 'Bad length or checksum on Intel HEX line ' + (idx + 1)));
     const offset = (rec[1] << 8) | rec[2];
     const kind = rec[3];
     const data = rec.subarray(4, 4 + rec[0]);
@@ -134,22 +146,28 @@ function parseIntelHex(text) {
     } else if (kind === 1 && offset === 0 && data.length === 0) {
       eof = true;
     } else {
-      throw Error('Intel HEX 第 ' + (idx + 1) + ' 行包含不支持的记录类型');
+      throw Error(t('Intel HEX 第 ' + (idx + 1) + ' 行包含不支持的记录类型', 'Unsupported Intel HEX record type on line ' + (idx + 1)));
     }
   }
-  check(eof && segments.length > 0, 'Intel HEX 缺少有效数据或 EOF 记录');
+  check(eof && segments.length > 0, t('Intel HEX 缺少有效数据或 EOF 记录', 'Intel HEX is missing data or EOF record'));
   segments.sort((a, b) => a.addr - b.addr);
   if (segments[0].addr === 0x08000000) {
-    throw Error('拒绝含 Bootloader（0x08000000）的全片 HEX。请使用从 0x08002800 开始的应用镜像（如 restore-app.hex 或原厂应用 HEX）。');
+    throw Error(t(
+      '拒绝含 Bootloader（0x08000000）的全片 HEX。请使用从 0x08002800 开始的应用镜像（如 restore-app.hex 或原厂应用 HEX）。',
+      'Rejected full-chip HEX starting at Bootloader 0x08000000. Use an application image starting at 0x08002800 (e.g. restore-app.hex or stock application HEX).'
+    ));
   }
   check(segments[0].addr === PTT_APP_BASE,
-    'HEX 起始地址为 ' + hexWord(segments[0].addr) + '，必须严格从 0x08002800 开始');
+    t('HEX 起始地址为 ' + hexWord(segments[0].addr) + '，必须严格从 0x08002800 开始',
+      'HEX starts at ' + hexWord(segments[0].addr) + '; must start strictly at 0x08002800'));
   let total = 0;
   for (const s of segments) {
-    check(s.addr === PTT_APP_BASE + total, 'HEX 应用数据在 ' + hexWord(s.addr) + ' 处不连续');
+    check(s.addr === PTT_APP_BASE + total,
+      t('HEX 应用数据在 ' + hexWord(s.addr) + ' 处不连续', 'Non-contiguous HEX data at ' + hexWord(s.addr)));
     total += s.data.length;
   }
-  check(total <= PTT_APP_SIZE, '应用镜像超过 246 KiB 上限（' + total + ' B）');
+  check(total <= PTT_APP_SIZE,
+    t('应用镜像超过 246 KiB 上限（' + total + ' B）', 'Application image exceeds 246 KiB limit (' + total + ' B)'));
   const raw = new Uint8Array(total);
   let pos = 0;
   for (const s of segments) { raw.set(s.data, pos); pos += s.data.length; }
@@ -157,23 +175,27 @@ function parseIntelHex(text) {
 }
 
 function parseApplicationImage(name, bytes, kind = 'firmware') {
-  check(bytes instanceof Uint8Array && bytes.length >= 8, '镜像文件过小');
+  check(bytes instanceof Uint8Array && bytes.length >= 8, t('镜像文件过小', 'Image file is too small'));
   const lower = (name || '').toLowerCase();
   const looksHex = lower.endsWith('.hex') || (bytes[0] === 0x3a && bytes.every(b => b === 10 || b === 13 || (b >= 32 && b <= 126)));
   const raw = looksHex ? parseIntelHex(new TextDecoder('ascii').decode(bytes)) : bytes.slice();
   check(raw.length >= 8 && raw.length <= PTT_APP_SIZE,
-    '应用镜像长度须在 8 B 至 246 KiB 之间，当前为 ' + raw.length + ' B');
+    t('应用镜像长度须在 8 B 至 246 KiB 之间，当前为 ' + raw.length + ' B',
+      'Application image must be between 8 B and 246 KiB (got ' + raw.length + ' B)'));
   if (kind === 'dumper') {
-    check(raw.length <= 2048, 'Dumper 镜像超过单扇区 2 KiB 限制（' + raw.length + ' B）');
+    check(raw.length <= 2048,
+      t('Dumper 镜像超过单扇区 2 KiB 限制（' + raw.length + ' B）', 'Dumper image exceeds 2 KiB single-sector limit (' + raw.length + ' B)'));
   }
   const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const stack = dv.getUint32(0, true);
   const reset = dv.getUint32(4, true);
   check(stack % 8 === 0 && stack > PTT_SRAM_START && stack < PTT_SRAM_END,
-    '初始栈指针 MSP ' + hexWord(stack) + ' 超出 Bootloader 允许范围（需 8 字节对齐且 < 0x2000C000）');
+    t('初始栈指针 MSP ' + hexWord(stack) + ' 超出 Bootloader 允许范围（需 8 字节对齐且 < 0x2000C000）',
+      'Initial MSP ' + hexWord(stack) + ' is outside Bootloader bounds (must be 8-byte aligned and < 0x2000C000)'));
   const entry = (reset & ~1) >>> 0;
   check((reset & 1) === 1 && entry >= PTT_APP_BASE && entry < PTT_APP_BASE + raw.length,
-    'Thumb 复位向量 ' + hexWord(reset) + ' 不在应用镜像范围内');
+    t('Thumb 复位向量 ' + hexWord(reset) + ' 不在应用镜像范围内',
+      'Thumb reset vector ' + hexWord(reset) + ' is outside the application image'));
   const payload = new Uint8Array(PTT_APP_SIZE);
   payload.set(raw);
   return {
@@ -258,7 +280,8 @@ function buildZip(entries) {
 // Calibration (0x000000-0x001FFF) and fonts/pinyin (0x164000-0x251FFF) are never touched.
 function extractCodeplugFromSpiNor(bytes) {
   check(bytes instanceof Uint8Array && bytes.length >= 0x0cb000,
-    'SPI NOR 文件过小，至少需要包含完整码表区域（>= 812 KiB，完整备份为 16 MiB）');
+    t('SPI NOR 文件过小，至少需要包含完整码表区域（>= 812 KiB，完整备份为 16 MiB）',
+      'SPI NOR file is too small (needs >= 812 KiB covering codeplug partitions; full backup is 16 MiB)'));
   const out = new Uint8Array(FULL_SIZE);
   out.set(bytes.subarray(0x002000, 0x003000), 0);                  // sector 0: primary settings
   out.set(bytes.subarray(0x004000, 0x010000), 1 * SECTOR);         // sectors 1..12: 1024 channels
@@ -298,7 +321,7 @@ class RawWebSerial {
       return null;
     }
     this.pending = null;
-    check(!result.done, '串口连接已断开');
+    check(!result.done, t('串口连接已断开', 'Serial connection closed'));
     return result.value;
   }
   async drain(timeoutMs = 80) {
@@ -330,7 +353,7 @@ class RawWebSerial {
     while (n < size) {
       const remain = Math.max(1, deadline - performance.now());
       const chunk = await this.readChunk(remain);
-      check(chunk, label + '超时（已收到 ' + n + '/' + size + ' 字节）');
+      check(chunk, t(label + '超时（已收到 ' + n + '/' + size + ' 字节）', label + ' timed out (' + n + '/' + size + ' bytes)'));
       const need = size - n;
       if (chunk.length <= need) {
         out.set(chunk, n);
@@ -348,47 +371,59 @@ class RawWebSerial {
 class PttFlasher {
   constructor(port) { this.io = new RawWebSerial(port); }
   async flash(payload, report) {
-    check(payload.length === PTT_APP_SIZE, 'PTT 镜像必须为 246 KiB');
+    check(payload.length === PTT_APP_SIZE, t('PTT 镜像必须为 246 KiB', 'PTT image must be exactly 246 KiB'));
     await this.io.open();
     try {
       await delay(50);
       const idle = await this.io.drain(80);
       if (idle.active) {
         if (idle.sample.length >= 64 && idle.sample.every(b => b === idle.sample[0])) {
-          throw Error('握手前串口持续收到重复字节 0x' + idle.sample[0].toString(16).padStart(2, '0') + '，请重插编程线或改用本机串口代理。');
+          const bHex = idle.sample[0].toString(16).padStart(2, '0');
+          throw Error(t(
+            '握手前串口持续收到重复字节 0x' + bHex + '，请重插编程线或改用本机串口代理。',
+            'Stuck serial RX receiving repeated 0x' + bHex + ' before handshake. Replug cable or use local.py.'
+          ));
         }
-        throw Error('握手前串口持续有数据输出，请确认电台处于 PTT 升级模式（按住 PTT 开机，绿灯亮后松开 PTT）。');
+        throw Error(t(
+          '握手前串口持续有数据输出，请确认电台处于 PTT 升级模式（按住 PTT 开机，绿灯亮后松开 PTT）。',
+          'Active serial traffic before handshake. Ensure radio is in PTT upgrade mode (hold PTT at power-on, release when green LED lights).'
+        ));
       }
       let acks = 0, restarts = 0, sawAck = false;
       while (acks < 3) {
-        report('PTT 握手', acks + 1, 3);
+        report(t('PTT 握手', 'PTT handshake'), acks + 1, 3);
         this.io.buf = new Uint8Array(0);
         await this.io.write(PTT_CONNECT);
-        const reply = (await this.io.readExact(1, 3000, 'PTT 握手 ' + (acks + 1) + '/3'))[0];
+        const reply = (await this.io.readExact(1, 3000, t('PTT 握手 ' + (acks + 1) + '/3', 'PTT handshake ' + (acks + 1) + '/3')))[0];
         if (reply === 0x06) {
           sawAck = true;
           acks++;
           await delay(50);
-          check(this.io.buf.length === 0, 'PTT 握手确认后收到多余数据');
+          check(this.io.buf.length === 0, t('PTT 握手确认后收到多余数据', 'Unexpected extra bytes after CONNECT ACK'));
         } else if (reply === 0xff && restarts < PTT_HANDSHAKE_RESTARTS) {
           restarts++;
           acks = 0;
           await delay(150);
         } else {
-          throw Error('PTT 握手失败，收到 0x' + reply.toString(16).padStart(2, '0') +
-            (sawAck ? '' : '（未发送擦除指令，请确认进入 PTT 升级模式并已松开 PTT）'));
+          const rHex = reply.toString(16).padStart(2, '0');
+          throw Error(t(
+            'PTT 握手失败，收到 0x' + rHex + (sawAck ? '' : '（未发送擦除指令，请确认进入 PTT 升级模式并已松开 PTT）'),
+            'PTT handshake failed, received 0x' + rHex + (sawAck ? '' : ' (no erase sent; verify PTT upgrade mode and release PTT)')
+          ));
         }
       }
-      report('正在擦除应用区 0x08002800–0x0803FFFF（最多约 45 秒）', 0, PTT_BLOCK_COUNT);
+      report(t('正在擦除应用区 0x08002800–0x0803FFFF（最多约 45 秒）', 'Erasing application Flash 0x08002800–0x0803FFFF (up to 45 s)'), 0, PTT_BLOCK_COUNT);
       await this.io.write(PTT_ERASE_APP);
-      const eraseReply = (await this.io.readExact(1, 45000, '擦除应用区'))[0];
-      check(eraseReply === 0x06, '擦除应用区失败，收到 0x' + eraseReply.toString(16).padStart(2, '0'));
+      const eraseReply = (await this.io.readExact(1, 45000, t('擦除应用区', 'Application erase')))[0];
+      check(eraseReply === 0x06, t('擦除应用区失败，收到 0x', 'Application erase failed, received 0x') + eraseReply.toString(16).padStart(2, '0'));
       for (let i = 0; i < PTT_BLOCK_COUNT; i++) {
         await this.io.write(pttBlockFrame(payload, i * PTT_BLOCK_SIZE));
-        const bReply = (await this.io.readExact(1, 4000, '写入应用块 ' + (i + 1) + '/' + PTT_BLOCK_COUNT))[0];
-        check(bReply === 0x06, '写入应用块 ' + (i + 1) + '/' + PTT_BLOCK_COUNT + ' 失败，收到 0x' +
-          bReply.toString(16).padStart(2, '0') + '。请重新进入 PTT 升级模式从头重试。');
-        report('写入应用块', i + 1, PTT_BLOCK_COUNT);
+        const bReply = (await this.io.readExact(1, 4000, t('写入应用块 ' + (i + 1) + '/' + PTT_BLOCK_COUNT, 'Write block ' + (i + 1) + '/' + PTT_BLOCK_COUNT)))[0];
+        check(bReply === 0x06, t(
+          '写入应用块 ' + (i + 1) + '/' + PTT_BLOCK_COUNT + ' 失败，收到 0x' + bReply.toString(16).padStart(2, '0') + '。请重新进入 PTT 升级模式从头重试。',
+          'Block ' + (i + 1) + '/' + PTT_BLOCK_COUNT + ' write failed (0x' + bReply.toString(16).padStart(2, '0') + '). Re-enter PTT upgrade mode and retry from block 1.'
+        ));
+        report(t('写入应用块', 'Writing block'), i + 1, PTT_BLOCK_COUNT);
       }
     } finally {
       await this.io.close();
@@ -416,28 +451,28 @@ function parseDumperReply(header, body, region, offset, expectedSize) {
   const retRegion = header[10];
   const status = header[11];
   check(magic === 'DMB1' && retOffset === offset && retRegion === region && length <= PTT_BLOCK_SIZE,
-    'Dumper 回复头不匹配');
+    t('Dumper 回复头不匹配', 'Dumper response header mismatch'));
   const combined = new Uint8Array(12 + length);
   combined.set(header, 0);
   combined.set(body.subarray(0, length), 12);
   const bdv = new DataView(body.buffer, body.byteOffset, body.byteLength);
   const gotCrc = bdv.getUint32(length, true);
-  check(crc32(combined) === gotCrc, 'Dumper 数据块 CRC-32 校验失败');
-  if (status) throw Error(DUMPER_STATUS[status] || ('设备返回错误码 ' + status));
+  check(crc32(combined) === gotCrc, t('Dumper 数据块 CRC-32 校验失败', 'Dumper block CRC-32 mismatch'));
+  if (status) throw Error(dumperStatusText(status));
   const want = region ? expectedSize : 32;
-  check(length === want, 'Dumper 回复长度不匹配（预期 ' + want + '，实际 ' + length + '）');
+  check(length === want, t('Dumper 回复长度不匹配（预期 ' + want + '，实际 ' + length + '）', 'Dumper response length mismatch (expected ' + want + ', got ' + length + ')'));
   return body.subarray(0, length);
 }
 
 function parseDumperInfo(bytes) {
-  check(bytes.length === 32, 'Dumper 设备信息长度错误');
+  check(bytes.length === 32, t('Dumper 设备信息长度错误', 'Invalid Dumper info length'));
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const main = dv.getUint32(0, true), nor = dv.getUint32(4, true);
   const boot = dv.getUint32(8, true), user = dv.getUint32(12, true);
   const jedec = dv.getUint32(16, true);
   const validNor = nor === 0 || (nor >= (1 << 20) && nor <= (1 << 26) && (nor & (nor - 1)) === 0);
   check([0, 65536, 131072, 262144].includes(main) && validNor && boot === 20480 && user === 512,
-    '读取到异常的芯片存储几何尺寸：' + [main, nor, boot, user].join(', '));
+    t('读取到异常的芯片存储几何尺寸：', 'Unexpected memory geometry: ') + [main, nor, boot, user].join(', '));
   const uidBytes = bytes.subarray(20, 32);
   const uid = Array.from(uidBytes, b => b.toString(16).padStart(2, '0')).join('');
   return {
@@ -462,13 +497,13 @@ class DumperClient {
       try {
         this.io.buf = new Uint8Array(0);
         await this.io.write(pkt);
-        const header = await this.io.readExact(12, 2500, '读取 Dumper 帧头');
+        const header = await this.io.readExact(12, 2500, t('读取 Dumper 帧头', 'Read Dumper header'));
         const length = header[8] | (header[9] << 8);
-        check(length <= PTT_BLOCK_SIZE, 'Dumper 回复块长度越界');
-        const body = await this.io.readExact(length + 4, 2500, '读取 Dumper 数据块');
+        check(length <= PTT_BLOCK_SIZE, t('Dumper 回复块长度越界', 'Dumper block length out of range'));
+        const body = await this.io.readExact(length + 4, 2500, t('读取 Dumper 数据块', 'Read Dumper payload'));
         return parseDumperReply(header, body, region, offset, size);
       } catch (err) {
-        if (attempt === 2) throw Error('区域 ' + region + ' 偏移 0x' + offset.toString(16) + '：' + err.message);
+        if (attempt === 2) throw Error(t('区域 ' + region + ' 偏移 0x' + offset.toString(16) + '：', 'Region ' + region + ' at 0x' + offset.toString(16) + ': ') + err.message);
         await delay(150);
       }
     }
@@ -478,10 +513,10 @@ class DumperClient {
 async function runDumperBackup(client, selectedRegionIds, report, isCancelled) {
   await client.open();
   try {
-    report('正在连接 Dumper 并读取芯片信息…', 0, 1);
+    report(t('正在连接 Dumper 并读取芯片信息…', 'Connecting to Dumper and reading chip geometry…'), 0, 1);
     const info = parseDumperInfo(await client.request(0, 0, 0));
     const regions = DUMPER_REGIONS.filter(r => selectedRegionIds.includes(r.id));
-    check(regions.length > 0, '请至少选择一个要备份的区域');
+    check(regions.length > 0, t('请至少选择一个要备份的区域', 'Select at least one region to back up'));
     const totalBytes = regions.reduce((acc, r) => acc + (info.sizes[r.name] || 0), 0);
     let doneBytes = 0;
     const files = [];
@@ -489,10 +524,10 @@ async function runDumperBackup(client, selectedRegionIds, report, isCancelled) {
     const startedAt = performance.now();
     for (const reg of regions) {
       const size = info.sizes[reg.name];
-      check(size > 0, '设备未识别区域 ' + reg.name + '（返回长度为 0）');
+      check(size > 0, t('设备未识别区域 ' + reg.name + '（返回长度为 0）', 'Device did not identify ' + reg.name + ' (size 0)'));
       const data = new Uint8Array(size);
       for (let off = 0; off < size; off += PTT_BLOCK_SIZE) {
-        if (isCancelled()) throw Error('用户已取消备份（Dumper 为只读模式，电台未做任何修改）');
+        if (isCancelled()) throw Error(t('用户已取消备份（Dumper 为只读模式，电台未做任何修改）', 'Backup cancelled by user (Dumper is read-only; radio untouched)'));
         const chunkLen = Math.min(PTT_BLOCK_SIZE, size - off);
         const block = await client.request(reg.id, off, chunkLen);
         data.set(block, off);
@@ -500,9 +535,9 @@ async function runDumperBackup(client, selectedRegionIds, report, isCancelled) {
         const elapsed = (performance.now() - startedAt) / 1000;
         const rate = elapsed > 0.5 ? doneBytes / elapsed : 0;
         const eta = rate > 0 ? Math.max(0, Math.round((totalBytes - doneBytes) / rate)) : 0;
-        const etaText = eta >= 60 ? Math.floor(eta / 60) + ' 分 ' + (eta % 60) + ' 秒' : eta + ' 秒';
-        report('备份 ' + reg.name + '（' + formatBytes(off + chunkLen) + ' / ' + formatBytes(size) +
-          (rate > 0 ? ' · 预计剩余 ' + etaText : '') + '）', doneBytes, totalBytes);
+        const etaText = eta >= 60 ? (Math.floor(eta / 60) + t(' 分 ', 'm ') + (eta % 60) + t(' 秒', 's')) : (eta + t(' 秒', 's'));
+        report(t('备份 ', 'Backing up ') + reg.name + ' (' + formatBytes(off + chunkLen) + ' / ' + formatBytes(size) +
+          (rate > 0 ? t(' · 预计剩余 ', ' · ETA ') + etaText : '') + ')', doneBytes, totalBytes);
       }
       const hash = sha256Hex(data);
       manifestFiles[reg.name] = {bytes: size, sha256: hash};
@@ -532,8 +567,8 @@ function getReleaseBundle() {
   try {
     const fwBytes = decodeBase64(raw.firmware.base64);
     const dumpBytes = decodeBase64(raw.dumper.base64);
-    check(sha256Hex(fwBytes) === raw.firmware.sha256, '内置固件 SHA-256 校验失败');
-    check(sha256Hex(dumpBytes) === raw.dumper.sha256, '内置 Dumper SHA-256 校验失败');
+    check(sha256Hex(fwBytes) === raw.firmware.sha256, t('内置固件 SHA-256 校验失败', 'Bundled firmware SHA-256 mismatch'));
+    check(sha256Hex(dumpBytes) === raw.dumper.sha256, t('内置 Dumper SHA-256 校验失败', 'Bundled Dumper SHA-256 mismatch'));
     cachedBundle = {
       version: raw.version,
       builtAt: raw.builtAt || '',
@@ -560,13 +595,13 @@ const maintState = {
 };
 
 async function acquireMaintenanceClient(kind) {
-  check(!radio?.ready, '请先点击右上角「断开」退出常规写频连接，再进入刷写或 Dumper 模式。');
+  check(!radio?.ready, t('请先点击右上角「断开」退出常规写频连接，再进入刷写或 Dumper 模式。', 'Click Disconnect at top-right before starting PTT flash or Dumper mode.'));
   if (localPort) {
     const path = $('#adapter').value;
-    check(path, '请先在右上角选择串口');
+    check(path, t('请先在右上角选择串口', 'Select a serial port at top-right first'));
     return kind === 'ptt' ? new LocalPttFlasher(path) : new LocalDumperClient(path);
   }
-  check(navigator.serial, '此环境无法使用 Web Serial，请用桌面 Chrome 或 Edge，或运行 python3 web-cps/local.py。');
+  check(navigator.serial, t('此环境无法使用 Web Serial，请用桌面 Chrome 或 Edge，或运行 python3 web-cps/local.py。', 'Web Serial is unavailable here. Use desktop Chrome/Edge or run python3 web-cps/local.py.'));
   const port = await navigator.serial.requestPort({});
   return kind === 'ptt' ? new PttFlasher(port) : new DumperClient(port);
 }
@@ -583,11 +618,11 @@ function showFlashConfirm(image, title, stepsText, onConfirm) {
   const dlg = $('#flashDialog');
   $('#flashDialogTitle').textContent = title;
   $('#flashDialogDetails').textContent = [
-    '文件：' + image.name + '（' + image.format + '）',
-    '应用大小：' + formatBytes(image.raw.length) + '（刷写补零至 246 KiB / 246 块）',
-    '起始地址：0x08002800（仅擦写主控应用区，不触碰 Bootloader 与 SPI NOR）',
-    '初始 MSP：' + hexWord(image.stack) + '  ·  Reset 向量：' + hexWord(image.reset),
-    '应用 SHA-256：' + image.sha256,
+    t('文件：', 'File: ') + image.name + ' (' + image.format + ')',
+    t('应用大小：', 'App size: ') + formatBytes(image.raw.length) + t('（刷写补零至 246 KiB / 246 块）', ' (zero-padded to 246 KiB / 246 blocks)'),
+    t('起始地址：0x08002800（仅擦写主控应用区，不触碰 Bootloader 与 SPI NOR）', 'Base address: 0x08002800 (erases app area only; Bootloader and SPI NOR untouched)'),
+    t('初始 MSP：', 'Initial MSP: ') + hexWord(image.stack) + t('  ·  Reset 向量：', '  ·  Reset Vector: ') + hexWord(image.reset),
+    t('应用 SHA-256：', 'App SHA-256: ') + image.sha256,
     '',
     stepsText
   ].join('\n');
@@ -600,7 +635,7 @@ function setMaintProgress(label, n, total) {
   maintState.progressText = label + (total > 1 ? ' · ' + n + ' / ' + total : '');
   maintState.progressValue = n;
   maintState.progressMax = Math.max(1, total);
-  notice(maintState.progressText + '　请保持供电与串口连接');
+  notice(maintState.progressText + t('　请保持供电与串口连接', '  Keep power and cable connected'));
   const box = $('#maintProgress');
   if (box) {
     box.hidden = false;
@@ -621,7 +656,7 @@ async function runMaintTask(fn) {
   try {
     await fn();
   } catch (err) {
-    const msg = err.name === 'NotFoundError' ? '未选择串口。' : err.message;
+    const msg = err.name === 'NotFoundError' ? t('未选择串口。', 'No serial port selected.') : err.message;
     notice(msg, true);
   } finally {
     maintState.running = false;
@@ -644,8 +679,111 @@ function renderMaintenance() {
   const cpsOnline = !!radio?.ready;
   const canFlash = maintState.acked && !maintState.running && !cpsOnline && !portBlocked;
   const canDump = !maintState.running && !cpsOnline && !portBlocked;
+  const en = LANG === 'en';
 
-  root.innerHTML = `
+  root.innerHTML = en ? `
+    <div class="tools">
+      <h2>Firmware Flashing, Full Backup & Restore</h2>
+      <small>${hasBundle ? 'Release bundle: ' + bundle.version + ' (firmware & Web CPS version-matched)' : 'Source mode (run make release for bundled binaries, or pick local .bin / .hex files)'}</small>
+    </div>
+    <div class="maint-body">
+      <div class="maint-card warning-card">
+        <h3>⚠ Disclaimer & Flash Protection Boundaries (Read Before Proceeding)</h3>
+        <ul>
+          <li><strong>No warranty & risk:</strong> Open-source under GNU GPLv3, work-in-progress, provided "AS IS" without warranty. Power loss, unstable cables, or hardware differences during flashing can leave the radio unbootable. You are responsible for compliance with local amateur radio regulations.</li>
+          <li><strong>Version matching:</strong> This Web CPS matches the pre-built open-source firmware and Dumper from the same release. Cross-version compatibility is not guaranteed.</li>
+          <li><strong>Read-only protected regions (NEVER touched by PTT flashing):</strong> Radio Bootloader (<code>0x08000000–0x080027FF</code>), AT32 system boot memory (<code>0x1FFFA400–0x1FFFF3FF</code>), external SPI NOR factory RF calibration (<code>0x000000–0x001FFF</code>), and GBK fonts/pinyin (<code>0x164000–0x251FFF</code>).</li>
+          <li><strong>Important:</strong> Flashing the Dumper via PTT upgrade mode overwrites the MCU application area (<code>0x08002800–0x0803FFFF</code>). Keep your own stock V3.16 application <code>.hex</code> if you want to restore stock firmware later (this project does not distribute vendor firmware).</li>
+        </ul>
+        <div class="backup-summary">
+          <strong>What the Dumper backs up (per-block CRC-32 verified):</strong>
+          <ol>
+            <li><code>spi-nor.bin</code> (typically 16 MiB): <strong>Critical!</strong> Per-unit factory RF calibration, GBK fonts, pinyin tables, voice prompts, channels, contacts, and settings.</li>
+            <li><code>mcu-flash.bin</code> (256 KiB): Internal MCU Flash preserving your 10 KiB factory Bootloader (<code>0x08000000–0x080027FF</code>).</li>
+            <li><code>at32-boot-memory.bin</code> (20 KiB) & <code>at32-user-data.bin</code> (512 B): Chip system boot memory and user option bytes.</li>
+            <li><code>backup.json</code>: 96-bit MCU UID, SPI NOR JEDEC ID, sizes, and SHA-256 manifest.</li>
+          </ol>
+        </div>
+        <label class="ack-check"><input type="checkbox" id="maintAck" ${maintState.acked ? 'checked' : ''} ${maintState.running ? 'disabled' : ''}>
+          <span>I have read the disclaimer, protection boundaries, and backup contents, and accept the risks of flashing (required to unlock flash buttons)</span></label>
+        ${cpsOnline ? '<p class="maint-alert">Normal CPS session is still connected. Click Disconnect at top-right before flashing or running Dumper.</p>' : ''}
+        ${bundle && bundle.error ? '<p class="maint-alert">Bundled release verification failed: ' + bundle.error + '</p>' : ''}
+      </div>
+
+      <div id="maintProgress" class="maint-progress" ${maintState.running ? '' : 'hidden'}>
+        <div class="maint-progress-row">
+          <span id="maintProgressLabel">${maintState.progressText}</span>
+          <button id="maintCancel" type="button" ${maintState.running ? '' : 'hidden'}>Cancel Read</button>
+        </div>
+        <progress id="maintProgressBar" max="${maintState.progressMax}" value="${maintState.progressValue}"></progress>
+      </div>
+
+      <div class="maint-grid">
+        <div class="maint-card">
+          <h3>Step 1 · Flash Read-Only Dumper (Prerequisite for Backup)</h3>
+          <ol class="guide">
+            <li>Power off the radio, connect the programming cable, and close other serial apps.</li>
+            <li><strong>Hold PTT while powering on</strong>, then <strong>release PTT as soon as the green LED lights up</strong> (PTT upgrade mode).</li>
+            <li>Click below to flash the 2 KiB read-only Dumper (Bootloader and SPI NOR remain untouched).</li>
+          </ol>
+          <p class="artifact-meta">${activeDumper
+            ? 'Active Dumper: <strong>' + activeDumper.name + '</strong> (' + formatBytes(activeDumper.raw.length) + ' · SHA-256 <code>' + activeDumper.sha256.slice(0, 16) + '…</code>)'
+            : 'No Dumper loaded. Select a local <code>dmuv4r-dumper.bin</code> or <code>.hex</code>.'}</p>
+          <div class="actions">
+            <button id="pickDumper" type="button" ${maintState.running ? 'disabled' : ''}>Select Local Dumper…</button>
+            <button id="flashDumper" type="button" class="primary" ${canFlash && activeDumper ? '' : 'disabled'}>Step 1: Flash Dumper</button>
+          </div>
+        </div>
+
+        <div class="maint-card">
+          <h3>Step 2 · Boot Normally & Read Full Backup</h3>
+          <ol class="guide">
+            <li>After Step 1 finishes, <strong>power off and power back on normally (do NOT hold PTT)</strong>.</li>
+            <li>Verify the <strong>green LED blinks briefly</strong> (screen stays blank — this is expected in Dumper mode).</li>
+            <li>Choose regions below and start backup. Reading is 100% read-only and cancellable; save the downloaded <code>.zip</code> safely.</li>
+          </ol>
+          <div class="region-list">
+            ${DUMPER_REGIONS.map(r => `
+              <label><input type="checkbox" data-region="${r.id}" ${maintState.selectedRegions.has(r.id) ? 'checked' : ''} ${maintState.running ? 'disabled' : ''}>
+                <span><code>${r.name}</code> — ${r.labelEn} <small>(${r.estEn})</small></span></label>`).join('')}
+          </div>
+          <div class="actions">
+            <button id="startBackup" type="button" class="primary" ${canDump && maintState.selectedRegions.size ? '' : 'disabled'}>Step 2: Connect Dumper & Back Up</button>
+            <button id="downloadBackup" type="button" ${maintState.lastBackup && !maintState.running ? '' : 'disabled'}>Re-download Latest Backup (.zip)</button>
+          </div>
+          ${maintState.lastBackup ? `<p class="maint-ok">Last backup ready: UID <code>${maintState.lastBackup.info.uid}</code> · JEDEC <code>${maintState.lastBackup.info.jedec}</code> · ${maintState.lastBackup.files.length} image(s).</p>` : ''}
+        </div>
+
+        <div class="maint-card">
+          <h3>Step 3 · Flash Open Firmware / Restore Stock App</h3>
+          <ol class="guide">
+            <li>After saving your backup, <strong>power off → hold PTT and power on → release PTT when green LED lights</strong>.</li>
+            <li>Use the bundled matching firmware, or pick a local <code>.bin/.hex</code> (including your own stock V3.16 app <code>.hex</code>; full-chip HEX starting at <code>0x08000000</code> is rejected).</li>
+            <li>Power cycle normally after flashing completes to verify boot.</li>
+          </ol>
+          <p class="artifact-meta">${activeFirmware
+            ? 'Active Firmware: <strong>' + activeFirmware.name + '</strong> (' + formatBytes(activeFirmware.raw.length) + ' · MSP <code>' + hexWord(activeFirmware.stack) + '</code> · SHA-256 <code>' + activeFirmware.sha256.slice(0, 16) + '…</code>)'
+            : 'No firmware loaded. Select a local <code>dmuv4r-dev-app.bin</code> / <code>.hex</code> or stock app <code>.hex</code>.'}</p>
+          <div class="actions">
+            <button id="pickFirmware" type="button" ${maintState.running ? 'disabled' : ''}>Select Local Firmware (.bin / .hex)…</button>
+            ${maintState.customFirmware && hasBundle ? '<button id="resetFirmware" type="button">Use Bundled Firmware</button>' : ''}
+            <button id="flashFirmware" type="button" class="primary" ${canFlash && activeFirmware ? '' : 'disabled'}>Step 3: Flash / Restore Firmware</button>
+          </div>
+        </div>
+
+        <div class="maint-card">
+          <h3>Step 4 · Safely Restore Codeplug from SPI NOR Backup</h3>
+          <ol class="guide">
+            <li>Extract settings, 1024 channels, DMR contacts, and RX groups from an unzipped <code>spi-nor.bin</code>.</li>
+            <li><strong>Safety guard:</strong> Only writable codeplug sectors are extracted; factory RF calibration (<code>0x000000–0x001FFF</code>) and fonts (<code>0x164000–0x251FFF</code>) are never modified.</li>
+            <li>Connect & Read your radio first (Tools → PC Program), then import <code>spi-nor.bin</code> to review diffs and Write to Radio.</li>
+          </ol>
+          <div class="actions">
+            <button id="restoreSpiCodeplug" type="button" ${maintState.running ? 'disabled' : ''}>Load Codeplug from spi-nor.bin…</button>
+          </div>
+        </div>
+      </div>
+    </div>` : `
     <div class="tools">
       <h2>固件刷写、完整备份与恢复</h2>
       <small>${hasBundle ? '当前发布包版本：' + bundle.version + '（固件与 Web CPS 版本严格匹配）' : '当前为源码模式（请运行 make release 生成配套包，或手动选择 .bin / .hex）'}</small>
@@ -709,7 +847,7 @@ function renderMaintenance() {
           <div class="region-list">
             ${DUMPER_REGIONS.map(r => `
               <label><input type="checkbox" data-region="${r.id}" ${maintState.selectedRegions.has(r.id) ? 'checked' : ''} ${maintState.running ? 'disabled' : ''}>
-                <span><code>${r.name}</code> — ${r.label} <small>（${r.est}）</small></span></label>`).join('')}
+                <span><code>${r.name}</code> — ${r.labelZh} <small>（${r.estZh}）</small></span></label>`).join('')}
           </div>
           <div class="actions">
             <button id="startBackup" type="button" class="primary" ${canDump && maintState.selectedRegions.size ? '' : 'disabled'}>步骤 2：连接 Dumper 读取备份</button>
@@ -750,7 +888,7 @@ function renderMaintenance() {
     </div>`;
 
   $('#maintAck').onchange = e => { maintState.acked = e.target.checked; renderMaintenance(); };
-  $('#maintCancel').onclick = () => { maintState.cancelFlag = true; notice('正在停止当前读取…'); };
+  $('#maintCancel').onclick = () => { maintState.cancelFlag = true; notice(t('正在停止当前读取…', 'Cancelling current backup read…')); };
   for (const cb of root.querySelectorAll('input[data-region]')) {
     cb.onchange = () => {
       const id = Number(cb.dataset.region);
@@ -768,12 +906,18 @@ function renderMaintenance() {
     if (!activeDumper) return;
     showFlashConfirm(
       activeDumper,
-      '确认刷写只读 Dumper',
-      '请确认电台已进入 PTT 升级模式（按住 PTT 开机，绿灯亮起后已松开 PTT）。\n刷写完成后请关机再正常开机（不按 PTT），观察绿灯短闪后继续步骤 2。',
+      t('确认刷写只读 Dumper', 'Confirm Flashing Read-Only Dumper'),
+      t(
+        '请确认电台已进入 PTT 升级模式（按住 PTT 开机，绿灯亮起后已松开 PTT）。\n刷写完成后请关机再正常开机（不按 PTT），观察绿灯短闪后继续步骤 2。',
+        'Ensure the radio is in PTT upgrade mode (hold PTT at power-on, release when green LED lights).\nAfter flashing, power cycle normally (no PTT), confirm brief green LED blink, then run Step 2.'
+      ),
       () => runMaintTask(async () => {
         const flasher = await acquireMaintenanceClient('ptt');
         await flasher.flash(activeDumper.payload, setMaintProgress);
-        notice('Dumper 刷写完成（246/246）。请关机再正常开机（不要按 PTT），看到绿灯短闪后执行步骤 2 读取备份。');
+        notice(t(
+          'Dumper 刷写完成（246/246）。请关机再正常开机（不要按 PTT），看到绿灯短闪后执行步骤 2 读取备份。',
+          'Dumper flashed (246/246). Power off and boot normally (no PTT); once the green LED blinks briefly, proceed to Step 2.'
+        ));
       })
     );
   };
@@ -790,7 +934,10 @@ function renderMaintenance() {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const filename = 'DM-UV4R-backup-' + result.info.uid.slice(0, 8) + '-' + stamp + '.zip';
     downloadBlob(result.zip, filename, 'application/zip');
-    notice('备份完成并已触发下载：' + filename + '。请妥善保存后再进入步骤 3 刷写固件。');
+    notice(t(
+      '备份完成并已触发下载：' + filename + '。请妥善保存后再进入步骤 3 刷写固件。',
+      'Backup complete and download started: ' + filename + '. Store it safely before flashing firmware in Step 3.'
+    ));
   });
 
   $('#downloadBackup').onclick = () => {
@@ -803,12 +950,18 @@ function renderMaintenance() {
     if (!activeFirmware) return;
     showFlashConfirm(
       activeFirmware,
-      '确认刷写 / 恢复应用固件',
-      '请确认已完成完整备份，且电台当前处于 PTT 升级模式（按住 PTT 开机，绿灯亮起后已松开 PTT）。\n传输期间请勿断电或拔线。',
+      t('确认刷写 / 恢复应用固件', 'Confirm Flashing / Restoring Application Firmware'),
+      t(
+        '请确认已完成完整备份，且电台当前处于 PTT 升级模式（按住 PTT 开机，绿灯亮起后已松开 PTT）。\n传输期间请勿断电或拔线。',
+        'Verify your backup is saved and the radio is in PTT upgrade mode (hold PTT at power-on, release when green LED lights).\nDo not power off or disconnect during flashing.'
+      ),
       () => runMaintTask(async () => {
         const flasher = await acquireMaintenanceClient('ptt');
         await flasher.flash(activeFirmware.payload, setMaintProgress);
-        notice('固件刷写完成（246/246）。请关闭电台后正常开机验证启动。');
+        notice(t(
+          '固件刷写完成（246/246）。请关闭电台后正常开机验证启动。',
+          'Firmware flashed (246/246). Power off and boot normally to verify startup.'
+        ));
       })
     );
   };
@@ -822,7 +975,7 @@ function initMaintenanceInputs() {
       const bytes = new Uint8Array(await file.arrayBuffer());
       maintState.customDumper = parseApplicationImage(file.name, bytes, 'dumper');
       renderMaintenance();
-      notice('已载入 Dumper：' + file.name + '（校验通过）');
+      notice(t('已载入 Dumper：' + file.name + '（校验通过）', 'Loaded Dumper: ' + file.name + ' (verified)'));
     } catch (err) { notice(err.message, true); }
   };
   $('#firmwareFile').onchange = async e => {
@@ -832,14 +985,14 @@ function initMaintenanceInputs() {
       const bytes = new Uint8Array(await file.arrayBuffer());
       maintState.customFirmware = parseApplicationImage(file.name, bytes, 'firmware');
       renderMaintenance();
-      notice('已载入固件镜像：' + file.name + '（校验通过）');
+      notice(t('已载入固件镜像：' + file.name + '（校验通过）', 'Loaded firmware image: ' + file.name + ' (verified)'));
     } catch (err) { notice(err.message, true); }
   };
   $('#spiRestoreFile').onchange = async e => {
     const file = e.target.files[0]; e.target.value = '';
     if (!file) return;
     try {
-      check(file.size <= 64 * 1024 * 1024, '文件过大');
+      check(file.size <= 64 * 1024 * 1024, t('文件过大', 'File is too large'));
       const raw = new Uint8Array(await file.arrayBuffer());
       const extracted = extractCodeplugFromSpiNor(raw);
       if (radio?.ready && radio.snapshot && !project.demo) {
@@ -847,7 +1000,6 @@ function initMaintenanceInputs() {
         const target = base.length === FULL_SIZE ? extracted : extracted.subarray(0, SIZE);
         const restored = new Project(base, false);
         restored.data.set(target);
-        // Mark changed areas so the user can inspect and write back safely.
         if (!same(sector(base, 0), sector(restored.data, 0))) restored.edits.set('settings', fields(restored.data, 'settings'));
         for (let i = 1; i <= CAPACITY; i++) {
           if (!same(record(base, i), record(restored.data, i))) {
@@ -867,10 +1019,16 @@ function initMaintenanceInputs() {
           }
         }
         show(restored);
-        notice('已从 spi-nor.bin 安全提取码表并与当前电台比对（共 ' + restored.sectors().length + ' 个变更扇区，未触碰校准与字库）。核对后可点击「写入电台」。');
+        notice(t(
+          '已从 spi-nor.bin 安全提取码表并与当前电台比对（共 ' + restored.sectors().length + ' 个变更扇区，未触碰校准与字库）。核对后可点击「写入电台」。',
+          'Safely extracted codeplug from spi-nor.bin (' + restored.sectors().length + ' changed sector(s); calibration and fonts untouched). Review and click Write to Radio.'
+        ));
       } else {
         show(new Project(extracted, false));
-        notice('已从 spi-nor.bin 提取码表（离线预览）。如需写回电台，请先连接并读取目标电台，再导入 spi-nor.bin 生成差异。');
+        notice(t(
+          '已从 spi-nor.bin 提取码表（离线预览）。如需写回电台，请先连接并读取目标电台，再导入 spi-nor.bin 生成差异。',
+          'Extracted codeplug from spi-nor.bin for offline preview. To write back, Connect & Read your radio first, then import spi-nor.bin.'
+        ));
       }
     } catch (err) { notice(err.message, true); }
   };

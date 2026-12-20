@@ -12,6 +12,8 @@ header{background:#112340;color:white;padding:16px 3%}
 #state.online:before{background:#48daa7}
 header,header .actions{flex-wrap:wrap}
 #adapter{max-width:90vw;background:#203858;color:white;border-color:#526582}
+#langToggle{background:#203858;color:#e6effc;border-color:#4b6488;padding:6px 11px;font-size:13px}
+#langToggle:hover:not(:disabled){background:#2c4b75;color:white;border-color:#78a0d6}
 button,input,select{font:inherit;color:inherit;border-radius:7px;background:white;border:1px solid #ccd6e4;padding:8px 11px;min-width:0}
 button{cursor:pointer;font-weight:550;white-space:nowrap;color:#284365;padding-inline:15px}
 button:hover:not(:disabled){background:#edf4ff;color:var(--blue);border-color:#a4bde7}

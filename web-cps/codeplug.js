@@ -28,29 +28,29 @@ function encodeName(name) {
         if (ch.length === 1 && ch !== '�' && !gbk.has(ch)) gbk.set(ch,[a,b]);
       }
     }
-    check(gbk.has(c),'名称含不支持的 GBK 字符');
+    check(gbk.has(c),t('名称含不支持的 GBK 字符','Name contains unsupported GBK characters'));
     bytes.push(...gbk.get(c));
   }
-  check(bytes.length<=16,'名称最多 16 字节，一个汉字占两字节');
+  check(bytes.length<=16,t('名称最多 16 字节，一个汉字占两字节','Name must be at most 16 bytes (2 bytes per Chinese character)'));
   return bytes;
 }
 
 function integer(s,min,max) {
-  check(/^\d+$/.test(s) && +s>=min && +s<=max,'请输入 '+min+' 至 '+max+' 的整数');
+  check(/^\d+$/.test(s) && +s>=min && +s<=max,t('请输入 '+min+' 至 '+max+' 的整数','Enter an integer between '+min+' and '+max));
   return +s;
 }
 function frequency(s) {
   const n = Math.round(+s*100000);
   check(/^\d{3}(\.\d{1,5})?$/.test(s) &&
     ((n>=13600000 && n<=17400000) || (n>=40000000 && n<=48000000)),
-    '频率应在 136–174 或 400–480 MHz 内，最多五位小数');
+    t('频率应在 136–174 或 400–480 MHz 内，最多五位小数','Frequency must be within 136–174 or 400–480 MHz (up to 5 decimals)'));
   return n;
 }
 function tone(s) {
   if (!s) return 0;
   if (/^D[0-7]{3}[NI]$/.test(s) && s.slice(1,4)!=='000')
     return (s.endsWith('I') ? 0x3000 : 0x2000) | parseInt(s.slice(1,4),8);
-  check(/^\d{2,3}(\.\d)?$/.test(s) && +s>=60 && +s<=260,'亚音请留空或填写 60.0–260.0、D023N、D023I 等');
+  check(/^\d{2,3}(\.\d)?$/.test(s) && +s>=60 && +s<=260,t('亚音请留空或填写 60.0–260.0、D023N、D023I 等','Leave tone blank or enter 60.0–260.0, D023N, or D023I'));
   return 0x1000 | Math.round(+s*10);
 }
 function toneText(n) {
@@ -87,7 +87,7 @@ function channel(r) {
 function setChannel(r,p) {
   const old = channel(r);
   const converting=old && old.mode!==p.mode;
-  check(old?.mode!=='锁定' && ((old && old.mode===p.mode) || ['FM','DMR'].includes(p.mode)),'不支持该信道类型');
+  check(old?.mode!=='锁定' && ((old && old.mode===p.mode) || ['FM','DMR'].includes(p.mode)),t('不支持该信道类型','Unsupported channel mode'));
   if (converting) {
     // Remove stale slot, ID override, colour, signaling, tones, contact and
     // encryption. Keep the raw timeout/power byte, scan flag and common data.
@@ -134,13 +134,13 @@ function setChannel(r,p) {
 
 const packetFields = {call:[8,10],target:[18,10],position:[28,20],text:[48,68]};
 function validatePacket(p) {
-  check(/^[0-9A-F]{4}$/.test(p.mdc),'MDC ID 应为四位十六进制数');
+  check(/^[0-9A-F]{4}$/.test(p.mdc),t('MDC ID 应为四位十六进制数','MDC ID must be 4 hexadecimal digits'));
   for (const s of [p.call,p.target])
-    check(!s || /^[A-Z0-9]{1,6}(-([1-9]|1[0-5]))?$/.test(s),'呼号限 1–6 位大写字母或数字，可加 -1 至 -15');
+    check(!s || /^[A-Z0-9]{1,6}(-([1-9]|1[0-5]))?$/.test(s),t('呼号限 1–6 位大写字母或数字，可加 -1 至 -15','Callsign must be 1–6 uppercase letters/digits with optional -1 to -15'));
   const pos = p.position;
   check(!pos || (/^\d{2}[0-5]\d\.\d\d[NS][/\\A-Z0-9]\d{3}[0-5]\d\.\d\d[EW][!-~]$/.test(pos)
-    && +pos.slice(0,7)<=9000 && +pos.slice(9,17)<=18000),'位置格式或范围错误，例如 3112.00N/12130.00E-');
-  check(/^[ -~]{0,67}$/.test(p.text) && !/[{|~]/.test(p.text),'短信限 67 个可打印 ASCII 字符，不含 { | ~');
+    && +pos.slice(0,7)<=9000 && +pos.slice(9,17)<=18000),t('位置格式或范围错误，例如 3112.00N/12130.00E-','Invalid position format or range, e.g. 3112.00N/12130.00E-'));
+  check(/^[ -~]{0,67}$/.test(p.text) && !/[{|~]/.test(p.text),t('短信限 67 个可打印 ASCII 字符，不含 { | ~','Message must be up to 67 printable ASCII characters without { | ~'));
 }
 function packet(b) {
   if (blank(b)) return {mdc:'0000',call:'',target:'',position:'',text:''};
@@ -189,8 +189,8 @@ function pathFields(data) {
   try { validatePath(via); return via; } catch { return null; }
 }
 function validatePath({via1,via2}) {
-  check(!via2 || via1,'请先填写第一跳');
-  for (const hop of [via1,via2]) check(!hop || /^[A-Z0-9]{1,6}(-([1-9]|1[0-5]))?$/.test(hop),'转发路径每跳填写一个呼号及可选 SSID');
+  check(!via2 || via1,t('请先填写第一跳','Fill in hop 1 before hop 2'));
+  for (const hop of [via1,via2]) check(!hop || /^[A-Z0-9]{1,6}(-([1-9]|1[0-5]))?$/.test(hop),t('转发路径每跳填写一个呼号及可选 SSID','Each path hop must be a callsign with optional SSID'));
 }
 function setPath(data,p) {
   validatePath(p);
@@ -339,19 +339,19 @@ function fields(data,key,map,powers=powerMap(data),modes=channelModes(data)) {
   return c;
 }
 function update(data,key,p) {
-  check(p && Object.values(p).every(x=>typeof x==='string'),'无效配置');
+  check(p && Object.values(p).every(x=>typeof x==='string'),t('无效配置','Invalid configuration'));
   const old = fields(data,key);
   if (key==='packet') {
-    check(old && ['mdc',...Object.keys(packetFields)].every(k=>Object.hasOwn(p,k)),'扩展区受保护');
+    check(old && ['mdc',...Object.keys(packetFields)].every(k=>Object.hasOwn(p,k)),t('扩展区受保护','Extension region is protected'));
     if ('via1' in p || 'via2' in p) {
-      check('via1' in old && 'via1' in p && 'via2' in p,'路径区受保护');
+      check('via1' in old && 'via1' in p && 'via2' in p,t('路径区受保护','Path region is protected'));
       if (p.via1!==old.via1 || p.via2!==old.via2) setPath(data,p);
     }
     if (['mdc',...Object.keys(packetFields)].some(k=>old[k]!==p[k])) setPacket(data.subarray(EXT,SECTOR),p);
   } else if (key==='settings') {
     if (p.userPower!==undefined && p.userPower!==old.userPower) {
       const powers=powerMap(data);
-      check(powers,'功率扩展区受保护');
+      check(powers,t('功率扩展区受保护','Power extension region is protected'));
       powers.user=integer(p.userPower,0,2);
       setPowers(data,powers);
     }
@@ -361,16 +361,16 @@ function update(data,key,p) {
     }
   } else {
     if (old && old.mode!==p.mode) {
-      check(mdcMap(data) && channelModes(data),'信道数据扩展区受保护，不能转换制式');
+      check(mdcMap(data) && channelModes(data),t('信道数据扩展区受保护，不能转换制式','Channel data extension is protected; cannot switch mode'));
       if (p.mode==='DMR') {
-        check(p.contact,'请选择发射联系人或通话组');
+        check(p.contact,t('请选择发射联系人或通话组','Select a TX contact or talkgroup'));
         applyMap(data,data,[[key,p]]);
       }
     }
     if ('mdcEnabled' in p || 'aprs' in p) {
       const aprs=p.aprs??'0', mdcEnabled=p.mdcEnabled??'0';
       check(p.mode==='FM' && ['0','1'].includes(mdcEnabled) && ['0','2','3','4'].includes(aprs) &&
-        (mdcEnabled==='0'||aprs==='0') && mdcMap(data) && channelModes(data),'信道数据模式无效或受保护');
+        (mdcEnabled==='0'||aprs==='0') && mdcMap(data) && channelModes(data),t('信道数据模式无效或受保护','Channel data mode is invalid or protected'));
       applyMap(data,data,[[key,{...p,mdcEnabled,aprs}]]);
     }
     const level=integer(p.power,0,3);
@@ -378,7 +378,7 @@ function update(data,key,p) {
     const changed=p.power!==old?.power;
     if (changed) {
       const powers=powerMap(data);
-      check(powers || level<2,'功率扩展区受保护');
+      check(powers || level<2,t('功率扩展区受保护','Power extension region is protected'));
       if (powers && (level>=2 || powers.levels[key-1])) {
         powers.levels[key-1]=level>=2?level+1:0;
         setPowers(data,powers);
@@ -392,11 +392,11 @@ function update(data,key,p) {
 
 function packetIssue(c,profile) {
   if (!['2','3'].includes(c?.aprs)) return '';
-  if (c.listen==='1') return '只收信道不能发包，请改为 APRS 仅接收或启用收发';
-  if (!profile || !('via1' in profile)) return '数据参数或路径区受保护';
-  if (!profile.call) return '缺少本机呼号';
-  if (c.aprs==='2' && !profile.position) return '缺少固定位置';
-  if (c.aprs==='3' && (!profile.target || !profile.text.trim())) return '缺少目标呼号或短信内容';
+  if (c.listen==='1') return t('只收信道不能发包，请改为 APRS 仅接收或启用收发','RX-only channel cannot transmit packets; switch to APRS RX-only or enable TX');
+  if (!profile || !('via1' in profile)) return t('数据参数或路径区受保护','Packet profile or path region is protected');
+  if (!profile.call) return t('缺少本机呼号','Missing local callsign');
+  if (c.aprs==='2' && !profile.position) return t('缺少固定位置','Missing fixed position');
+  if (c.aprs==='3' && (!profile.target || !profile.text.trim())) return t('缺少目标呼号或短信内容','Missing target callsign or message text');
   return '';
 }
 function checkPackets(project) {
@@ -405,7 +405,7 @@ function checkPackets(project) {
   for (let i=0;i<CAPACITY;i++) {
     if (modes[i]!==3 && modes[i]!==4) continue;
     const issue=packetIssue(fields(data,i+1,map,null,modes),profile);
-    check(!issue,'信道 '+(i+1)+' · '+issue);
+    check(!issue,t('信道 '+(i+1)+' · '+issue,'Channel '+(i+1)+' · '+issue));
   }
 }
 // A layout contains only original slot numbers, never imported raw writes.
@@ -413,15 +413,15 @@ function checkPackets(project) {
 function reorderBase(base,origins) {
   if (!origins.size) return base;
   const data=base.slice(), power=powerMap(base), modes=channelModes(base), bits=mdcMap(base);
-  check(power && modes && bits,'信道扩展区受保护，不能移动或删除');
+  check(power && modes && bits,t('信道扩展区受保护，不能移动或删除','Channel extension region is protected; cannot move or delete'));
   const levels=power.levels.slice(), signals=new Map(), used=new Set();
   for (const [i,j] of origins) {
-    check(Number.isInteger(i)&&i>=1&&i<=CAPACITY&&Number.isInteger(j)&&j>=0&&j<=CAPACITY,'无效槽号');
-    check(channel(record(base,i))?.mode!=='锁定','锁定的信道不能移动或删除');
+    check(Number.isInteger(i)&&i>=1&&i<=CAPACITY&&Number.isInteger(j)&&j>=0&&j<=CAPACITY,t('无效槽号','Invalid slot number'));
+    check(channel(record(base,i))?.mode!=='锁定',t('锁定的信道不能移动或删除','Locked channel cannot be moved or deleted'));
   }
   for (let i=1;i<=CAPACITY;i++) {
     const j=origins.get(i)??i;
-    check(!j || !used.has(j),'信道来源重复');
+    check(!j || !used.has(j),t('信道来源重复','Duplicate channel source'));
     if (j) used.add(j);
     if (i===j) continue;
     const dest=record(data,i);
@@ -437,7 +437,7 @@ function reorderBase(base,origins) {
 class Project {
   constructor(base,demo=false,origins=new Map()) {
     check([SIZE,FULL_SIZE].includes(base.length) && [0xabcd,0x1111,0x2222].includes(view(base).getUint16(12,true)),
-      '主设置区无效或版本不兼容');
+      t('主设置区无效或版本不兼容','Primary settings sector is invalid or incompatible'));
     this.base=base;
     this.demo=demo;
     this.origins=origins;
@@ -460,7 +460,7 @@ class Project {
       this.sync(key);
       return;
     }
-    check(['settings','packet'].includes(key) || (Number.isInteger(key)&&key>=1&&key<=1024),'无效信道号');
+    check(['settings','packet'].includes(key) || (Number.isInteger(key)&&key>=1&&key<=1024),t('无效信道号','Invalid channel number'));
     const next=this.layout.slice();
     if (p) update(next,key,p);
     const source=fields(next,key);
@@ -496,7 +496,7 @@ class Project {
     const origins=new Map(this.origins), edits=new Map(this.changes);
     for (const i of to?[from,to]:[from]) {
       const c=channel(record(this.data,i));
-      check(c && c.mode!=='锁定','请选择可编辑的信道');
+      check(c && c.mode!=='锁定',t('请选择可编辑的信道','Select an editable channel'));
     }
     const assign=(i,j)=>{
       const source=j?(this.origins.get(j)??j):0;
@@ -530,9 +530,9 @@ class Project {
   }
   static open(text) {
     const obj=JSON.parse(text);
-    check(['UV4R-CPS-1','UV4R-CPS-2'].includes(obj.format) && obj.base.length<400000 && obj.edits.length<=11281,'项目格式错误');
+    check(['UV4R-CPS-1','UV4R-CPS-2'].includes(obj.format) && obj.base.length<400000 && obj.edits.length<=11281,t('项目格式错误','Invalid project format'));
     const base=Uint8Array.from(atob(obj.base),c=>c.charCodeAt(0));
-    check(obj.crc===crc16(base),'项目校验失败');
+    check(obj.crc===crc16(base),t('项目校验失败','Project checksum mismatch'));
     const project=new Project(base,obj.demo===true,new Map(obj.origins||[]));
     for (const [key,p] of obj.edits) project.save(key,p);
     return project;

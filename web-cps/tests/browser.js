@@ -568,6 +568,17 @@ async function tests() {
   $('#maintAck').click();
   check(!$('#flashFirmware').disabled,'disclaimer unlocks flash');
 
+  // Exercise bilingual Chinese / English toggle across tabs and maintenance view.
+  $('#langToggle').click();
+  check(LANG==='en' && document.documentElement.lang==='en' && $('#langToggle').textContent==='中文','switch to English');
+  check($('[data-page=maintenance]').textContent==='Firmware & Backup' &&
+    $('#maintenance').textContent.includes('Disclaimer & Flash Protection Boundaries') &&
+    $('#flashFirmware').textContent==='Step 3: Flash / Restore Firmware','English maintenance UI');
+  $('[data-page=channels]').click();
+  check($('th[data-i18n="th.power"]').textContent==='Power' && $('#write').textContent==='Write to Radio','English channels UI');
+  $('#langToggle').click();
+  check(LANG==='zh' && document.documentElement.lang==='zh-CN' && $('#langToggle').textContent==='English','switch back to Chinese');
+
   return btoa(String.fromCharCode(...port.flash.slice(0,0x204),...record(port.flash,2),
     ...entryBytes(port.flash,'C3'),...entryBytes(port.flash,'G2')));
 }

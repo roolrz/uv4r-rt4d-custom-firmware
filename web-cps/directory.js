@@ -4,7 +4,7 @@ const FULL_SIZE=70*SECTOR, limits={C:10000,G:255};
 const isDirectory=k=>typeof k==='string' && /^[CG][1-9]\d{0,4}$/.test(k);
 const kinds=['单呼','组呼','全呼'];
 function entryBytes(data,key) {
-  check(data.length===FULL_SIZE && isDirectory(key),'需要支持通讯录的固件和完整项目');
+  check(data.length===FULL_SIZE && isDirectory(key),t('需要支持通讯录的固件和完整项目','Requires Web CPS v2 firmware and a full project'));
   const contact=key[0]==='C', size=contact?21:80;
   const i=integer(key.slice(1),1,limits[key[0]])-1;
   const start=(contact?13:65)*SECTOR+size*i;
@@ -33,9 +33,9 @@ function entry(data,key) {
 }
 function putEntry(data,key,p,r=entryBytes(data,key)) {
   const d=view(r), old=entry(data,key);
-  check(!old?.locked,'未知格式受保护');
+  check(!old?.locked,t('未知格式受保护','Unknown format is protected'));
   if (p.deleted===true) { r.fill(255); return; }
-  check(typeof p.name==='string' && p.name.trim(),'请输入名称');
+  check(typeof p.name==='string' && p.name.trim(),t('请输入名称','Please enter a name'));
   const contact=key[0]==='C';
   if (old?.name!==p.name) {
     const bytes=encodeName(p.name);
@@ -47,9 +47,9 @@ function putEntry(data,key,p,r=entryBytes(data,key)) {
     const id=r[0]===2?0xaaaaaaaa:parseInt(String(integer(p.number,1,16776415)),16);
     d.setUint32(1,id,true);
   } else if (p.members!==old?.members) {
-    check(p.members,'请至少选择一个组呼');
+    check(p.members,t('请至少选择一个组呼','Select at least one group call'));
     const ids=p.members.split(',').map(x=>integer(x,1,limits.C));
-    check(ids.length<=32 && new Set(ids).size===ids.length,'接收组最多 32 个不同组呼');
+    check(ids.length<=32 && new Set(ids).size===ids.length,t('接收组最多 32 个不同组呼','An RX group can contain at most 32 unique group calls'));
     r.fill(255,16);
     ids.forEach((id,i)=>d.setUint16(16+2*i,id-1,true));
   }
@@ -63,18 +63,18 @@ function directoryList(data,type) {
   return items;
 }
 function entryLabel(c) {
-  return '#'+c.i+'  '+(c.name||'未命名')+(c.locked?' · 锁定':c.kind!==undefined?' · '+kinds[c.kind]+' '+c.number:'');
+  return '#'+c.i+'  '+(c.name||t('未命名','Unnamed'))+(c.locked?t(' · 锁定',' · Locked'):c.kind!==undefined?' · '+kinds[c.kind]+' '+c.number:'');
 }
 function directoryReferences(data,key) {
   const refs=[], id=+key.slice(1), contact=key[0]==='C';
   for (let i=1;i<=CAPACITY;i++) {
     const r=record(data,i);
-    if (!(r[0]>>6) && (contact?view(r).getUint16(17,true)+1:r[19])===id) refs.push('信道 '+i);
+    if (!(r[0]>>6) && (contact?view(r).getUint16(17,true)+1:r[19])===id) refs.push(t('信道 '+i,'Ch '+i));
   }
   if (contact) for (let i=1;i<=limits.G;i++) {
     const d=view(entryBytes(data,'G'+i));
     for (let j=16;j<80;j+=2) {
-      if (d.getUint16(j,true)+1===id) { refs.push('接收组 '+i); break; }
+      if (d.getUint16(j,true)+1===id) { refs.push(t('接收组 '+i,'RX Group '+i)); break; }
     }
   }
   return refs;
@@ -88,15 +88,15 @@ function validateDirectory(project) {
     const r=record(data,i);
     if (r[0]>>6) continue;
     const c='C'+(view(r).getUint16(17,true)+1), g='G'+r[19];
-    if (changed(i)||changed(c)) check(valid(c),'信道 '+i+' 缺少有效的发射联系人 '+c);
-    if (r[19] && (changed(i)||changed(g))) check(valid(g),'信道 '+i+' 缺少有效的接收组 '+g);
+    if (changed(i)||changed(c)) check(valid(c),t('信道 '+i+' 缺少有效的发射联系人 '+c,'Channel '+i+' is missing valid TX contact '+c));
+    if (r[19] && (changed(i)||changed(g))) check(valid(g),t('信道 '+i+' 缺少有效的接收组 '+g,'Channel '+i+' is missing valid RX group '+g));
   }
   for (let i=1;i<=limits.G;i++) {
     const key='G'+i, group=entry(data,key);
     if (!group || group.locked) continue;
     for (const id of group.members.split(',').filter(Boolean)) {
       if (changed(key)||changed('C'+id))
-        check(entry(data,'C'+id)?.kind==='1','接收组 '+i+' 需要有效组呼联系人 #'+id);
+        check(entry(data,'C'+id)?.kind==='1',t('接收组 '+i+' 需要有效组呼联系人 #'+id,'RX group '+i+' requires valid group-call contact #'+id));
     }
   }
 }

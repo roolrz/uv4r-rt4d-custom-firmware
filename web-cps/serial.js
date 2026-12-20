@@ -4,7 +4,7 @@ const sum8 = bytes => bytes.reduce((a,b)=>(a+b)&255,0);
 
 // Project sector -> physical NOR sector, write command and relative block.
 function part(i) {
-  check(Number.isInteger(i) && i>=0 && i<70,'扇区越界');
+  check(Number.isInteger(i) && i>=0 && i<70,t('扇区越界','Sector out of range'));
   if (!i) return [2,0x90,0];
   if (i<13) return [i+3,0x91,(i-1)*4];
   if (i<65) return [0x5e+i-13,0x94,(i-13)*4];
@@ -21,11 +21,11 @@ class Radio {
   }
   async handshake() {
     await this.send([0x34,0,0,0x10]);
-    await this.ack('CPS 握手');
+    await this.ack(t('CPS 握手','CPS handshake'));
     await this.send([0x34,0x55,0x56,0x11]);
-    const info=await this.receive(7,'版本检查');
+    const info=await this.receive(7,t('版本检查','Version check'));
     check(same(info.slice(0,4),Uint8Array.of(85,86,52,82)) && [1,2].includes(info[4]) &&
-      info[5]<=1 && sum8(info.slice(0,6))===info[6],'固件未通过 Web CPS 版本检查');
+      info[5]<=1 && sum8(info.slice(0,6))===info[6],t('固件未通过 Web CPS 版本检查','Firmware failed Web CPS version check'));
     this.version=info[4];
     this.writable=info[5]===1;
     this.ready=true;
@@ -40,10 +40,10 @@ class Radio {
       const result=await Promise.race([this.pending,delay(100)]);
       if (!result) return;
       this.pending=null;
-      check(!result.done,'握手前串口已断开');
+      check(!result.done,t('握手前串口已断开','Serial port disconnected before handshake'));
       total+=result.value.length;
     }
-    throw Error('握手前串口持续收到数据。确认电台显示「等待连接」，若仍异常请重连编程线。');
+    throw Error(t('握手前串口持续收到数据。确认电台显示「等待连接」，若仍异常请重连编程线。','Continuous serial traffic before handshake. Confirm the radio shows "Waiting" or reconnect the cable.'));
   }
   async close() {
     try {
@@ -84,38 +84,40 @@ class Radio {
           continue;
         }
         this.pending=null;
-        check(result && !result.done,stage+'超时或断开，收到 '+n+'/'+size+' 字节。'+
-          (n?'请检查固件版本与编程线。':'请确认电台已进入电脑写频或电脑备份。'));
+        check(result && !result.done,t(stage+'超时或断开，收到 '+n+'/'+size+' 字节。'+
+          (n?'请检查固件版本与编程线。':'请确认电台已进入电脑写频或电脑备份。'),
+          stage+' timed out or disconnected ('+n+'/'+size+' bytes). '+
+          (n?'Check firmware version and cable.':'Ensure radio is in PC Program or PC Backup mode.')));
         const {value}=result;
-        check(n+value.length<=size,stage+'收到额外数据，请重新连接');
+        check(n+value.length<=size,t(stage+'收到额外数据，请重新连接',stage+' received extra bytes; please reconnect'));
         data.set(value,n);
         n+=value.length;
-        check(data[0]!==0x4a,'电台拒绝请求，请确认已安装支持 Web CPS 的固件');
+        check(data[0]!==0x4a,t('电台拒绝请求，请确认已安装支持 Web CPS 的固件','Radio rejected request; install Web CPS compatible firmware'));
       }
       return data;
     } finally { clearTimeout(timer); }
   }
-  async ack(stage='写入确认') {
+  async ack(stage=t('写入确认','Write ACK')) {
     const byte=(await this.receive(1,stage))[0];
-    check(byte===6,stage+'失败，收到 0x'+byte.toString(16).padStart(2,'0'));
+    check(byte===6,t(stage+'失败，收到 0x',''+stage+' failed, received 0x')+byte.toString(16).padStart(2,'0'));
   }
   async readSector(i) {
     const result=new Uint8Array(SECTOR);
     for (let j=0;j<4;j++) {
       const block=part(i)[0]*4+j;
       await this.send([0x52,block>>8,block&255]);
-      const frame=await this.receive(1028,'读取块 '+block,block);
+      const frame=await this.receive(1028,t('读取块 '+block,'Read block '+block),block);
       check(frame[0]===0x52 && frame[1]*256+frame[2]===block &&
-        sum8(frame.subarray(0,1027))===frame[1027],'读取块 '+block+' 地址或校验错误');
+        sum8(frame.subarray(0,1027))===frame[1027],t('读取块 '+block+' 地址或校验错误','Block '+block+' address or checksum mismatch'));
       result.set(frame.subarray(3,1027),j*1024);
     }
     return result;
   }
   async readAll(report) {
-    check(this.ready,'请连接电台');
+    check(this.ready,t('请连接电台','Please connect to the radio'));
     const data=new Uint8Array(this.version===2?FULL_SIZE:SIZE);
     for (let i=0;i<data.length/SECTOR;i++) {
-      report('读取数据',i+1,data.length/SECTOR);
+      report(t('读取数据','Reading data'),i+1,data.length/SECTOR);
       data.set(await this.readSector(i),i*SECTOR);
     }
     this.snapshot=data.slice();
@@ -123,17 +125,17 @@ class Radio {
   }
   async program(project,report) {
     check(this.ready && this.writable && !project.demo && this.snapshot &&
-      same(this.snapshot,project.base),'请先读取同一台电台的写频数据');
+      same(this.snapshot,project.base),t('请先读取同一台电台的写频数据','Read the same radio before writing'));
     checkPackets(project);
     validateDirectory(project);
     const list=project.sectors().sort((a,b)=>(b>=13)-(a>=13));
     for (const [n,i] of list.entries()) {
-      report('写前比对',n+1,list.length);
-      check(same(await this.readSector(i),sector(project.base,i)),'电台数据已变化，已停止写入，请重新读取');
+      report(t('写前比对','Pre-write verify'),n+1,list.length);
+      check(same(await this.readSector(i),sector(project.base,i)),t('电台数据已变化，已停止写入，请重新读取','Radio data changed; write aborted, please re-read'));
     }
     for (const [n,i] of list.entries()) {
       const data=sector(project.data,i);
-      report('写入扇区',n+1,list.length);
+      report(t('写入扇区','Writing sector'),n+1,list.length);
       const [physical,command,first]=part(i);
       const crc=crc16(data,65535^physical);
       await this.send([0x34,crc>>8,crc&255,0x12]);
@@ -144,8 +146,8 @@ class Radio {
         await this.send([command,0,block,...data.slice(1024*j,1024*(j+1))]);
         await this.ack();
       }
-      report('回读校验',n+1,list.length);
-      check(same(await this.readSector(i),data),'扇区 '+i+' 回读不一致');
+      report(t('回读校验','Readback verify'),n+1,list.length);
+      check(same(await this.readSector(i),data),t('扇区 '+i+' 回读不一致','Sector '+i+' readback mismatch'));
     }
     this.snapshot=null;
   }

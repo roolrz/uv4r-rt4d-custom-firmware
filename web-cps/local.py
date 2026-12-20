@@ -22,7 +22,7 @@ from flash import (ACK, BLOCK_COUNT, BLOCK_SIZE, ERASE_APP, InitialHandshakeFail
 DUMPER_HEADER = struct.Struct('<4sIHBB')
 DUMPER_WORD = struct.Struct('<I')
 
-ASSETS = {'index.html': 'text/html', 'style.css': 'text/css',
+ASSETS = {'index.html': 'text/html', 'style.css': 'text/css', 'i18n.js': 'text/javascript',
           'directory.js': 'text/javascript', 'app.js': 'text/javascript', 'serial.js': 'text/javascript',
           'maintenance.js': 'text/javascript', 'local.js': 'text/javascript',
           'codeplug.js': 'text/javascript', 'release-bundle.js': 'text/javascript'}

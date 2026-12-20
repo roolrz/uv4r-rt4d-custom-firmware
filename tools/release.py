@@ -109,7 +109,7 @@ def main() -> None:
     cps_dst = stage / "web-cps"
     cps_dst.mkdir()
     cps_files = (
-        "index.html", "style.css", "codeplug.js", "directory.js", "serial.js",
+        "index.html", "style.css", "i18n.js", "codeplug.js", "directory.js", "serial.js",
         "maintenance.js", "app.js", "local.js", "local.py", "reconnect.command", "README.md"
     )
     for name in cps_files:
