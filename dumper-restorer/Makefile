@@ -3,7 +3,7 @@ BUILD ?= build
 AT32 ?= ../firmware/build/vendor/at32
 CMSIS := $(AT32)/libraries/cmsis/cm4
 DRIVERS := $(AT32)/libraries/drivers
-FLAGS := -mcpu=cortex-m4 -mthumb -std=gnu11 -Os -flto -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -Werror
+FLAGS := -mcpu=cortex-m4 -mthumb -std=gnu11 -Oz -flto -ffreestanding -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 SOURCES := src/startup.S src/main.c src/board.c
 LINKER := src/layout.ld
 
