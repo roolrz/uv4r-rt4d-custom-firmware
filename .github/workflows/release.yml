@@ -1,0 +1,256 @@
+name: Draft Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (GitHub)
+        if: github.server_url == 'https://github.com'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout (Gitea / container without Node)
+        if: github.server_url != 'https://github.com'
+        env:
+          AUTH_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v git >/dev/null 2>&1; then
+            SUDO=""
+            if [ "$(id -u)" -eq 0 ]; then
+              :
+            elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              SUDO="sudo"
+            else
+              echo "git is required in the runner image" >&2
+              exit 1
+            fi
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends git ca-certificates
+          fi
+          rm -rf .git
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          HEADER=""
+          if [ -n "${AUTH_TOKEN}" ]; then
+            BASIC="$(printf 'x-access-token:%s' "${AUTH_TOKEN}" | base64 | tr -d '\n')"
+            HEADER="Authorization: Basic ${BASIC}"
+          fi
+          if [ -n "${HEADER}" ]; then
+            git -c "http.extraheader=${HEADER}" fetch --depth=1 origin "${GITHUB_REF}" || \
+              git -c "http.extraheader=${HEADER}" fetch --depth=1 origin "${GITHUB_SHA}"
+          else
+            git fetch --depth=1 origin "${GITHUB_REF}" || git fetch --depth=1 origin "${GITHUB_SHA}"
+          fi
+          git checkout --detach FETCH_HEAD
+
+      - name: Resolve release version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "${TAG}" in
+            v[0-9]*) ;;
+            *) echo "Tag must start with v followed by a version number (got: ${TAG})" >&2; exit 1 ;;
+          esac
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure toolchain and test dependencies
+        run: |
+          SUDO=""
+          CAN_APT=0
+          if [ "$(id -u)" -eq 0 ]; then
+            CAN_APT=1
+          elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            SUDO="sudo"
+            CAN_APT=1
+          fi
+
+          if [ "$CAN_APT" -eq 1 ]; then
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends \
+              build-essential ca-certificates curl git make python3 \
+              gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+            if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+              $SUDO apt-get install -y --no-install-recommends chromium || true
+            fi
+            exit 0
+          fi
+
+          for tool in cc make git python3 tar; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Unprivileged runner (uid=$(id -u)) is missing required host tool: $tool" >&2
+              exit 1
+            fi
+          done
+
+          if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+            ARCH="$(uname -m)"
+            if [ "$ARCH" != "x86_64" ]; then
+              echo "Unsupported architecture for user-space Arm GNU Toolchain fallback: $ARCH" >&2
+              exit 1
+            fi
+            TC_VER="14.2.rel1"
+            TC_NAME="arm-gnu-toolchain-${TC_VER}-x86_64-arm-none-eabi"
+            TC_ROOT="${HOME}/.local/toolchains"
+            if [ -w "/cache" ]; then
+              TC_ROOT="/cache/arm-gnu-toolchain"
+            fi
+            TC_DIR="${TC_ROOT}/${TC_NAME}"
+            if [ ! -x "${TC_DIR}/bin/arm-none-eabi-gcc" ]; then
+              mkdir -p "${TC_ROOT}"
+              TMP_DIR="$(mktemp -d "${TC_ROOT}/.tmp.XXXXXX")"
+              trap 'rm -rf "$TMP_DIR"' EXIT
+              URL="https://developer.arm.com/-/media/Files/downloads/gnu/${TC_VER}/binrel/${TC_NAME}.tar.xz"
+              echo "Installing ${TC_NAME} into ${TC_DIR} (unprivileged user-space)..."
+              curl -fsSL --retry 3 -o "${TMP_DIR}/${TC_NAME}.tar.xz" "${URL}"
+              curl -fsSL --retry 3 -o "${TMP_DIR}/${TC_NAME}.tar.xz.sha256asc" "${URL}.sha256asc"
+              (cd "${TMP_DIR}" && sha256sum -c "${TC_NAME}.tar.xz.sha256asc")
+              tar -xf "${TMP_DIR}/${TC_NAME}.tar.xz" -C "${TMP_DIR}"
+              mv "${TMP_DIR}/${TC_NAME}" "${TC_DIR}" 2>/dev/null || test -x "${TC_DIR}/bin/arm-none-eabi-gcc"
+            fi
+            echo "${TC_DIR}/bin" >> "${GITHUB_PATH}"
+            export PATH="${TC_DIR}/bin:${PATH}"
+          fi
+          arm-none-eabi-gcc --version | head -n 1
+
+      - name: Build & test firmware (host + QEMU)
+        run: |
+          make -C firmware all test
+          if command -v qemu-system-arm >/dev/null 2>&1; then
+            make -C firmware qemu-smoke
+          elif [ "${GITHUB_SERVER_URL}" = "https://github.com" ]; then
+            echo "qemu-system-arm missing on GitHub runner" >&2
+            exit 1
+          else
+            echo "Skipping firmware qemu-smoke: qemu-system-arm is not installed in this unprivileged container"
+          fi
+
+      - name: Build & test dumper-restorer
+        run: |
+          if command -v qemu-system-arm >/dev/null 2>&1; then
+            make -C dumper-restorer all test
+          elif [ "${GITHUB_SERVER_URL}" = "https://github.com" ]; then
+            echo "qemu-system-arm missing on GitHub runner" >&2
+            exit 1
+          else
+            make -C dumper-restorer all build/mock-dumper
+            python3 -B dumper-restorer/tests/test_backup.py dumper-restorer/build/mock-dumper
+            echo "Skipping dumper QEMU fault test: qemu-system-arm is not installed in this unprivileged container"
+          fi
+
+      - name: Run HF685x offline unit tests
+        run: make -C hf685x test
+
+      - name: Run Web CPS local & headless browser tests
+        run: |
+          python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py' -v
+          if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
+            python3 -B web-cps/tests/run.py
+          elif [ "${GITHUB_SERVER_URL}" = "https://github.com" ]; then
+            echo "Chrome/Chromium missing on GitHub runner" >&2
+            exit 1
+          else
+            echo "Skipping headless browser test: no Chrome/Chromium available in this container"
+          fi
+
+      - name: Build version-matched release bundle
+        run: |
+          python3 -B tools/release.py --version "${{ steps.meta.outputs.tag }}" --skip-build
+          STAGE="dist/dmuv4r-${{ steps.meta.outputs.tag }}"
+          (cd dist && sha256sum "dmuv4r-${{ steps.meta.outputs.tag }}.zip") > dist/SHA256SUMS.txt
+          cat "${STAGE}/SHA256SUMS.txt" >> dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Generate bilingual release notes
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          COMMIT="${{ steps.meta.outputs.commit }}"
+          cat > dist/RELEASE_NOTES.md <<EOF
+          ## DM-UV4R Open Firmware & Web CPS ${TAG}
+
+          > **Draft Release / 草稿发布** — Built from commit \`${COMMIT}\`. Review artifacts and checksums before publishing.
+
+          ### Included in \`dmuv4r-${TAG}.zip\` / 发布包内容
+          - **Web CPS (\`web-cps/\`)**: Bilingual (中文 / English) static HTML/JS codeplug editor + guided Dumper backup + PTT firmware flasher/restorer + standalone Python local serial bridge (\`local.py\`).
+          - **Matched Pre-built Open-Source Binaries / 版本匹配的开源固件产物**:
+            - \`firmware/dmuv4r-firmware.bin\` & \`.hex\` (pre-embedded in Web CPS)
+            - \`dumper/dmuv4r-dumper.bin\` & \`.hex\` (pre-embedded in Web CPS)
+          - **Docs & License**: \`README.md\`, \`README_ZH.md\`, \`docs/flash-layout.md\`, \`LICENSE\` (GNU GPLv3).
+
+          ### Important Notices / 重要提示
+          - **Version-matched only / 版本严格匹配**: Use the Web CPS and firmware bundled in this archive together; cross-version compatibility is not guaranteed.
+          - **Back up first / 先备份再刷机**: Open \`web-cps/index.html\` (or run \`python3 web-cps/local.py\`), switch to **Firmware & Backup / 固件与备份**, flash the bundled Dumper, and save your full \`.zip\` backup (especially \`spi-nor.bin\` RF calibration & fonts and \`mcu-flash.bin\` Bootloader) before flashing firmware.
+          - **No proprietary vendor files / 不含原厂固件**: Restore stock firmware using your own stock V3.16 application \`.hex\` via PTT mode.
+          - **License / Disclaimer**: GNU GPLv3, work-in-progress, provided AS IS without warranty.
+
+          ### SHA-256 Checksums
+          \`\`\`
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+      - name: Create or update Draft GitHub Release (manual publish required)
+        if: github.server_url == 'https://github.com'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          BUNDLE="dist/dmuv4r-${TAG}.zip"
+          EXISTING="$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"${TAG}\") | .isDraft" | head -n 1 || true)"
+          if [ "${EXISTING}" = "true" ]; then
+            gh release edit "${TAG}" --draft --title "DM-UV4R ${TAG}" --notes-file dist/RELEASE_NOTES.md
+            gh release upload "${TAG}" "${BUNDLE}" dist/SHA256SUMS.txt --clobber
+          elif [ "${EXISTING}" = "false" ]; then
+            echo "Release ${TAG} is already published; refusing to overwrite." >&2
+            exit 1
+          else
+            gh release create "${TAG}" \
+              "${BUNDLE}" dist/SHA256SUMS.txt \
+              --draft \
+              --target "${GITHUB_SHA}" \
+              --title "DM-UV4R ${TAG}" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi
+
+      - name: Create or update Draft Gitea Release (manual publish required)
+        if: github.server_url != 'https://github.com'
+        env:
+          GITEA_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          python3 -B tools/gitea_release.py \
+            --server "${GITHUB_SERVER_URL}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --token "${GITEA_TOKEN}" \
+            --tag "${TAG}" \
+            --target "${GITHUB_SHA}" \
+            --title "DM-UV4R ${TAG}" \
+            --notes-file dist/RELEASE_NOTES.md \
+            "dist/dmuv4r-${TAG}.zip" dist/SHA256SUMS.txt

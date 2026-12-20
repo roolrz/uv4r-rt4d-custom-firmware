@@ -1,41 +1,169 @@
-name: Build, Test & Release Check
+name: CI
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (GitHub)
+        if: github.server_url == 'https://github.com'
+        uses: actions/checkout@v4
 
-      - name: Install toolchain and test dependencies
+      - name: Checkout (Gitea / container without Node)
+        if: github.server_url != 'https://github.com'
+        env:
+          AUTH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi qemu-system-arm python3
+          if ! command -v git >/dev/null 2>&1; then
+            SUDO=""
+            if [ "$(id -u)" -eq 0 ]; then
+              :
+            elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              SUDO="sudo"
+            else
+              echo "git is required in the runner image" >&2
+              exit 1
+            fi
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends git ca-certificates
+          fi
+          rm -rf .git
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          HEADER=""
+          if [ -n "${AUTH_TOKEN}" ]; then
+            BASIC="$(printf 'x-access-token:%s' "${AUTH_TOKEN}" | base64 | tr -d '\n')"
+            HEADER="Authorization: Basic ${BASIC}"
+          fi
+          if [ -n "${HEADER}" ]; then
+            git -c "http.extraheader=${HEADER}" fetch --depth=1 origin "${GITHUB_REF}" || \
+              git -c "http.extraheader=${HEADER}" fetch --depth=1 origin "${GITHUB_SHA}"
+          else
+            git fetch --depth=1 origin "${GITHUB_REF}" || git fetch --depth=1 origin "${GITHUB_SHA}"
+          fi
+          git checkout --detach FETCH_HEAD
+
+      - name: Ensure toolchain and test dependencies
+        run: |
+          SUDO=""
+          CAN_APT=0
+          if [ "$(id -u)" -eq 0 ]; then
+            CAN_APT=1
+          elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            SUDO="sudo"
+            CAN_APT=1
+          fi
+
+          if [ "$CAN_APT" -eq 1 ]; then
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends \
+              build-essential ca-certificates curl git make python3 \
+              gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+            if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+              $SUDO apt-get install -y --no-install-recommends chromium || true
+            fi
+            exit 0
+          fi
+
+          # Unprivileged container / K3s Pod (no root / no sudo): use preinstalled host tools
+          # and install official Arm GNU Toolchain into user space if absent.
+          for tool in cc make git python3 tar; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Unprivileged runner (uid=$(id -u)) is missing required host tool: $tool" >&2
+              exit 1
+            fi
+          done
+
+          if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+            ARCH="$(uname -m)"
+            if [ "$ARCH" != "x86_64" ]; then
+              echo "Unsupported architecture for user-space Arm GNU Toolchain fallback: $ARCH" >&2
+              exit 1
+            fi
+            TC_VER="14.2.rel1"
+            TC_NAME="arm-gnu-toolchain-${TC_VER}-x86_64-arm-none-eabi"
+            TC_ROOT="${HOME}/.local/toolchains"
+            if [ -w "/cache" ]; then
+              TC_ROOT="/cache/arm-gnu-toolchain"
+            fi
+            TC_DIR="${TC_ROOT}/${TC_NAME}"
+            if [ ! -x "${TC_DIR}/bin/arm-none-eabi-gcc" ]; then
+              mkdir -p "${TC_ROOT}"
+              TMP_DIR="$(mktemp -d "${TC_ROOT}/.tmp.XXXXXX")"
+              trap 'rm -rf "$TMP_DIR"' EXIT
+              URL="https://developer.arm.com/-/media/Files/downloads/gnu/${TC_VER}/binrel/${TC_NAME}.tar.xz"
+              echo "Installing ${TC_NAME} into ${TC_DIR} (unprivileged user-space)..."
+              curl -fsSL --retry 3 -o "${TMP_DIR}/${TC_NAME}.tar.xz" "${URL}"
+              curl -fsSL --retry 3 -o "${TMP_DIR}/${TC_NAME}.tar.xz.sha256asc" "${URL}.sha256asc"
+              (cd "${TMP_DIR}" && sha256sum -c "${TC_NAME}.tar.xz.sha256asc")
+              tar -xf "${TMP_DIR}/${TC_NAME}.tar.xz" -C "${TMP_DIR}"
+              mv "${TMP_DIR}/${TC_NAME}" "${TC_DIR}" 2>/dev/null || test -x "${TC_DIR}/bin/arm-none-eabi-gcc"
+            fi
+            echo "${TC_DIR}/bin" >> "${GITHUB_PATH}"
+            export PATH="${TC_DIR}/bin:${PATH}"
+          fi
+          arm-none-eabi-gcc --version | head -n 1
 
       - name: Build & test firmware (host + QEMU)
-        run: make -C firmware all test qemu-smoke
+        run: |
+          make -C firmware all test
+          if command -v qemu-system-arm >/dev/null 2>&1; then
+            make -C firmware qemu-smoke
+          elif [ "${GITHUB_SERVER_URL}" = "https://github.com" ]; then
+            echo "qemu-system-arm missing on GitHub runner" >&2
+            exit 1
+          else
+            echo "Skipping firmware qemu-smoke: qemu-system-arm is not installed in this unprivileged container"
+          fi
 
       - name: Build & test dumper-restorer
-        run: make -C dumper-restorer all test
+        run: |
+          if command -v qemu-system-arm >/dev/null 2>&1; then
+            make -C dumper-restorer all test
+          elif [ "${GITHUB_SERVER_URL}" = "https://github.com" ]; then
+            echo "qemu-system-arm missing on GitHub runner" >&2
+            exit 1
+          else
+            make -C dumper-restorer all build/mock-dumper
+            python3 -B dumper-restorer/tests/test_backup.py dumper-restorer/build/mock-dumper
+            echo "Skipping dumper QEMU fault test: qemu-system-arm is not installed in this unprivileged container"
+          fi
 
       - name: Run HF685x offline unit tests
         run: make -C hf685x test
 
-      - name: Run Web CPS local & browser tests
+      - name: Run Web CPS local & headless browser tests
         run: |
-          python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py'
-          python3 -B web-cps/tests/run.py
+          python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py' -v
+          if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
+            python3 -B web-cps/tests/run.py
+          elif [ "${GITHUB_SERVER_URL}" = "https://github.com" ]; then
+            echo "Chrome/Chromium missing on GitHub runner" >&2
+            exit 1
+          else
+            echo "Skipping headless browser test: no Chrome/Chromium available in this container"
+          fi
 
-      - name: Build version-matched release bundle
+      - name: Verify release bundle packaging
         run: python3 -B tools/release.py --skip-build
 
-      - name: Upload release bundle artifact
+      - name: Upload CI build bundle artifact (GitHub)
+        if: github.server_url == 'https://github.com'
         uses: actions/upload-artifact@v4
         with:
-          name: dmuv4r-release-bundle
+          name: dmuv4r-ci-bundle-${{ github.sha }}
           path: dist/dmuv4r-*.zip
+          retention-days: 14

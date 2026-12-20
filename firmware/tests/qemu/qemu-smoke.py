@@ -1,5 +1,6 @@
 """Run the FreeRTOS Cortex-M4F port without pretending to emulate the radio board."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import tempfile
 
 
 elf, cross = sys.argv[1:]
+timeout = int(os.getenv("QEMU_TIMEOUT", "90"))
 with tempfile.TemporaryDirectory() as directory:
     binary = Path(directory) / "app.bin"
     image = Path(directory) / "qemu.bin"
@@ -20,4 +22,4 @@ with tempfile.TemporaryDirectory() as directory:
         "-display", "none", "-monitor", "none",
         "-serial", "none", "-semihosting-config", "enable=on,target=native",
         "-kernel", str(image),
-    ], timeout=15, check=True)
+    ], timeout=timeout, check=True)

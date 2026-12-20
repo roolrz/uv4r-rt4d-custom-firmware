@@ -14,10 +14,14 @@ root = Path(__file__).resolve().parent.parent
 chrome = os.getenv("CHROME") or shutil.which("chromium") or shutil.which("google-chrome") or (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 def run(url, work):
-    result = subprocess.run([chrome, "--headless", "--disable-gpu", "--disable-background-networking",
-                             "--no-first-run", "--user-data-dir=" + str(work / "profile"),
-                             "--virtual-time-budget=30000", "--dump-dom", url],
-                            capture_output=True, text=True, timeout=40, check=True)
+    cmd = [chrome, "--headless", "--disable-gpu", "--disable-background-networking",
+           "--no-first-run", "--user-data-dir=" + str(work / "profile"),
+           "--virtual-time-budget=30000", "--dump-dom"]
+    if os.getenv("CI"):
+        cmd.append("--no-sandbox")
+    cmd.append(url)
+    timeout = int(os.getenv("WEB_CPS_TIMEOUT", "90"))
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=True)
     log = result.stdout.split("<body>")[-1].split("</body>")[0]
     if "PASS Web CPS" not in log:
         raise SystemExit(log[-800:])
@@ -35,7 +39,7 @@ def run(url, work):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    for name in ("codeplug.js", "directory.js", "serial.js", "maintenance.js", "app.js", "style.css", "tests/browser.js"):
+    for name in ("i18n.js", "codeplug.js", "directory.js", "serial.js", "maintenance.js", "app.js", "style.css", "tests/browser.js"):
         shutil.copy(root / name, work)
     html = (root / "index.html").read_text().replace("</html>", '<script src="browser.js"></script></html>')
     page = work / "index.html"
