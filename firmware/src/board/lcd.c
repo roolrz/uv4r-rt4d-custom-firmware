@@ -238,17 +238,29 @@ void lcd_text(unsigned x, unsigned y, const char *text)
     }
 }
 
+unsigned lcd_text_width(const char *text)
+{
+    const uint8_t *bytes = (const uint8_t *)text;
+    unsigned width = 0;
+    while (*bytes) {
+        uint16_t code;
+        width += next_glyph(&bytes, &code);
+    }
+    return width;
+}
+
+void lcd_right_text(unsigned right_x, unsigned y, const char *text)
+{
+    unsigned width = lcd_text_width(text);
+    lcd_text(width < right_x ? right_x - width : 0, y, text);
+}
+
 void lcd_centered_text(unsigned y, unsigned height, const char *text)
 {
     if (height < TEXT_HEIGHT) {
         return;
     }
-    const uint8_t *bytes = (const uint8_t *)text;
-    unsigned width = 0;
-    while (*bytes && width <= WIDTH) {
-        uint16_t code;
-        width += next_glyph(&bytes, &code);
-    }
+    unsigned width = lcd_text_width(text);
     unsigned x = width < WIDTH ? (WIDTH - width) / 2u : 0;
     lcd_text(x, y + (height - TEXT_HEIGHT) / 2u, text);
 }

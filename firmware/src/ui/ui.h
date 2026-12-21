@@ -153,6 +153,7 @@ void line_step(Line *line, unsigned step);
 void line_slot(Line *line, unsigned slot);
 
 void draw_line(unsigned y, Line *line);
+void draw_header_bar(const char *title, unsigned page, unsigned pages);
 void draw_info(bool counters);
 typedef struct {
     const FmStatus *fm;
@@ -194,7 +195,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed);
 bool directory_scan(DmrDirectory *dir);
 bool select_directory_target(const DmrDirectory *dir, RadioView *view);
 void draw_fm_options(const RadioView *view, const FmEditor *editor);
-void draw_display_options(const DisplaySettings *display);
+void draw_display_options(const DisplaySettings *display, const char *notice);
 void draw_dmr_directory(const DmrDirectory *dir, const char *notice);
 void draw_dmr_options(const RadioView *view, const DmrEditor *editor);
 

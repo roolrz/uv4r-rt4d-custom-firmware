@@ -645,13 +645,13 @@ static void task_ui(void *argument)
                 draw_fm_options(view, &fm_editor);
                 break;
             case DMR_OPTIONS: draw_dmr_options(view, &dmr_editor); break;
-            case DISPLAY_OPTIONS: draw_display_options(&display); break;
+            case DISPLAY_OPTIONS: draw_display_options(&display, notice); break;
             case DMR_DIRECTORY: draw_dmr_directory(&workspace.directory, notice); break;
             case STORE_CHANNEL: draw_store_channel(entry, notice); break;
             case SMS: draw_sms(&sms); break;
             case TOOLS:
                 if (editing_user_power) {
-                    lcd_text(2, 0, TR(STR_GLOBAL_POWER));
+                    draw_header_bar(TR(STR_GLOBAL_POWER), 1u, 1u);
                     lcd_text(2, 16, fm_power_label(user_level));
                     lcd_text(2, 32, TR(STR_LINKED_CHANNELS));
                     lcd_text(2, 48, notice ? notice : TR(STR_OK_SAVE_BACK_UNDO));

@@ -7,6 +7,19 @@ void draw_line(unsigned y, Line *line)
     line->text[0] = '\0';
 }
 
+void draw_header_bar(const char *title, unsigned page, unsigned pages)
+{
+    lcd_text(2, 0, title);
+    if (pages > 1u) {
+        Line pager = {0};
+        line_number(&pager, page);
+        line_char(&pager, '/');
+        line_number(&pager, pages);
+        lcd_right_text(126, 0, pager.text);
+    }
+    lcd_rect(0, 15, 128, 1);
+}
+
 void draw_info(bool counters)
 {
     Line line = {0};
@@ -14,8 +27,7 @@ void draw_info(bool counters)
     Hf6853Stats stats = radio.hf_stats;
     Hf6853Phase phase = radio.hf_phase;
     BatteryStatus battery = device_read_battery();
-    lcd_text(2, 0, counters ? TR(STR_DIAGNOSTICS_2) :
-                             TR(STR_DIAGNOSTICS_1));
+    draw_header_bar(counters ? TR(STR_DIAGNOSTICS_2) : TR(STR_DIAGNOSTICS_1), 1u, 1u);
     if (counters) {
         line_text(&line, "RX ");
         line_number(&line, stats.valid_frames);
@@ -49,8 +61,8 @@ void draw_info(bool counters)
             line_text(&line, " --");
         }
         draw_line(16, &line);
-        lcd_text(2, 32, phase == HF6853_LISTEN ? "HF6853 READY" :
-                        phase == HF6853_POWER_OFF ? "HF6853 OFF" : "HF6853 STARTING");
+        lcd_text(2, 32, phase == HF6853_LISTEN ? TR(STR_HF_READY) :
+                        phase == HF6853_POWER_OFF ? TR(STR_HF_OFF) : TR(STR_HF_STARTING));
         line_text(&line, "BAT ");
         if (battery.valid) {
             line_number(&line, battery.mv);
@@ -64,7 +76,8 @@ void draw_info(bool counters)
 
 static void draw_list(const char *title, const char *const *items, unsigned count, unsigned cursor)
 {
-    lcd_text(2, 0, title);
+    unsigned pages = (count + LIST_ROWS - 1u) / LIST_ROWS;
+    draw_header_bar(title, cursor / LIST_ROWS + 1u, pages);
     unsigned start = (cursor / LIST_ROWS) * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < count; ++i) {
         unsigned y = 16u * (i + 1u);
@@ -102,15 +115,15 @@ void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
 
 void draw_store_channel(const char *entry, const char *notice)
 {
-    lcd_text(2, 0, TR(STR_SAVE_AS_CHANNEL));
-    lcd_frequency(4, 14, *entry ? entry : "----");
-    lcd_text(2, 34, TR(STR_ENTER_EMPTY_SLOT));
+    draw_header_bar(TR(STR_SAVE_AS_CHANNEL), 1u, 1u);
+    lcd_frequency(4, 16, *entry ? entry : "----");
+    lcd_text(2, 35, TR(STR_ENTER_EMPTY_SLOT));
     lcd_text(2, 49, notice ? notice : TR(STR_OK_SAVE_BACK_UNDO));
 }
 
 void draw_serial_console(bool ready, bool live)
 {
-    lcd_text(2, 0, TR(STR_SERIAL_CONSOLE));
+    draw_header_bar(TR(STR_SERIAL_CONSOLE), 1u, 1u);
     lcd_text(2, 16, ready ? "115200 8N1" : TR(STR_WAITING_FOR_RADIO));
     lcd_text(2, 32, live ? TR(STR_DMR_RX_ONLY) : TR(STR_TYPE_HELP));
     lcd_text(2, 49, TR(STR_BACK_TO_EXIT));
@@ -119,11 +132,11 @@ void draw_serial_console(bool ready, bool live)
 void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const char *notice)
 {
     ChannelList list = channel_list(view);
-    lcd_text(2, 0, notice ? notice : indexing ? TR(STR_READING_CHANNELS) :
-                        view->zone_active && *view->zone.name ? view->zone.name : TR(STR_CHANNELS));
+    draw_header_bar(notice ? notice : indexing ? TR(STR_READING_CHANNELS) :
+                    view->zone_active && *view->zone.name ? view->zone.name : TR(STR_CHANNELS), 1u, 1u);
     if (!list.count) {
         if (!indexing) {
-            lcd_text(2, 16, ui_flash_id() ? TR(STR_NO_USABLE_CHANNELS) : "No codeplug");
+            lcd_text(2, 16, ui_flash_id() ? TR(STR_NO_USABLE_CHANNELS) : TR(STR_NO_CODEPLUG));
         }
         return;
     }
@@ -138,7 +151,7 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
         draw_line(y, &line);
         if (read_channel(slot, &channel) == CHANNEL_READY) {
             if (index == cursor) {
-                lcd_text(103, 0, channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
+                lcd_right_text(126, 0, channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
             }
             lcd_text(34, y, *channel.name ? channel.name : TR(STR_UNNAMED));
         }
@@ -150,9 +163,11 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
 
 void draw_zones(unsigned cursor, const char *notice)
 {
-    lcd_text(2, 0, notice ? notice : TR(STR_ZONES));
+    unsigned count = indexed_zone_count() + 1u;
+    unsigned pages = (count + LIST_ROWS - 1u) / LIST_ROWS;
+    draw_header_bar(notice ? notice : TR(STR_ZONES), cursor / LIST_ROWS + 1u, pages);
     unsigned start = cursor / LIST_ROWS * LIST_ROWS;
-    for (unsigned i = 0; i < LIST_ROWS && start + i <= indexed_zone_count(); ++i) {
+    for (unsigned i = 0; i < LIST_ROWS && start + i < count; ++i) {
         unsigned index = start + i;
         unsigned y = 16u * (i + 1u);
         if (index == 0) {
@@ -176,7 +191,7 @@ void draw_details(RadioView *view)
     bool digital = view->mode == RADIO_MEMORY_DMR;
     uint32_t rx = digital ? view->channel.stock.rx_10hz : settings->frequency_10hz;
     uint32_t tx = digital ? view->channel.stock.tx_10hz : settings->tx_10hz;
-    lcd_text(2, 0, TR(STR_RADIO_INFO));
+    draw_header_bar(TR(STR_RADIO_INFO), 1u, 1u);
     line_text(&line, "RX ");
     line_frequency(&line, rx);
     draw_line(16, &line);
@@ -199,7 +214,7 @@ void draw_details(RadioView *view)
 void draw_cps(bool ready, bool writing, bool restart, const Cps *cps)
 {
     Line line = {0};
-    lcd_text(2, 0, writing ? TR(STR_PC_PROGRAMMING) : TR(STR_PC_BACKUP));
+    draw_header_bar(writing ? TR(STR_PC_PROGRAMMING) : TR(STR_PC_BACKUP), 1u, 1u);
     lcd_text(2, 16, "115200 8N1");
     lcd_text(2, 32, restart ? TR(STR_RESTART_RADIO) :
                      !ready ? TR(STR_STOPPING_RADIO) :

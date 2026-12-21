@@ -36,7 +36,6 @@ static const char *const names[] = {"OFF","MDC1200","APRS POS","APRS MSG","APRS 
 enum {
     LAST_RX = APRS_LISTEN+1, INBOX, EDIT_ID, EDIT_CALL, EDIT_POS, EDIT_TARGET, EDIT_TEXT, ITEMS
 };
-static const char *const fields[] = {"MDC ID","My call","DDMMmm DDDMMmm","To call","Message"};
 static struct {
     char value[APRS_TEXT+1];
     bool active, alpha, south, west;
@@ -134,7 +133,11 @@ static void edit_key(uint32_t key, const char **notice)
 
 static void draw_edit(const char *notice)
 {
-    lcd_text(2,0,notice ? notice : fields[cursor-EDIT_ID]);
+    const char *const titles[] = {
+        "MDC ID", TR(STR_MY_CALL), "DDMMmm DDDMMmm", TR(STR_TO_CALL), TR(STR_MESSAGE)
+    };
+    lcd_text(2,0,notice ? notice : titles[cursor-EDIT_ID]);
+    lcd_rect(0,15,128,1);
     unsigned n=strlen(editor.value);
     const char *text=editor.value+(n>32 ? n-32 : 0);
     char line[17]={0};
@@ -336,6 +339,7 @@ void draw_packets(const RadioView *view, const char *notice)
         return;
     }
     lcd_text(2,0,notice ? notice : "MDC / APRS");
+    lcd_rect(0,15,128,1);
     const char *const labels[] = {TR(STR_VOICE),"MDC1200",TR(STR_APRS_POSITION),
         TR(STR_APRS_MESSAGE),TR(STR_APRS_RX_ONLY),
         TR(STR_LAST_RX),TR(STR_LAST_MSG),"MDC ID",
@@ -353,7 +357,7 @@ void draw_packets(const RadioView *view, const char *notice)
             line_text(&l,"ID ");
             line_hex(&l,config.id>>8);
             line_hex(&l,config.id);
-        } else line_text(&l,"RX only");
+        } else line_text(&l,TR(STR_PACKET_RX_ONLY));
     } else if (cursor==LAST_RX || cursor==INBOX) describe(&l,report);
     else if (cursor==EDIT_TEXT) {
         for (unsigned i=0; i<16 && config.text[i]; ++i) line_char(&l,config.text[i]);

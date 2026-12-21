@@ -257,7 +257,7 @@ static void check_ui(void *argument)
     vTaskDelay(100);
     CHECK(power_ons == 1 && strcmp(lines[0], "A FM VFO") == 0 && font_attached);
     CHECK(strcmp(large_frequency, "145.50000") == 0);
-    CHECK(strstr(lines[35], "7") && strstr(lines[35], "6.25 KHZ"));
+    CHECK(strstr(lines[34], "7") && strstr(lines[34], "6.25 KHZ"));
     CHECK(strstr(status_line, "VFO SLOT=0 RX=145.50000 MHZ PAGE=HOME"));
     supply_voltage = true;
     vTaskDelay(9650);
@@ -270,6 +270,7 @@ static void check_ui(void *argument)
     CHECK(resume_writes == 1 && resume_record[3] == 3);
     CHECK(strcmp(lines[0], "B FM0006") == 0);
     CHECK(strcmp(channel_title, "上海BR4AD") == 0 && !*large_frequency);
+    CHECK(strstr(lines[32], "438.50000") && strstr(lines[32], "FM-W"));
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
@@ -395,7 +396,7 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     tap(KEY_DOWN);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "超低档不能保存") == 0);
+    CHECK(strstr(lines[0], "超低档不能保存"));
     tap(KEY_UP);
     tap(KEY_BACK);
     tap(KEY_BACK);
@@ -532,11 +533,11 @@ static void check_ui(void *argument)
     tap_front(FRONT_RED);
     CHECK(strstr(lines[0], "A DMR0004"));
     tap_front(FRONT_FOUR_DOTS);
-    CHECK(strcmp(lines[0], "菜单") == 0);
+    CHECK(strcmp(lines[0], "菜单1/3") == 0);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap_front(FRONT_FOUR_DOTS);
-    CHECK(strcmp(lines[0], "数字设置") == 0);
+    CHECK(strcmp(lines[0], "数字设置1/3") == 0);
     tap(KEY_MENU);
     tap(KEY_4);
     tap(KEY_6);
@@ -609,7 +610,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "工具") == 0);
+    CHECK(strcmp(lines[0], "工具1/3") == 0);
     tap(KEY_MENU);
     CHECK(led == BOARD_LED_OFF);
     tap(KEY_UP);
@@ -629,12 +630,12 @@ static void check_ui(void *argument)
     tap(KEY_HASH);
     CHECK(strcmp(lines[48], "井键重试") == 0 && flash_writes == 1);
     tap(KEY_BACK | KEY_HASH);
-    CHECK(strcmp(lines[0], "菜单") == 0 && flash_writes == 1);
+    CHECK(strcmp(lines[0], "菜单2/3") == 0 && flash_writes == 1);
     tap(KEY_MENU);
     CHECK(strcmp(lines[48], "井键重试") == 0);
     flash_locked = false;
     tap(KEY_HASH);
-    CHECK(strcmp(lines[48], "SAVED TO DRAFTS") == 0 && flash_writes == 3);
+    CHECK(strcmp(lines[48], "已存为草稿") == 0 && flash_writes == 3);
     CHECK(draft[0] == SMS_DRAFT && memcmp(draft + SMS_BODY_OFFSET, "TEST", 4) == 0);
     tap(KEY_BACK);
     tap(KEY_DOWN);
@@ -743,7 +744,7 @@ static void check_ui(void *argument)
     CHECK(!dmr_audio && radio_read_status().dmr.phase == DMR_IDLE);
     command("channel select 1024\r", "OK channel selected");
     command("exit\r", "OK bye");
-    CHECK(!cps_active && strcmp(lines[0], "工具") == 0);
+    CHECK(!cps_active && strcmp(lines[0], "工具3/3") == 0);
     tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(!strcmp(lines[0], "全局用户功率"));
@@ -891,7 +892,7 @@ static void check_ui(void *argument)
     vTaskDelay(40);
     CHECK(led == BOARD_LED_RX);
 
-    /* Display & Keys -> Language: live preview, BACK revert, MENU commit & persist. */
+    /* Display & Keys -> Language: wrap-around cycle, dedicated edit view, BACK revert, MENU commit & persist. */
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
@@ -900,19 +901,21 @@ static void check_ui(void *argument)
     tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "屏幕与按键") == 0);
+    CHECK(strcmp(lines[0], "屏幕与按键1/2") == 0);
     tap(KEY_UP);
+    CHECK(strcmp(lines[0], "屏幕与按键2/2") == 0 && strstr(lines[32], "语言") && strstr(lines[32], "自动"));
     tap(KEY_MENU);
-    tap(KEY_UP);
-    tap(KEY_UP);
-    CHECK(strcmp(lines[0], "OK save BACK undo") == 0);
+    /* KEY_DOWN wraps immediately from Auto -> English. */
+    tap(KEY_DOWN);
+    CHECK(strcmp(lines[0], "Language") == 0 && strcmp(channel_title, "< English >") == 0 &&
+          strcmp(lines[48], "OK save BACK undo") == 0);
     tap(KEY_BACK);
-    CHECK(strcmp(lines[0], "屏幕与按键") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_AUTO);
+    CHECK(strcmp(lines[0], "屏幕与按键2/2") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_AUTO);
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "Display and keys") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_EN);
+    CHECK(strcmp(lines[0], "Display & keys2/2") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_EN);
     semihost(4, "MDC1200 and APRS FIFO/PTT, radio, device and keypad scheduling under LCD load, DMR A/B, SWD, shell, CPS, i18n and SMS OK (mocked board)\n");
     semihost(0x20, (uint32_t[]){0x20026u, 0});
     radio_panic();
@@ -1252,7 +1255,7 @@ void lcd_present(void)
 }
 void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 {
-    static const unsigned starts[][2] = {{2, 53}, {70, 4}, {78, 4}};
+    static const unsigned starts[][2] = {{2, 53}, {71, 4}, {79, 4}};
     if (w != 1 || h != 1) {
         return;
     }
@@ -1266,19 +1269,40 @@ void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 }
 void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 {
-    CHECK(((x == 1 && w == 9) || (x == 63 && w == 7)) && y == 1 && h == 13);
+    CHECK(((x == 1 && w == 9) || (x == 62 && w == 7)) && y == 1 && h == 13);
 }
 void lcd_highlight(unsigned y) { CHECK(y < 64); }
 
+unsigned lcd_text_width(const char *label)
+{
+    unsigned w = 0;
+    for (const uint8_t *p = (const uint8_t *)label; *p;) {
+        if (*p >= 0x81u && p[1] >= 0x40u) {
+            w += 14u;
+            p += 2;
+        } else {
+            w += 7u;
+            ++p;
+        }
+    }
+    return w;
+}
+
 void lcd_text(unsigned x, unsigned y, const char *label)
 {
-    if (x == 63 && y == 0) {
+    if (x == 62 && y == 0) {
         CHECK(strlen(label) == 1 && strchr("HLU", label[0]));
         power_glyph = label[0];
         return;
     }
     CHECK(x < 128 && y < 64 && strlen(lines[y]) + strlen(label) < sizeof lines[y]);
     strcat(lines[y], label);
+}
+
+void lcd_right_text(unsigned right_x, unsigned y, const char *label)
+{
+    unsigned width = lcd_text_width(label);
+    lcd_text(width < right_x ? right_x - width : 0, y, label);
 }
 
 void lcd_frequency(unsigned x, unsigned y, const char *label)
@@ -1289,7 +1313,7 @@ void lcd_frequency(unsigned x, unsigned y, const char *label)
 
 void lcd_centered_text(unsigned y, unsigned height, const char *label)
 {
-    CHECK(y == 16 && height == 32 && strlen(label) < sizeof channel_title);
+    CHECK(y == 16 && (height == 16 || height == 32) && strlen(label) < sizeof channel_title);
     strcpy(channel_title, label);
 }
 

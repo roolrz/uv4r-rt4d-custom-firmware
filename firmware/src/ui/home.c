@@ -1,7 +1,7 @@
 #include "ui.h"
 
 enum {
-    POWER_X = 63, LOCK_ICON_X = 70, SCAN_ICON_X = 78, SIGNAL_X = 86,
+    POWER_X = 62, LOCK_ICON_X = 71, SCAN_ICON_X = 79, SIGNAL_X = 88,
     STATUS_ICON_X = 2, STATUS_LABEL_X = 13, STATUS_Y = 49
 };
 
@@ -62,8 +62,10 @@ static void draw_status(HomeStatus status)
     };
     if (labels[status].icon != ICON_NONE) {
         draw_icon(STATUS_ICON_X, 53, labels[status].icon);
+        lcd_text(STATUS_LABEL_X, STATUS_Y, TR(labels[status].text));
+    } else {
+        lcd_text(STATUS_ICON_X, STATUS_Y, TR(labels[status].text));
     }
-    lcd_text(STATUS_LABEL_X, STATUS_Y, TR(labels[status].text));
 }
 
 static HomeStatus dmr_home_status(const DmrProfile *profile, const DmrStatus *dmr)
@@ -108,22 +110,22 @@ static HomeStatus fm_home_status(const FmSettings *settings, const FmStatus *fm,
 
 static void draw_battery(BatteryStatus battery)
 {
-    lcd_rect(106, 3, 19, 1);
-    lcd_rect(106, 12, 19, 1);
-    lcd_rect(106, 4, 1, 8);
-    lcd_rect(124, 4, 1, 8);
-    lcd_rect(125, 6, 2, 4);
+    lcd_rect(108, 3, 18, 1);
+    lcd_rect(108, 12, 18, 1);
+    lcd_rect(108, 4, 1, 8);
+    lcd_rect(125, 4, 1, 8);
+    lcd_rect(126, 6, 2, 4);
     if (!battery.valid) {
-        lcd_rect(113, 7, 5, 1);
+        lcd_rect(114, 7, 5, 1);
         return;
     }
     if (!battery.tx_allowed) {
-        draw_icon(112, 4, ICON_WARNING);
+        draw_icon(113, 4, ICON_WARNING);
         return;
     }
     static const uint16_t levels[] = {6200, 6800, 7250, 7700};
     for (unsigned i = 0; i < 4 && battery.mv >= levels[i]; ++i) {
-        lcd_rect(108 + 4u * i, 5, 3, 6);
+        lcd_rect(110 + 4u * i, 5, 3, 6);
     }
 }
 
@@ -170,10 +172,10 @@ static void draw_header(const RadioView *view, const FmSettings *settings, const
     if (view->mode == RADIO_VFO) {
         lcd_text(6, 0, " FM VFO");
     } else {
-        lcd_text(6, 0, digital ? " DMR" : " FM");
+        lcd_text(digital ? 5 : 6, 0, digital ? " DMR" : " FM");
         Line slot = {0};
         line_slot(&slot, view->slot + 1u);
-        lcd_text(digital ? 34 : 30, 0, slot.text);
+        lcd_text(digital ? 33 : 28, 0, slot.text);
     }
     FmPower power = digital ? dmr_power(view) : settings->power;
     lcd_text(POWER_X, 0, power == FM_POWER_ULTRA_LOW ? "U" : power == FM_POWER_HIGH ? "H" : "L");
@@ -200,9 +202,36 @@ static void draw_frequency(const FmSettings *settings, const FmStatus *fm)
     line = (Line){0};
     line_text(&line, TR(STR_HOME_SQL_PREFIX));
     line_number(&line, settings->squelch);
-    line_text(&line, "  ");
+    draw_line(34, &line);
     line_step(&line, settings->step);
-    draw_line(35, &line);
+    lcd_right_text(126, 34, line.text);
+}
+
+static void draw_channel_summary(const RadioView *view, const FmSettings *settings, bool digital)
+{
+    lcd_centered_text(16, 16, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
+    uint32_t rx = digital ? view->channel.stock.rx_10hz : settings->frequency_10hz;
+    uint32_t tx = digital ? view->channel.stock.tx_10hz : settings->tx_10hz;
+    Line line = {0};
+    line_frequency(&line, rx);
+    if (tx && tx != rx) {
+        line_char(&line, tx > rx ? '+' : '-');
+    }
+    draw_line(32, &line);
+    if (digital) {
+        line_char(&line, 'T');
+        line_number(&line, view->channel.stock.time_slot);
+        line_text(&line, " C");
+        line_number(&line, view->channel.stock.color_code);
+    } else {
+        RadioTone tone = settings->rx_tone.kind ? settings->rx_tone : settings->tx_tone;
+        if (tone.kind) {
+            line_tone(&line, tone);
+        } else {
+            line_text(&line, settings->narrow ? "FM-N" : "FM-W");
+        }
+    }
+    lcd_right_text(126, 32, line.text);
 }
 
 static void draw_call(const DmrStatus *dmr)
@@ -227,7 +256,7 @@ void draw_home(const RadioView *view, const HomeViewState *state)
     } else if (vfo) {
         draw_frequency(settings, state->fm);
     } else {
-        lcd_centered_text(16, 32, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
+        draw_channel_summary(view, settings, digital);
     }
 
     lcd_rect(0, 48, 128, 1);

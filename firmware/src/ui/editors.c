@@ -144,8 +144,8 @@ static void draw_fm_value(Line *line, const FmSettings *settings, unsigned field
 
 static void draw_memory_power(const FmEditor *editor, bool digital)
 {
-    lcd_text(2, 0, editor->follow ? TR(STR_GLOBAL_POWER) :
-                    digital ? TR(STR_DMR_POWER) : TR(STR_CHANNEL_POWER));
+    draw_header_bar(editor->follow ? TR(STR_GLOBAL_POWER) :
+                    digital ? TR(STR_DMR_POWER) : TR(STR_CHANNEL_POWER), 1u, 1u);
     lcd_text(2, 16, fm_power_label((FmPower)editor->value));
     lcd_text(2, 32, editor->follow ? TR(STR_HASH_USE_FIXED) :
                                       TR(STR_HASH_USE_GLOBAL));
@@ -179,7 +179,7 @@ void draw_fm_options(const RadioView *view, const FmEditor *editor)
     Line line = {0};
     unsigned selected = editor->cursor;
     if (editor->editing) {
-        lcd_text(2, 0, fm_field_label(selected));
+        draw_header_bar(fm_field_label(selected), 1u, 1u);
         draw_fm_value(&line, settings, selected, editor);
         draw_line(16, &line);
         if (selected == FM_EDIT_TX_FREQ) {
@@ -194,19 +194,21 @@ void draw_fm_options(const RadioView *view, const FmEditor *editor)
         lcd_text(2, 48, editor->error ? editor->error : TR(STR_OK_SAVE_BACK_UNDO));
         return;
     }
-    lcd_text(2, 0, TR(STR_FM_SETTINGS));
     unsigned first = vfo ? 0u : 1u;
+    unsigned count = FM_EDIT_COUNT - first;
+    unsigned pages = (count + LIST_ROWS - 1u) / LIST_ROWS;
+    draw_header_bar(TR(STR_FM_SETTINGS), (selected - first) / LIST_ROWS + 1u, pages);
     unsigned start = first + ((selected - first) / LIST_ROWS) * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < FM_EDIT_COUNT; ++i) {
         unsigned field = start + i;
         unsigned y = 16u * (i + 1u);
-        if (field != FM_EDIT_POWER) {
-            line_text(&line, fm_field_label(field));
-            line_char(&line, ' ');
-        }
-        if (field == FM_EDIT_POWER && follows_user(view)) line_text(&line, TR(STR_GLOBAL_PREFIX));
+        const char *label = field == FM_EDIT_POWER && follows_user(view) ?
+                            TR(STR_GLOBAL_PREFIX) : fm_field_label(field);
+        lcd_text(2, y, label);
         draw_fm_value(&line, settings, field, editor);
-        draw_line(y, &line);
+        lcd_right_text(126, y, line.text);
+        line.length = 0;
+        line.text[0] = '\0';
         if (field == selected) {
             lcd_highlight(y);
         }
@@ -333,40 +335,54 @@ bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
     return true;
 }
 
-void draw_display_options(const DisplaySettings *display)
+static void format_display_value(Line *line, unsigned field, unsigned value)
+{
+    if (field == DISPLAY_LIGHT_TIME || field == DISPLAY_AUTOLOCK) {
+        if (value) {
+            line_number(line, stock_timeout_ms((uint8_t)value) / 1000u);
+            line_char(line, 's');
+        } else if (field == DISPLAY_LIGHT_TIME) {
+            line_text(line, TR(STR_ALWAYS_ON));
+        } else {
+            line_text(line, TR(STR_OFF));
+        }
+    } else if (field == DISPLAY_LANGUAGE) {
+        static const UiStr lang_names[UI_LANG_PREF_COUNT] = {
+            STR_LANG_AUTO, STR_LANG_ZH, STR_LANG_EN
+        };
+        line_text(line, TR(lang_names[value < UI_LANG_PREF_COUNT ? value : 0u]));
+    } else {
+        line_number(line, value);
+    }
+}
+
+void draw_display_options(const DisplaySettings *display, const char *notice)
 {
     const char *const labels[] = {
         TR(STR_BRIGHTNESS), TR(STR_LIGHT_TIME),
         TR(STR_CONTRAST), TR(STR_AUTO_LOCK), TR(STR_LANGUAGE)
     };
-    lcd_text(2, 0, display->editing ? TR(STR_OK_SAVE_BACK_UNDO) :
-                                     TR(STR_DISPLAY_AND_KEYS));
-    unsigned start = display->cursor / LIST_ROWS * LIST_ROWS;
     Line line = {0};
+    if (display->editing) {
+        draw_header_bar(labels[display->cursor], 1u, 1u);
+        line_text(&line, "< ");
+        format_display_value(&line, display->cursor, display->value);
+        line_text(&line, " >");
+        lcd_centered_text(16, 16, line.text);
+        lcd_text(2, 48, TR(STR_OK_SAVE_BACK_UNDO));
+        return;
+    }
+    unsigned pages = (DISPLAY_COUNT + LIST_ROWS - 1u) / LIST_ROWS;
+    draw_header_bar(notice ? notice : TR(STR_DISPLAY_AND_KEYS), display->cursor / LIST_ROWS + 1u, pages);
+    unsigned start = display->cursor / LIST_ROWS * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < DISPLAY_COUNT; ++i) {
         unsigned field = start + i;
-        unsigned value = display->editing && field == display->cursor ? display->value : display->values[field];
-        line_text(&line, labels[field]);
-        line_char(&line, ' ');
-        if (field == DISPLAY_LIGHT_TIME || field == DISPLAY_AUTOLOCK) {
-            if (value) {
-                line_number(&line, stock_timeout_ms((uint8_t)value) / 1000u);
-                line_char(&line, 's');
-            } else if (field == DISPLAY_LIGHT_TIME) {
-                line_text(&line, TR(STR_ALWAYS_ON));
-            } else {
-                line_text(&line, TR(STR_OFF));
-            }
-        } else if (field == DISPLAY_LANGUAGE) {
-            static const UiStr lang_names[UI_LANG_PREF_COUNT] = {
-                STR_LANG_AUTO, STR_LANG_ZH, STR_LANG_EN
-            };
-            line_text(&line, TR(lang_names[value < UI_LANG_PREF_COUNT ? value : 0u]));
-        } else {
-            line_number(&line, value);
-        }
         unsigned y = 16u * (i + 1u);
-        draw_line(y, &line);
+        lcd_text(2, y, labels[field]);
+        format_display_value(&line, field, display->values[field]);
+        lcd_right_text(126, y, line.text);
+        line.length = 0;
+        line.text[0] = '\0';
         if (field == display->cursor) {
             lcd_highlight(y);
         }
@@ -402,16 +418,19 @@ bool handle_display_options(DisplaySettings *display, uint32_t pressed)
         display->editing = false;
     } else if (move) {
         static const unsigned choices[DISPLAY_COUNT] = {5, 64, 51, 64, UI_LANG_PREF_COUNT};
-        unsigned max = choices[field] - 1u;
-        if ((pressed & KEY_UP) && display->value < max) {
-            ++display->value;
-        } else if ((pressed & KEY_DOWN) && display->value) {
-            --display->value;
-        }
-        if (field == DISPLAY_CONTRAST) {
-            lcd_set_contrast((uint8_t)display->value);
-        } else if (field == DISPLAY_LANGUAGE) {
+        unsigned count = choices[field];
+        if (field == DISPLAY_LANGUAGE) {
+            display->value = (display->value + (pressed & KEY_UP ? 1u : count - 1u)) % count;
             ui_i18n_set_pref((UiLangPref)display->value);
+        } else {
+            if ((pressed & KEY_UP) && display->value < count - 1u) {
+                ++display->value;
+            } else if ((pressed & KEY_DOWN) && display->value) {
+                --display->value;
+            }
+            if (field == DISPLAY_CONTRAST) {
+                lcd_set_contrast((uint8_t)display->value);
+            }
         }
     }
     return true;
@@ -461,8 +480,9 @@ static unsigned directory_row_index(const DmrDirectory *dir, unsigned row)
 void draw_dmr_directory(const DmrDirectory *dir, const char *notice)
 {
     unsigned limit = dir->calls ? DMR_LOG_COUNT : DMR_CONTACT_COUNT;
-    lcd_text(2, 0, notice ? notice : dir->calls ? TR(STR_CALL_HISTORY) :
-                                                 TR(STR_CONTACTS));
+    unsigned pages = dir->count ? (dir->count + LIST_ROWS - 1u) / LIST_ROWS : 1u;
+    draw_header_bar(notice ? notice : dir->calls ? TR(STR_CALL_HISTORY) : TR(STR_CONTACTS),
+                    dir->cursor / LIST_ROWS + 1u, pages);
     if (!dir->count) {
         lcd_text(2, 16, dir->scanned < limit ? TR(STR_READING) : TR(STR_NO_RECORDS));
         return;
@@ -522,55 +542,61 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
     dmr_id_text(target, profile->contact_id);
     if (editor->editing) {
         if (editor->cursor == DMR_EDIT_TARGET) {
-            lcd_text(2, 0, TR(STR_TEMPORARY_TARGET));
-            lcd_frequency(4, 14, editor->count ? editor->entry : target);
-            lcd_text(2, 34, editor->value ? TR(STR_GROUP_USE_ARROWS) :
+            draw_header_bar(TR(STR_TEMPORARY_TARGET), 1u, 1u);
+            lcd_frequency(4, 16, editor->count ? editor->entry : target);
+            lcd_text(2, 35, editor->value ? TR(STR_GROUP_USE_ARROWS) :
                                           TR(STR_PRIVATE_USE_ARROWS));
         } else if (editor->cursor == DMR_EDIT_POWER) {
             draw_memory_power(editor, true);
             return;
         } else {
-            lcd_text(2, 0, editor->cursor == DMR_EDIT_SLOT ? TR(STR_TIME_SLOT) :
-                                                           TR(STR_COLOR_CODE));
+            draw_header_bar(editor->cursor == DMR_EDIT_SLOT ? TR(STR_TIME_SLOT) :
+                                                              TR(STR_COLOR_CODE), 1u, 1u);
             line_number(&line, editor->value);
             draw_line(16, &line);
         }
         lcd_text(2, 49, editor->error ? editor->error : TR(STR_OK_SAVE_BACK_UNDO));
         return;
     }
-    lcd_text(2, 0, TR(STR_DMR_SETTINGS));
+    unsigned pages = (DMR_EDIT_COUNT + LIST_ROWS - 1u) / LIST_ROWS;
+    draw_header_bar(TR(STR_DMR_SETTINGS), editor->cursor / LIST_ROWS + 1u, pages);
     unsigned start = editor->cursor / LIST_ROWS * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < DMR_EDIT_COUNT; ++i) {
         unsigned field = start + i;
         unsigned y = 16u * (i + 1u);
         switch (field) {
         case DMR_EDIT_TARGET:
-            line_text(&line, TR(STR_TARGET_PREFIX));
-            line_text(&line, target);
+            lcd_text(2, y, TR(STR_TARGET_PREFIX));
+            lcd_right_text(126, y, target);
             break;
         case DMR_EDIT_SLOT:
-            line_text(&line, TR(STR_TIME_SLOT_PREFIX));
+            lcd_text(2, y, TR(STR_TIME_SLOT));
             line_number(&line, profile->channel.time_slot);
+            lcd_right_text(126, y, line.text);
             break;
         case DMR_EDIT_COLOR:
-            line_text(&line, TR(STR_COLOR_CODE_PREFIX));
+            lcd_text(2, y, TR(STR_COLOR_CODE));
             line_number(&line, profile->channel.color_code);
+            lcd_right_text(126, y, line.text);
             break;
         case DMR_EDIT_CONTACTS:
-            line_text(&line, TR(STR_CONTACTS));
+            lcd_text(2, y, TR(STR_CONTACTS));
+            lcd_right_text(126, y, ">");
             break;
         case DMR_EDIT_CALLS:
-            line_text(&line, TR(STR_CALL_HISTORY));
+            lcd_text(2, y, TR(STR_CALL_HISTORY));
+            lcd_right_text(126, y, ">");
             break;
         case DMR_EDIT_PRESET:
-            line_text(&line, TR(STR_RELOAD_CHANNEL));
+            lcd_text(2, y, TR(STR_RELOAD_CHANNEL));
             break;
         case DMR_EDIT_POWER:
-            if (follows_user(view)) line_text(&line, TR(STR_GLOBAL_PREFIX));
-            line_text(&line, fm_power_label(dmr_power(view)));
+            lcd_text(2, y, follows_user(view) ? TR(STR_GLOBAL_PREFIX) : TR(STR_POWER));
+            lcd_right_text(126, y, fm_power_label(dmr_power(view)));
             break;
         }
-        draw_line(y, &line);
+        line.length = 0;
+        line.text[0] = '\0';
         if (field == editor->cursor) {
             lcd_highlight(y);
         }

@@ -15,14 +15,14 @@ bool messages_pending(void)
 void load_sms_view(SmsView *view)
 {
     if (sms_count(&sms_store, view->folder, &view->count) != SMS_OK) {
-        view->notice = "FLASH READ ERROR";
+        view->notice = TR(STR_SMS_FLASH_READ_ERR);
         view->count = 0;
     }
     if (view->slot >= view->count) {
         view->slot = view->count ? view->count - 1u : 0;
     }
     if (view->count && sms_read(&sms_store, view->folder, view->slot, view->record) != SMS_OK) {
-        view->notice = "FLASH READ ERROR";
+        view->notice = TR(STR_SMS_FLASH_READ_ERR);
         view->count = 0;
     }
 }
@@ -35,7 +35,7 @@ bool handle_sms_key(SmsView *view, uint32_t pressed)
             return !sms_store.preset_pending;
         } else if (pressed & KEY_MENU) {
             view->notice = sms_delete_preset(&sms_store, view->slot) == SMS_OK ?
-                           "PRESET DELETED" : "FLASH WRITE ERROR";
+                           TR(STR_SMS_PRESET_DELETED) : TR(STR_SMS_FLASH_WRITE_ERR);
             view->confirm_delete = false;
             if (!sms_store.preset_pending) {
                 load_sms_view(view);
@@ -49,7 +49,7 @@ bool handle_sms_key(SmsView *view, uint32_t pressed)
         }
         if (pressed & KEY_HASH) {
             view->notice = sms_save_draft(&sms_store, view->record) == SMS_OK ?
-                           "SAVED TO DRAFTS" : "FLASH WRITE ERROR";
+                           TR(STR_SMS_SAVED_DRAFT) : TR(STR_SMS_FLASH_WRITE_ERR);
         }
         return true;
     }
@@ -68,7 +68,7 @@ bool handle_sms_key(SmsView *view, uint32_t pressed)
         view->body_row = 0;
         view->notice = NULL;
         if (sms_read(&sms_store, view->folder, view->slot, view->record) != SMS_OK) {
-            view->notice = "FLASH READ ERROR";
+            view->notice = TR(STR_SMS_FLASH_READ_ERR);
             view->count = 0;
         }
     } else if (view->count && (pressed & (KEY_SIDE1 | KEY_SIDE2))) {
@@ -84,8 +84,8 @@ bool handle_sms_key(SmsView *view, uint32_t pressed)
             view->confirm_delete = true;
         } else if (pressed & KEY_HASH) {
             SmsResult result = sms_save_draft(&sms_store, view->record);
-            view->notice = result == SMS_OK ? "SAVED TO DRAFTS" :
-                           result == SMS_FULL ? "DRAFTS FULL" : "FLASH WRITE ERROR";
+            view->notice = result == SMS_OK ? TR(STR_SMS_SAVED_DRAFT) :
+                           result == SMS_FULL ? TR(STR_SMS_DRAFTS_FULL) : TR(STR_SMS_FLASH_WRITE_ERR);
         }
     }
     return true;
@@ -106,6 +106,7 @@ void draw_sms(SmsView *view)
         line_number(&line, view->count);
     }
     draw_line(0, &line);
+    lcd_rect(0, 15, 128, 1);
 
     const uint8_t *body = view->record + SMS_BODY_OFFSET;
     unsigned skip = view->body_row;

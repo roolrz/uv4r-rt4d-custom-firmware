@@ -129,5 +129,11 @@ int main(void)
     assert(panel[3][9] == 0x3f && panel[3][107] == 0x3f);
     assert(panel[4][9] == 0xc0 && panel[4][107] == 0xc0);
     assert(panel[2][9] == 0 && panel[5][107] == 0);
-    puts("Stock LCD bit order, GBK clipping and native ASCII/GBK channel titles OK");
+    assert(lcd_text_width("ABC") == 21u);
+    assert(lcd_text_width("M\xd6\xd0") == 21u);
+    lcd_begin();
+    lcd_right_text(126, 0, "M");
+    lcd_present();
+    assert(panel[0][119] == 0xa0 && panel[1][119] == 0x04);
+    puts("Stock LCD bit order, GBK clipping, width measurement and native ASCII/GBK channel titles OK");
 }
