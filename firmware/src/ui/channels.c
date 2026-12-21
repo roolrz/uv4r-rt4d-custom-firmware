@@ -490,6 +490,8 @@ RadioView *restore_selection(RadioView sides[2])
     ResumeIo io = {read_stock, program_resume, erase_resume};
     const Selection *saved = resume_open(&resume_log,io) ? &resume_log.saved : NULL;
     last_selection.active = saved ? saved->active : stock_state[1];
+    last_selection.lang = saved ? saved->lang : UI_LANG_PREF_AUTO;
+    ui_i18n_set_pref((UiLangPref)last_selection.lang);
     for (unsigned i=0; i<2; ++i) {
         load_working_side(&sides[i],i,saved);
         capture_side(&last_selection,&sides[i]);
@@ -502,6 +504,7 @@ bool remember_selection(const RadioView *view)
     if (view->memory_scan || view->vfo.scan) return true;
     Selection next = last_selection;
     next.active = view->side;
+    next.lang = (uint8_t)ui_i18n_pref();
     capture_side(&next,view);
     if (selection_equal(&next,&last_selection)) return true;
     if (!device_read_battery().tx_allowed) return true; /* Defer until supply recovers. */
@@ -597,8 +600,8 @@ void cycle_power(RadioView *view)
 
 static const char *append_power(unsigned slot, bool follow, FmPower level)
 {
-    if (!power_writable || level >= FM_POWER_COUNT) return LABEL("功率区受保护", "Power locked");
-    if (powers.next >= POWER_SIZE) return LABEL("请用CPS整理", "Compact via CPS");
+    if (!power_writable || level >= FM_POWER_COUNT) return TR(STR_POWER_LOCKED);
+    if (powers.next >= POWER_SIZE) return TR(STR_COMPACT_VIA_CPS);
     uint32_t address = POWER_ADDRESS + powers.next;
     uint8_t entry[4], verify[4];
     power_entry(entry, slot, follow, level);
@@ -607,7 +610,7 @@ static const char *append_power(unsigned slot, bool follow, FmPower level)
         !board_flash_program_page(flash_id, address, entry, 4) ||
         !read_stock(address, verify, 4) || memcmp(entry, verify, 4)) {
         power_writable = false;
-        return LABEL("保存失败", "Save failed");
+        return TR(STR_SAVE_FAILED);
     }
     powers.next += 4;
     return NULL;
@@ -628,7 +631,7 @@ const char *save_user_power(RadioView *view, FmPower level)
 const char *save_power(RadioView *view, bool follow, FmPower level)
 {
     if (view->mode == RADIO_VFO || view->slot >= STOCK_CHANNEL_COUNT)
-        return LABEL("请选择信道", "Select channel");
+        return TR(STR_SELECT_CHANNEL);
     const char *error = append_power(view->slot, follow, level);
     if (error) return error;
     view->memory_scan = false;

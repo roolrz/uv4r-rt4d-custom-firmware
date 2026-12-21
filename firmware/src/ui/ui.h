@@ -4,14 +4,12 @@
 #include "app_tasks.h"
 #include "console.h"
 #include "cps.h"
+#include "i18n.h"
 #include "lcd.h"
 #include "sms.h"
 
 /* Private types and functions shared by the UI task modules. */
 enum { MENU_COUNT = 7, TOOL_COUNT = 9, LIST_ROWS = 3 };
-
-extern bool chinese_ui;
-#define LABEL(zh, en) (chinese_ui ? (zh) : (en))
 
 typedef enum { RADIO_VFO, RADIO_MEMORY_FM, RADIO_MEMORY_DMR } RadioMode;
 typedef enum {
@@ -63,7 +61,7 @@ typedef struct {
     const char *error;
 } FmEditor;
 
-enum { DISPLAY_BRIGHTNESS, DISPLAY_LIGHT_TIME, DISPLAY_CONTRAST, DISPLAY_AUTOLOCK, DISPLAY_COUNT };
+enum { DISPLAY_BRIGHTNESS, DISPLAY_LIGHT_TIME, DISPLAY_CONTRAST, DISPLAY_AUTOLOCK, DISPLAY_LANGUAGE, DISPLAY_COUNT };
 
 typedef struct {
     unsigned values[DISPLAY_COUNT];

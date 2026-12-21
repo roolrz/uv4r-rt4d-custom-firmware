@@ -5,12 +5,13 @@
 
 /* Two empty sectors in the stock image, between call logs and SMS conversion. */
 enum { RESUME_BASE = 0x14a000, RESUME_END = RESUME_BASE + 2 * NOR_SECTOR_SIZE,
-       RESUME_BYTES = 16, ALL_CHANNELS = 0xff };
+       RESUME_BYTES = 16, ALL_CHANNELS = 0xff, RESUME_LANG_MAX = 2 };
 typedef struct {
     uint16_t slot[2]; /* zero based, UINT16_MAX if VFO has no cached channel */
     uint8_t zone[2];
     bool vfo[2];
     uint8_t active;
+    uint8_t lang; /* 0 = Auto, 1 = zh, 2 = en */
 } Selection;
 
 typedef struct {

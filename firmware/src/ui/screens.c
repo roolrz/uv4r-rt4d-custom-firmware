@@ -14,8 +14,8 @@ void draw_info(bool counters)
     Hf6853Stats stats = radio.hf_stats;
     Hf6853Phase phase = radio.hf_phase;
     BatteryStatus battery = device_read_battery();
-    lcd_text(2, 0, counters ? LABEL("诊断 2/2", "DIAGNOSTICS 2/2") :
-                             LABEL("诊断 1/2", "DIAGNOSTICS 1/2"));
+    lcd_text(2, 0, counters ? TR(STR_DIAGNOSTICS_2) :
+                             TR(STR_DIAGNOSTICS_1));
     if (counters) {
         line_text(&line, "RX ");
         line_number(&line, stats.valid_frames);
@@ -78,52 +78,52 @@ static void draw_list(const char *title, const char *const *items, unsigned coun
 void draw_menu(unsigned cursor, RadioMode mode)
 {
     const char *const items[] = {
-        LABEL("信道列表", "Channels"), LABEL("收发信息", "Radio info"),
-        mode == RADIO_MEMORY_DMR ? LABEL("数字设置", "DMR settings") : LABEL("模拟设置", "FM settings"),
-        LABEL("短消息", "Messages"), LABEL("区域", "Zones"), LABEL("工具", "Tools"), "MDC / APRS"
+        TR(STR_CHANNELS), TR(STR_RADIO_INFO),
+        mode == RADIO_MEMORY_DMR ? TR(STR_DMR_SETTINGS) : TR(STR_FM_SETTINGS),
+        TR(STR_MESSAGES), TR(STR_ZONES), TR(STR_TOOLS), "MDC / APRS"
     };
-    draw_list(LABEL("菜单", "Menu"), items, MENU_COUNT, cursor);
+    draw_list(TR(STR_MENU), items, MENU_COUNT, cursor);
 }
 
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
 {
     const char *const items[] = {
-        led_enabled ? LABEL("指示灯 开", "LED On") : LABEL("指示灯 关", "LED Off"),
-        LABEL("保存频率", "Save VFO"),
-        LABEL("保存为新信道", "Save as channel"),
-        LABEL("屏幕与按键", "Display and keys"),
-        LABEL("诊断", "Diagnostics"), LABEL("全局用户功率", "Global power"),
-        LABEL("串口调试", "Serial console"),
-        LABEL("电脑写频", "PC programming"),
-        LABEL("电脑备份", "PC backup")
+        led_enabled ? TR(STR_LED_ON) : TR(STR_LED_OFF),
+        TR(STR_SAVE_VFO),
+        TR(STR_SAVE_AS_CHANNEL),
+        TR(STR_DISPLAY_AND_KEYS),
+        TR(STR_DIAGNOSTICS), TR(STR_GLOBAL_POWER),
+        TR(STR_SERIAL_CONSOLE),
+        TR(STR_PC_PROGRAMMING),
+        TR(STR_PC_BACKUP)
     };
-    draw_list(notice ? notice : LABEL("工具", "Tools"), items, TOOL_COUNT, cursor);
+    draw_list(notice ? notice : TR(STR_TOOLS), items, TOOL_COUNT, cursor);
 }
 
 void draw_store_channel(const char *entry, const char *notice)
 {
-    lcd_text(2, 0, LABEL("保存为新信道", "Save as channel"));
+    lcd_text(2, 0, TR(STR_SAVE_AS_CHANNEL));
     lcd_frequency(4, 14, *entry ? entry : "----");
-    lcd_text(2, 34, LABEL("输入空槽号", "Enter empty slot"));
-    lcd_text(2, 49, notice ? notice : LABEL("确认保存 返回取消", "OK save BACK undo"));
+    lcd_text(2, 34, TR(STR_ENTER_EMPTY_SLOT));
+    lcd_text(2, 49, notice ? notice : TR(STR_OK_SAVE_BACK_UNDO));
 }
 
 void draw_serial_console(bool ready, bool live)
 {
-    lcd_text(2, 0, LABEL("串口调试", "Serial console"));
-    lcd_text(2, 16, ready ? "115200 8N1" : LABEL("等待射频停止", "Waiting for radio"));
-    lcd_text(2, 32, live ? LABEL("数字接收中", "DMR RX only") : LABEL("输入 help", "Type help"));
-    lcd_text(2, 49, LABEL("返回键退出", "BACK to exit"));
+    lcd_text(2, 0, TR(STR_SERIAL_CONSOLE));
+    lcd_text(2, 16, ready ? "115200 8N1" : TR(STR_WAITING_FOR_RADIO));
+    lcd_text(2, 32, live ? TR(STR_DMR_RX_ONLY) : TR(STR_TYPE_HELP));
+    lcd_text(2, 49, TR(STR_BACK_TO_EXIT));
 }
 
 void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const char *notice)
 {
     ChannelList list = channel_list(view);
-    lcd_text(2, 0, notice ? notice : indexing ? LABEL("读取信道", "Reading channels") :
-                        view->zone_active && *view->zone.name ? view->zone.name : LABEL("信道列表", "Channels"));
+    lcd_text(2, 0, notice ? notice : indexing ? TR(STR_READING_CHANNELS) :
+                        view->zone_active && *view->zone.name ? view->zone.name : TR(STR_CHANNELS));
     if (!list.count) {
         if (!indexing) {
-            lcd_text(2, 16, ui_flash_id() ? LABEL("无可用信道", "No usable channels") : "No codeplug");
+            lcd_text(2, 16, ui_flash_id() ? TR(STR_NO_USABLE_CHANNELS) : "No codeplug");
         }
         return;
     }
@@ -140,7 +140,7 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
             if (index == cursor) {
                 lcd_text(103, 0, channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
             }
-            lcd_text(34, y, *channel.name ? channel.name : LABEL("未命名", "Unnamed"));
+            lcd_text(34, y, *channel.name ? channel.name : TR(STR_UNNAMED));
         }
         if (index == cursor) {
             lcd_highlight(y);
@@ -150,17 +150,17 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
 
 void draw_zones(unsigned cursor, const char *notice)
 {
-    lcd_text(2, 0, notice ? notice : LABEL("区域", "Zones"));
+    lcd_text(2, 0, notice ? notice : TR(STR_ZONES));
     unsigned start = cursor / LIST_ROWS * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i <= indexed_zone_count(); ++i) {
         unsigned index = start + i;
         unsigned y = 16u * (i + 1u);
         if (index == 0) {
-            lcd_text(4, y, LABEL("全部信道", "All channels"));
+            lcd_text(4, y, TR(STR_ALL_CHANNELS));
         } else {
             const char *name = indexed_zone_name(index - 1u);
             if (name) {
-                lcd_text(4, y, *name ? name : LABEL("未命名区域", "Unnamed zone"));
+                lcd_text(4, y, *name ? name : TR(STR_UNNAMED_ZONE));
             }
         }
         if (index == cursor) {
@@ -176,7 +176,7 @@ void draw_details(RadioView *view)
     bool digital = view->mode == RADIO_MEMORY_DMR;
     uint32_t rx = digital ? view->channel.stock.rx_10hz : settings->frequency_10hz;
     uint32_t tx = digital ? view->channel.stock.tx_10hz : settings->tx_10hz;
-    lcd_text(2, 0, LABEL("收发信息", "Radio info"));
+    lcd_text(2, 0, TR(STR_RADIO_INFO));
     line_text(&line, "RX ");
     line_frequency(&line, rx);
     draw_line(16, &line);
@@ -199,11 +199,11 @@ void draw_details(RadioView *view)
 void draw_cps(bool ready, bool writing, bool restart, const Cps *cps)
 {
     Line line = {0};
-    lcd_text(2, 0, writing ? LABEL("电脑写频", "PC programming") : LABEL("电脑备份", "PC backup"));
+    lcd_text(2, 0, writing ? TR(STR_PC_PROGRAMMING) : TR(STR_PC_BACKUP));
     lcd_text(2, 16, "115200 8N1");
-    lcd_text(2, 32, restart ? LABEL("请重启电台", "Restart radio") :
-                     !ready ? LABEL("停止收发中", "Stopping radio") :
-                     cps->connected ? LABEL("已连接", "Connected") : LABEL("等待连接", "Ready"));
+    lcd_text(2, 32, restart ? TR(STR_RESTART_RADIO) :
+                     !ready ? TR(STR_STOPPING_RADIO) :
+                     cps->connected ? TR(STR_CONNECTED) : TR(STR_READY));
     line_text(&line, writing ? "WRITE " : "RX ");
     line_number(&line, writing ? cps->sectors_written : cps->blocks_read);
     line_text(&line, " ERR ");

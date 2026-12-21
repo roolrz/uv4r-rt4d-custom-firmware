@@ -25,7 +25,7 @@ PACKET_SOURCES := src/radio/mdc1200.c src/radio/aprs.c
 RADIO_SOURCES := $(PACKET_SOURCES) src/radio/packet_radio.c src/radio/hf6853.c src/radio/dmr.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
 SERVICE_SOURCES := src/service/cps.c src/service/console.c
 STORAGE_SOURCES := src/storage/resume.c src/storage/power_store.c src/storage/packet_store.c src/storage/codeplug.c src/storage/sms.c src/storage/vfo_store.c
-UI_SOURCES := src/ui/task_ui.c src/ui/channels.c src/ui/editors.c src/ui/format.c \
+UI_SOURCES := src/ui/task_ui.c src/ui/i18n.c src/ui/channels.c src/ui/editors.c src/ui/format.c \
 	src/ui/packet_ui.c src/ui/home.c src/ui/messages.c src/ui/panel_input.c src/ui/screens.c src/ui/service.c
 SOURCES := $(BOARD_SOURCES) $(APP_SOURCES) $(RADIO_SOURCES) $(SERVICE_SOURCES) $(STORAGE_SOURCES) $(UI_SOURCES)
 LINKER := src/board/application.ld
@@ -106,7 +106,8 @@ $(BUILD)/test-packet: tests/host/packet.c src/storage/codeplug.c src/storage/pow
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) $(filter %.c,$^) -o $@
 
-test: $(BUILD)/test-resume $(BUILD)/test-packet $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms $(BUILD)/test-lcd $(BUILD)/test-keypad
+test: $(BUILD)/test-i18n $(BUILD)/test-resume $(BUILD)/test-packet $(BUILD)/test-hf6853 $(BUILD)/test-fm $(BUILD)/test-cps $(BUILD)/test-sms $(BUILD)/test-lcd $(BUILD)/test-keypad
+	$(BUILD)/test-i18n
 	$(BUILD)/test-resume
 	$(BUILD)/test-packet
 	$(BUILD)/test-hf6853
@@ -116,6 +117,10 @@ test: $(BUILD)/test-resume $(BUILD)/test-packet $(BUILD)/test-hf6853 $(BUILD)/te
 	$(BUILD)/test-lcd
 	$(BUILD)/test-keypad
 	python3 -B -m unittest discover -s tests/host -p test_ptt.py
+
+$(BUILD)/test-i18n: tests/host/i18n.c src/ui/i18n.c src/ui/i18n.h src/ui/locales/en.inc src/ui/locales/zh.inc Makefile
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 $(WARN) $(LOCAL_INCLUDES) tests/host/i18n.c src/ui/i18n.c -o $@
 
 $(BUILD)/test-resume: tests/host/resume.c src/storage/resume.c src/storage/resume.h src/storage/codeplug.c src/storage/codeplug.h src/board/spi_nor.h src/service/crc16.h Makefile
 	@mkdir -p $(@D)
@@ -161,6 +166,6 @@ clean:
 	rm -rf "$(OBJECT_DIR)"
 	rm -f "$(BUILD)/dmuv4r-dev.elf" "$(BUILD)/dmuv4r-dev.map" "$(BUILD)/dmuv4r-dev.hex" \
 		"$(BUILD)/dmuv4r-dev-app.bin" "$(BUILD)/test-hf6853" "$(BUILD)/test-fm" "$(BUILD)/test-cps" "$(BUILD)/test-sms" \
-		"$(BUILD)/test-resume" "$(BUILD)/test-packet" "$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf" "$(PACKAGE)"
+		"$(BUILD)/test-resume" "$(BUILD)/test-i18n" "$(BUILD)/test-packet" "$(BUILD)/test-lcd" "$(BUILD)/test-keypad" "$(BUILD)/qemu-smoke.elf" "$(BUILD)/qemu-ui.elf" "$(PACKAGE)"
 
 -include $(OBJECTS:.o=.d)

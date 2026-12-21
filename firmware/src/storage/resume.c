@@ -12,7 +12,7 @@ static bool blank(const uint8_t *data, unsigned size)
 
 bool selection_equal(const Selection *a, const Selection *b)
 {
-    if (a->active != b->active) return false;
+    if (a->active != b->active || a->lang != b->lang) return false;
     for (unsigned i=0; i<2; ++i)
         if (a->slot[i]!=b->slot[i] || a->zone[i]!=b->zone[i] || a->vfo[i]!=b->vfo[i]) return false;
     return true;
@@ -20,7 +20,7 @@ bool selection_equal(const Selection *a, const Selection *b)
 
 static bool valid(const Selection *s)
 {
-    if (s->active > 1) return false;
+    if (s->active > 1 || s->lang > RESUME_LANG_MAX) return false;
     for (unsigned i=0; i<2; ++i) {
         if (s->slot[i] >= STOCK_CHANNEL_COUNT && !(s->vfo[i] && s->slot[i] == UINT16_MAX)) return false;
         if (s->zone[i] != ALL_CHANNELS && s->zone[i] >= STOCK_ZONE_COUNT) return false;
@@ -28,11 +28,11 @@ static bool valid(const Selection *s)
     return true;
 }
 
-/* CH1, flags, LE sequence, two slots, two zones, CRC-16/X.25. */
+/* CH1, flags (bits 0..2 active/vfo, bits 3..4 lang pref), LE sequence, two slots, two zones, CRC-16/X.25. */
 static void encode(uint8_t *p, const Selection *s, uint32_t sequence)
 {
     memcpy(p, "CH1", 3);
-    p[3] = s->active | (s->vfo[0] << 1) | (s->vfo[1] << 2);
+    p[3] = s->active | (s->vfo[0] << 1) | (s->vfo[1] << 2) | ((s->lang & 3u) << 3);
     for (unsigned i=0; i<4; ++i) p[4+i] = sequence >> (8*i);
     for (unsigned i=0; i<2; ++i) {
         p[8+2*i] = s->slot[i];
@@ -46,8 +46,9 @@ static void encode(uint8_t *p, const Selection *s, uint32_t sequence)
 
 static bool decode(const uint8_t *p, Selection *s)
 {
-    if (p[3] > 7 || stock_le16(p+14) != packet_crc(p,14,0xffff)) return false;
+    if ((p[3] & ~0x1fu) != 0 || stock_le16(p+14) != packet_crc(p,14,0xffff)) return false;
     s->active = p[3] & 1;
+    s->lang = (p[3] >> 3) & 3u;
     for (unsigned i=0; i<2; ++i) {
         s->vfo[i] = (p[3] & (2u << i)) != 0;
         s->slot[i] = stock_le16(p+8+2*i);

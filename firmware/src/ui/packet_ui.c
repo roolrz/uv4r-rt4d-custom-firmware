@@ -112,8 +112,8 @@ static void edit_key(uint32_t key, const char **notice)
         if (apply_edit()) {
             editor.active=false;
             selected=false;
-            *notice=LABEL("本次有效","Saved in RAM");
-        } else *notice=LABEL("格式错误","Invalid format");
+            *notice=TR(STR_SAVED_IN_RAM);
+        } else *notice=TR(STR_INVALID_FORMAT);
     } else if (key & KEY_STAR) {
         if (len) editor.value[len-1]=0;
     } else if (cursor==EDIT_POS && (key & KEY_UP)) editor.south=!editor.south;
@@ -151,12 +151,12 @@ static const char *requirements(const RadioView *view, PacketMode mode)
 {
     if (mode!=APRS_POSITION && mode!=APRS_MESSAGE) return NULL;
     const FmSettings *fm=view->mode==RADIO_MEMORY_FM ? &view->memory_fm : &view->vfo;
-    if (fm->receive_only) return LABEL("信道仅接收","RX only channel");
-    if (!path_ok) return LABEL("请检查转发路径","Check APRS path");
-    if (!config.call[0]) return LABEL("请设本机呼号","Set My call");
-    if (mode==APRS_POSITION && !config.position[0]) return LABEL("请设固定位置","Set DDMMmm");
-    if (mode==APRS_MESSAGE && !config.target[0]) return LABEL("请设目标呼号","Set To call");
-    if (mode==APRS_MESSAGE && !config.text[0]) return LABEL("请设短信内容","Set Message");
+    if (fm->receive_only) return TR(STR_RX_ONLY_CHANNEL);
+    if (!path_ok) return TR(STR_CHECK_APRS_PATH);
+    if (!config.call[0]) return TR(STR_SET_MY_CALL);
+    if (mode==APRS_POSITION && !config.position[0]) return TR(STR_SET_POSITION_HINT);
+    if (mode==APRS_MESSAGE && !config.target[0]) return TR(STR_SET_TO_CALL);
+    if (mode==APRS_MESSAGE && !config.text[0]) return TR(STR_SET_MESSAGE);
     return NULL;
 }
 
@@ -164,7 +164,7 @@ static const char *select_mode(RadioView *view, PacketMode mode)
 {
     FmSettings *fm = fm_settings(view);
     if (mode != PACKET_OFF && (view->mode == RADIO_MEMORY_DMR || view->memory_scan || fm->scan))
-        return LABEL("请选择模拟信道","Select FM");
+        return TR(STR_SELECT_FM);
     const char *reason=requirements(view,mode);
     if (reason) return reason;
     blocked=NULL;
@@ -277,23 +277,23 @@ Screen packet_menu_key(RadioView *view, uint32_t key, const char **notice)
     } else if ((key & KEY_HASH) && cursor<=APRS_LISTEN) {
         PacketMode mode=(PacketMode)cursor;
         if (view->mode!=RADIO_MEMORY_FM || view->memory_scan)
-            *notice=LABEL("请选择模拟信道","Select FM channel");
+            *notice=TR(STR_SELECT_FM_CHANNEL);
         else if (!modes_ok || (channels.next>=MODES_SIZE && packet_mode(&channels,&mdc_channels,view->slot)!=cursor))
-            *notice=LABEL("请用CPS检查","Check CPS data");
+            *notice=TR(STR_CHECK_CPS_DATA);
         else if (requirements(view,mode)) *notice=requirements(view,mode);
         else {
             if (packet_mode(&channels,&mdc_channels,view->slot)!=mode) {
                 uint8_t entry[4];
                 packet_mode_record(entry,view->slot,mode);
                 if (!append_packet_mode(channels.next,entry)) {
-                    *notice=LABEL("保存失败","Save failed");
+                    *notice=TR(STR_SAVE_FAILED);
                     return PACKETS;
                 }
                 packet_mode_set(&channels,view->slot,mode);
                 channels.next+=4;
             }
             select_mode(view,mode);
-            *notice=LABEL("已保存信道模式","Channel saved");
+            *notice=TR(STR_CHANNEL_MODE_SAVED);
             return HOME;
         }
     } else if (key & KEY_BACK) return previous_screen;
@@ -319,9 +319,9 @@ void draw_packets(const RadioView *view, const char *notice)
     const PacketReport *report=cursor==INBOX ? &inbox : &latest;
     if (page) {
         if (!report->serial) {
-            lcd_text(2,0,cursor==INBOX ? LABEL("最近短信","Last MSG") : LABEL("最近接收","Last RX"));
-            lcd_text(2,16,LABEL("暂无记录","No packets"));
-            lcd_text(2,48,LABEL("返回键退出","BACK to exit"));
+            lcd_text(2,0,cursor==INBOX ? TR(STR_LAST_MSG) : TR(STR_LAST_RX));
+            lcd_text(2,16,TR(STR_NO_PACKETS));
+            lcd_text(2,48,TR(STR_BACK_TO_EXIT));
             return;
         }
         if (strlen(report->text)<=48) page=1;
@@ -336,18 +336,18 @@ void draw_packets(const RadioView *view, const char *notice)
         return;
     }
     lcd_text(2,0,notice ? notice : "MDC / APRS");
-    const char *const labels[] = {LABEL("普通语音","Voice"),"MDC1200",LABEL("APRS 发位置","APRS position"),
-        LABEL("APRS 发短信","APRS message"),LABEL("APRS 仅接收","APRS RX only"),
-        LABEL("最近接收","Last RX"),LABEL("最近短信","Last MSG"),"MDC ID",
-        LABEL("本机呼号","My call"),LABEL("固定位置","Position"),LABEL("目标呼号","To call"),LABEL("短信内容","Message")};
+    const char *const labels[] = {TR(STR_VOICE),"MDC1200",TR(STR_APRS_POSITION),
+        TR(STR_APRS_MESSAGE),TR(STR_APRS_RX_ONLY),
+        TR(STR_LAST_RX),TR(STR_LAST_MSG),"MDC ID",
+        TR(STR_MY_CALL),TR(STR_POSITION),TR(STR_TO_CALL),TR(STR_MESSAGE)};
     lcd_text(2,16,labels[cursor]);
     lcd_highlight(16);
     const char *reason=cursor<=APRS_LISTEN ? requirements(view,(PacketMode)cursor) : NULL;
-    if (cursor<=APRS_LISTEN && view->mode==RADIO_MEMORY_DMR) line_text(&l,LABEL("请选择模拟信道","Select FM"));
+    if (cursor<=APRS_LISTEN && view->mode==RADIO_MEMORY_DMR) line_text(&l,TR(STR_SELECT_FM));
     else if (reason) line_text(&l,reason);
     else if (cursor==APRS_MESSAGE) line_text(&l,config.target);
-    else if (cursor==APRS_LISTEN) line_text(&l,LABEL("禁止发射","RX only"));
-    else if (cursor==PACKET_OFF) line_text(&l,LABEL("按键发话音","PTT voice"));
+    else if (cursor==APRS_LISTEN) line_text(&l,TR(STR_PACKET_RX_ONLY));
+    else if (cursor==PACKET_OFF) line_text(&l,TR(STR_PTT_VOICE));
     else if (cursor==MDC_ID || cursor==EDIT_ID) {
         if (config.id) {
             line_text(&l,"ID ");
@@ -363,10 +363,10 @@ void draw_packets(const RadioView *view, const char *notice)
     else if (cursor!=PACKET_OFF) line_text(&l,config.call);
     draw_line(32,&l);
     if (cursor<=APRS_LISTEN)
-        lcd_text(2,48,view->mode==RADIO_MEMORY_FM ? LABEL("菜单临时 #保存","OK temp # save") :
-                                                 LABEL("菜单临时启用","OK temporary"));
+        lcd_text(2,48,view->mode==RADIO_MEMORY_FM ? TR(STR_OK_TEMP_HASH_SAVE) :
+                                                 TR(STR_OK_TEMPORARY));
     else if (cursor==EDIT_POS && config.position[0]) lcd_text(2,48,config.position+9);
-    else lcd_text(2,48,LABEL("上下选择 菜单确认","UP/DN  MENU OK"));
+    else lcd_text(2,48,TR(STR_UP_DN_MENU_OK));
 }
 
 static bool set_id(const char *s)

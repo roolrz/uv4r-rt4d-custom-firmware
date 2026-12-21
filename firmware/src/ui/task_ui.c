@@ -11,8 +11,6 @@ static RadioView sides[2];
 /* Mutually exclusive screens. Each clears its state on entry. */
 static union { DmrDirectory directory; Cps cps; } workspace;
 
-bool chinese_ui;
-
 void request_dmr_profile(const DmrProfile *profile)
 {
     request.dmr = *profile;
@@ -78,7 +76,8 @@ static void task_ui(void *argument)
             ? stock_settings[STOCK_BRIGHTNESS] : 0u,
         stock_settings[STOCK_LIGHT_TIME] <= 63u ? stock_settings[STOCK_LIGHT_TIME] : 3u,
         stock_settings[STOCK_CONTRAST] <= 50u ? stock_settings[STOCK_CONTRAST] : 8u,
-        stock_settings[STOCK_AUTOLOCK] <= 63u ? stock_settings[STOCK_AUTOLOCK] : 0u
+        stock_settings[STOCK_AUTOLOCK] <= 63u ? stock_settings[STOCK_AUTOLOCK] : 0u,
+        (unsigned)ui_i18n_pref()
     }};
     uint8_t light_level = (uint8_t)display.values[DISPLAY_BRIGHTNESS];
     device_set_backlight(light_level);
@@ -192,7 +191,7 @@ static void task_ui(void *argument)
                         if (result == CHANNEL_READY) {
                             dmr = (DmrStatus){0};
                         } else if (result == CHANNEL_READ_ERROR) {
-                            notice = LABEL("读区域失败 请重试", "Zone read failed");
+                            notice = TR(STR_ZONE_READ_FAILED);
                         } else {
                             view->zone_active = false;
                             view->mode = RADIO_VFO;
@@ -205,7 +204,7 @@ static void task_ui(void *argument)
                         view->vfo.frequency_10hz = fm_step_frequency(view->vfo.frequency_10hz, view->vfo.step, next);
                         view->vfo.tx_10hz = 0;
                     } else if (!view->zone_active && channel_pending(view->slot)) {
-                        notice = LABEL("正在读取信道", "Reading channels");
+                        notice = TR(STR_READING_CHANNELS_BUSY);
                     } else if (list.count > 1 || (list.count && list.slots[0] != view->slot)) {
                         view->memory_scan = false;
                         ChannelResult result = step_memory(view, next, false);
@@ -213,7 +212,7 @@ static void task_ui(void *argument)
                             dmr = (DmrStatus){0};
                         } else {
                             notice = result == CHANNEL_READ_ERROR ? channel_error(result) :
-                                     LABEL("无其他信道", "No other channel");
+                                     TR(STR_NO_OTHER_CHANNEL);
                         }
                     }
                 } else if (back) {
@@ -245,18 +244,18 @@ static void task_ui(void *argument)
                         FmPower power = dmr_power(view);
                         dmr = (DmrStatus){0};
                         if (power == FM_POWER_ULTRA_LOW) {
-                            notice = LABEL("数字超低待测", "DMR ultra low test");
+                            notice = TR(STR_DMR_ULTRA_LOW_TEST);
                         } else {
-                            notice = power == FM_POWER_HIGH ? LABEL("数字高功率", "DMR high power") :
-                                                            LABEL("数字低功率", "DMR low power");
+                            notice = power == FM_POWER_HIGH ? TR(STR_DMR_HIGH_POWER) :
+                                                            TR(STR_DMR_LOW_POWER);
                         }
                     } else {
                         notice = fm_power_label(fm_settings(view)->power);
                     }
                     if (follows_user(view)) {
-                        notice = user_power() == FM_POWER_HIGH ? LABEL("全局高功率", "Global high") :
-                                 user_power() == FM_POWER_LOW ? LABEL("全局低功率", "Global low") :
-                                                               LABEL("全局超低功率", "Global ultra low");
+                        notice = user_power() == FM_POWER_HIGH ? TR(STR_GLOBAL_HIGH) :
+                                 user_power() == FM_POWER_LOW ? TR(STR_GLOBAL_LOW) :
+                                                               TR(STR_GLOBAL_ULTRA_LOW);
                     }
                 } else if (pressed & KEY_STAR) {
                     if (vfo) {
@@ -357,8 +356,8 @@ static void task_ui(void *argument)
                             screen = HOME;
                             dmr = (DmrStatus){0};
                         } else {
-                            notice = result == CHANNEL_READ_ERROR ? LABEL("读区域失败 请重试", "Zone read failed") :
-                                                                   LABEL("区域无可用信道", "No usable channels");
+                            notice = result == CHANNEL_READ_ERROR ? TR(STR_ZONE_READ_FAILED) :
+                                                                   TR(STR_ZONE_NO_USABLE_CHANNELS);
                         }
                     }
                 }
@@ -387,7 +386,7 @@ static void task_ui(void *argument)
                         screen = HOME;
                         dmr = (DmrStatus){0};
                     } else {
-                        notice = LABEL("记录读取失败", "Read failed");
+                        notice = TR(STR_READ_FAILED);
                     }
                 }
             } else if (screen == TOOLS) {
@@ -398,7 +397,7 @@ static void task_ui(void *argument)
                     else if (confirm) {
                         notice = save_user_power(view, user_level);
                         editing_user_power = notice != NULL;
-                        if (!notice) notice = LABEL("全局功率已保存", "Power saved");
+                        if (!notice) notice = TR(STR_POWER_SAVED);
                     }
                 } else if (back) {
                     screen = MENU;
@@ -408,15 +407,15 @@ static void task_ui(void *argument)
                     if (tool_cursor == 0) {
                         request.led_enabled = !request.led_enabled;
                     } else if (tool_cursor == 1) {
-                        notice = view->mode != RADIO_VFO ? LABEL("请切换频率模式", "Select VFO first") :
-                                 view->vfo.power == FM_POWER_ULTRA_LOW ? LABEL("超低档不能保存", "Ultra low not saved") :
-                                 save_working_vfo(view) ? LABEL("频率已保存", "VFO saved") :
-                                                         LABEL("保存失败 可重试", "Save failed");
+                        notice = view->mode != RADIO_VFO ? TR(STR_SELECT_VFO_FIRST) :
+                                 view->vfo.power == FM_POWER_ULTRA_LOW ? TR(STR_ULTRA_LOW_NOT_SAVED) :
+                                 save_working_vfo(view) ? TR(STR_VFO_SAVED) :
+                                                         TR(STR_SAVE_FAILED_RETRY);
                     } else if (tool_cursor == 2) {
                         if (view->mode == RADIO_MEMORY_DMR) {
-                            notice = LABEL("请使用模拟模式", "FM mode only");
+                            notice = TR(STR_FM_MODE_ONLY);
                         } else if (fm_settings(view)->power == FM_POWER_ULTRA_LOW) {
-                            notice = LABEL("超低档不能保存", "Ultra low not saved");
+                            notice = TR(STR_ULTRA_LOW_NOT_SAVED);
                         } else {
                             entry[0] = '\0';
                             digits = 0;
@@ -425,6 +424,7 @@ static void task_ui(void *argument)
                     } else if (tool_cursor == 3) {
                         display.cursor = 0;
                         display.editing = false;
+                        display.values[DISPLAY_LANGUAGE] = (unsigned)ui_i18n_pref();
                         screen = DISPLAY_OPTIONS;
                     } else if (tool_cursor == 4) {
                         info_counters = false;
@@ -455,20 +455,26 @@ static void task_ui(void *argument)
                 } else if (confirm && digits) {
                     unsigned number = (unsigned)parse_entry(entry, 10);
                     if (number == 0 || number > STOCK_CHANNEL_COUNT) {
-                        notice = LABEL("请输入 1-1024", "Enter 1-1024");
+                        notice = TR(STR_ENTER_1_1024);
                     } else if (save_new_fm_channel(number - 1u, fm_settings(view))) {
                         entry[0] = '\0';
                         digits = 0;
                         reset_channel_index();
                         screen = TOOLS;
-                        notice = LABEL("已保存信道", "Channel saved");
+                        notice = TR(STR_CHANNEL_SAVED);
                     } else {
-                        notice = LABEL("槽已用或写失败", "Slot used/error");
+                        notice = TR(STR_SLOT_USED_ERROR);
                     }
                 }
             } else if (screen == DISPLAY_OPTIONS) {
+                bool was_editing = display.editing;
                 if (!handle_display_options(&display, pressed)) {
                     screen = TOOLS;
+                } else if (was_editing && !display.editing && confirm &&
+                           display.cursor == DISPLAY_LANGUAGE) {
+                    if (!remember_selection(view)) {
+                        notice = TR(STR_RESUME_SAVE_FAILED);
+                    }
                 }
             } else if (screen == SMS) {
                 if (!handle_sms_key(&sms, pressed)) {
@@ -603,7 +609,7 @@ static void task_ui(void *argument)
                 if (result != CHANNEL_READY) {
                     view->memory_scan = false;
                     notice = result == CHANNEL_READ_ERROR ? channel_error(result) :
-                             LABEL("无可扫描信道", "No scan channels");
+                             TR(STR_NO_SCAN_CHANNELS);
                 }
                 last_tune = now;
                 dirty = true;
@@ -645,10 +651,10 @@ static void task_ui(void *argument)
             case SMS: draw_sms(&sms); break;
             case TOOLS:
                 if (editing_user_power) {
-                    lcd_text(2, 0, LABEL("全局用户功率", "Global power"));
+                    lcd_text(2, 0, TR(STR_GLOBAL_POWER));
                     lcd_text(2, 16, fm_power_label(user_level));
-                    lcd_text(2, 32, LABEL("仅影响跟随信道", "Linked channels"));
-                    lcd_text(2, 48, notice ? notice : LABEL("确认保存 返回取消", "OK save BACK undo"));
+                    lcd_text(2, 32, TR(STR_LINKED_CHANNELS));
+                    lcd_text(2, 48, notice ? notice : TR(STR_OK_SAVE_BACK_UNDO));
                 } else draw_tools(tool_cursor, request.led_enabled, notice);
                 break;
             case INFO: draw_info(info_counters); break;
@@ -665,7 +671,7 @@ static void task_ui(void *argument)
         if (screen == HOME && !digits && !board_ptt_pressed() && !fm.transmitting &&
             (radio_dmr_phase < DMR_TX_BIAS || radio_dmr_phase > DMR_UNKEYING) &&
             !remember_selection(view)) {
-            notice = LABEL("信道记忆写入失败", "Resume save failed");
+            notice = TR(STR_RESUME_SAVE_FAILED);
             dirty = true;
         }
         const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(&dmr) : fm_state(settings, &fm);
@@ -695,8 +701,9 @@ void task_ui_start(RadioConfig *radio_config)
     *radio_config = configure_stock();
     lcd_set_contrast(stock_settings[STOCK_CONTRAST]);
     uint8_t font_sample[28];
-    chinese_ui = read_stock(0x20d60c, font_sample, sizeof font_sample) &&
-                 font_sample[2] == 0xfcu && font_sample[3] == 0x03u;
+    bool zh_font = read_stock(0x20d60c, font_sample, sizeof font_sample) &&
+                   font_sample[2] == 0xfcu && font_sample[3] == 0x03u;
+    ui_i18n_init(zh_font, UI_LANG_PREF_AUTO);
     if (ui_flash_id()) {
         lcd_set_font_reader(read_stock);
     }

@@ -94,8 +94,8 @@ bool handle_sms_key(SmsView *view, uint32_t pressed)
 void draw_sms(SmsView *view)
 {
     const char *const names[] = {
-        LABEL("预设", "Presets"), LABEL("草稿", "Drafts"),
-        LABEL("收件箱", "Inbox"), LABEL("已发送", "Sent")
+        TR(STR_SMS_PRESETS), TR(STR_SMS_DRAFTS),
+        TR(STR_SMS_INBOX), TR(STR_SMS_SENT)
     };
     Line line = {0};
     line_text(&line, names[view->folder]);
@@ -137,9 +137,9 @@ void draw_sms(SmsView *view)
         draw_line(16u * (row + 1u), &line);
     }
     if (notice || !view->count) {
-        lcd_text(2, 48, sms_store.draft_pending ? LABEL("井键重试", "# Retry draft") :
-                        sms_store.preset_pending ? LABEL("确认重试", "OK Retry delete") :
-                        view->confirm_delete ? LABEL("确认删除？", "OK to delete?") :
-                        view->notice ? view->notice : LABEL("没有消息", "Empty"));
+        lcd_text(2, 48, sms_store.draft_pending ? TR(STR_RETRY_DRAFT) :
+                        sms_store.preset_pending ? TR(STR_RETRY_DELETE) :
+                        view->confirm_delete ? TR(STR_CONFIRM_DELETE) :
+                        view->notice ? view->notice : TR(STR_SMS_EMPTY));
     }
 }

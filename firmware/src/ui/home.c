@@ -42,29 +42,28 @@ static void draw_status(HomeStatus status)
 {
     static const struct {
         HomeIcon icon;
-        const char *zh;
-        const char *en;
+        UiStr text;
     } labels[] = {
-        [HOME_STANDBY]   = {ICON_NONE, "守候", "STANDBY"},
-        [HOME_RECEIVE]   = {ICON_RX, "接收", "RX"},
-        [HOME_TRANSMIT]  = {ICON_TX, "发射", "TX"},
-        [HOME_BUSY]      = {ICON_BUSY, "忙", "BUSY"},
-        [HOME_TUNING]    = {ICON_WAIT, "调谐中", "TUNING"},
-        [HOME_DMR_START] = {ICON_WAIT, "启动数字", "STARTING DMR"},
-        [HOME_KEYING]    = {ICON_WAIT, "呼叫中", "KEYING"},
-        [HOME_SWITCHING] = {ICON_WAIT, "切换中", "SWITCHING"},
-        [HOME_DMR_ERROR] = {ICON_WARNING, "按星键重试", "* RETRY DMR"},
-        [HOME_RF_ERROR]  = {ICON_WARNING, "射频异常", "RF ERROR"},
-        [HOME_TX_BLOCKED] = {ICON_BLOCKED, "禁止发射", "TX BLOCKED"},
-        [HOME_RX_ONLY]   = {ICON_BLOCKED, "仅接收", "RX ONLY"},
-        [HOME_MONITOR]   = {ICON_SPEAKER, "监听", "MONITOR"},
-        [HOME_SQL_OPEN]  = {ICON_SPEAKER, "静噪关闭", "OPEN SQUELCH"},
-        [HOME_TONE_MUTED] = {ICON_NONE, "亚音不符", "TONE MUTED"}
+        [HOME_STANDBY]    = {ICON_NONE,    STR_STATUS_STANDBY},
+        [HOME_RECEIVE]    = {ICON_RX,      STR_STATUS_RX},
+        [HOME_TRANSMIT]   = {ICON_TX,      STR_STATUS_TX},
+        [HOME_BUSY]       = {ICON_BUSY,    STR_STATUS_BUSY},
+        [HOME_TUNING]     = {ICON_WAIT,    STR_STATUS_TUNING},
+        [HOME_DMR_START]  = {ICON_WAIT,    STR_STATUS_STARTING_DMR},
+        [HOME_KEYING]     = {ICON_WAIT,    STR_STATUS_KEYING},
+        [HOME_SWITCHING]  = {ICON_WAIT,    STR_STATUS_SWITCHING},
+        [HOME_DMR_ERROR]  = {ICON_WARNING, STR_STATUS_RETRY_DMR},
+        [HOME_RF_ERROR]   = {ICON_WARNING, STR_STATUS_RF_ERROR},
+        [HOME_TX_BLOCKED] = {ICON_BLOCKED, STR_STATUS_TX_BLOCKED},
+        [HOME_RX_ONLY]    = {ICON_BLOCKED, STR_STATUS_RX_ONLY},
+        [HOME_MONITOR]    = {ICON_SPEAKER, STR_STATUS_MONITOR},
+        [HOME_SQL_OPEN]   = {ICON_SPEAKER, STR_STATUS_OPEN_SQUELCH},
+        [HOME_TONE_MUTED] = {ICON_NONE,    STR_STATUS_TONE_MUTED}
     };
     if (labels[status].icon != ICON_NONE) {
         draw_icon(STATUS_ICON_X, 53, labels[status].icon);
     }
-    lcd_text(STATUS_LABEL_X, STATUS_Y, LABEL(labels[status].zh, labels[status].en));
+    lcd_text(STATUS_LABEL_X, STATUS_Y, TR(labels[status].text));
 }
 
 static HomeStatus dmr_home_status(const DmrProfile *profile, const DmrStatus *dmr)
@@ -199,7 +198,7 @@ static void draw_frequency(const FmSettings *settings, const FmStatus *fm)
     line_frequency(&line, frequency);
     lcd_frequency(4, 16, line.text);
     line = (Line){0};
-    line_text(&line, LABEL("静噪 ", "SQL "));
+    line_text(&line, TR(STR_HOME_SQL_PREFIX));
     line_number(&line, settings->squelch);
     line_text(&line, "  ");
     line_step(&line, settings->step);
@@ -224,16 +223,16 @@ void draw_home(const RadioView *view, const HomeViewState *state)
     draw_header(view, settings, state);
     if (*state->entry) {
         lcd_frequency(4, 16, state->entry);
-        lcd_text(2, 35, vfo ? LABEL("输入频率 MHz", "FREQUENCY MHz") : LABEL("输入信道号", "CHANNEL NUMBER"));
+        lcd_text(2, 35, vfo ? TR(STR_ENTER_FREQ_MHZ) : TR(STR_ENTER_CHANNEL_NUM));
     } else if (vfo) {
         draw_frequency(settings, state->fm);
     } else {
-        lcd_centered_text(16, 32, *view->channel.name ? view->channel.name : LABEL("未命名信道", "Unnamed channel"));
+        lcd_centered_text(16, 32, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
     }
 
     lcd_rect(0, 48, 128, 1);
     if (*state->entry || (state->notice && (!digital || state->dmr->phase != DMR_ERROR))) {
-        lcd_text(2, STATUS_Y, *state->entry ? LABEL("确认 / 返回", "OK / BACK") : state->notice);
+        lcd_text(2, STATUS_Y, *state->entry ? TR(STR_OK_BACK) : state->notice);
         return;
     }
     HomeStatus status = digital ? dmr_home_status(&view->memory_dmr, state->dmr) :

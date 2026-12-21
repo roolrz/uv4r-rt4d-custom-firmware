@@ -646,7 +646,13 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     CHECK(cps_active && strcmp(lines[0], "串口调试") == 0);
     CHECK(strstr(serial_output, "DM-UV4R CONSOLE 1"));
-    command("help\r\n", "swd [status|on|off]");
+    command("help\r\n", "lang [auto|zh|en]");
+    command("lang\r", "OK LANG=zh PREF=auto ZH_FONT=1");
+    command("lang bogus\r", "ERR usage: lang");
+    command("lang en\r", "OK LANG=en PREF=en ZH_FONT=1");
+    CHECK(strcmp(lines[0], "Serial console") == 0);
+    command("lang auto\r", "OK LANG=zh PREF=auto ZH_FONT=1");
+    CHECK(strcmp(lines[0], "串口调试") == 0);
     command("status\n", "RF=SERVICE-OFF");
     command("mdc id 12x4\r", "ERR packet");
     command("mdc id 12ab\r", "OK select");
@@ -884,7 +890,30 @@ static void check_ui(void *argument)
     keys = 0;
     vTaskDelay(40);
     CHECK(led == BOARD_LED_RX);
-    semihost(4, "MDC1200 and APRS FIFO/PTT, radio, device and keypad scheduling under LCD load, DMR A/B, SWD, shell, CPS and SMS OK (mocked board)\n");
+
+    /* Display & Keys -> Language: live preview, BACK revert, MENU commit & persist. */
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "屏幕与按键") == 0);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "OK save BACK undo") == 0);
+    tap(KEY_BACK);
+    CHECK(strcmp(lines[0], "屏幕与按键") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_AUTO);
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "Display and keys") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_EN);
+    semihost(4, "MDC1200 and APRS FIFO/PTT, radio, device and keypad scheduling under LCD load, DMR A/B, SWD, shell, CPS, i18n and SMS OK (mocked board)\n");
     semihost(0x20, (uint32_t[]){0x20026u, 0});
     radio_panic();
 }

@@ -304,9 +304,29 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
         console_write("hf on|off|stats|uart|trace|clear|version|quality|restart\r\n"
                       "packet | mdc id HEX4 | aprs call CALL-SSID\r\n"
                       "aprs pos DDMM.mmN/DDDMM.mmE- | aprs msg CALL TEXT\r\n"
-                      "help | status | led 13|14|off | swd [status|on|off] | exit\r\n"
+                      "help | status | lang [auto|zh|en] | led 13|14|off | swd [status|on|off] | exit\r\n"
                       "vfo set <MHz> | channel show|select|store <1-1024>\r\n"
                       "codeplug info | codeplug record <1-1024>\r\n");
+    } else if (count <= 2 && !strcmp(args[0], "lang")) {
+        if (count == 2) {
+            if (!strcmp(args[1], "auto")) ui_i18n_set_pref(UI_LANG_PREF_AUTO);
+            else if (!strcmp(args[1], "zh")) ui_i18n_set_pref(UI_LANG_PREF_ZH);
+            else if (!strcmp(args[1], "en")) ui_i18n_set_pref(UI_LANG_PREF_EN);
+            else {
+                console_write("ERR usage: lang [auto|zh|en]\r\n");
+                return CONSOLE_CONTINUE;
+            }
+            remember_selection(view);
+        }
+        Line reply = {0};
+        line_text(&reply, "OK LANG=");
+        line_text(&reply, ui_lang_code(ui_i18n_lang()));
+        line_text(&reply, " PREF=");
+        line_text(&reply, ui_lang_pref_code(ui_i18n_pref()));
+        line_text(&reply, " ZH_FONT=");
+        line_char(&reply, ui_i18n_zh_available() ? '1' : '0');
+        line_text(&reply, "\r\n");
+        console_write(reply.text);
     } else if (count == 2 && !strcmp(args[0], "hf")) {
         hf_command(console, view, args[1]);
     } else if (count == 1 && !strcmp(args[0], "status")) {

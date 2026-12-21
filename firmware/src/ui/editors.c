@@ -41,11 +41,11 @@ uint32_t parse_entry(const char *entry, unsigned base)
 const char *channel_error(ChannelResult result)
 {
     switch (result) {
-    case CHANNEL_EMPTY: return LABEL("空信道", "Empty channel");
-    case CHANNEL_UNSUPPORTED: return LABEL("信道配置不支持", "Unsupported channel");
-    case CHANNEL_UNSUPPORTED_AM: return LABEL("AM 解调待实现", "AM unsupported");
-    case CHANNEL_UNSUPPORTED_SSB: return LABEL("SSB 解调待实现", "SSB unsupported");
-    case CHANNEL_READ_ERROR: return LABEL("读信道失败 请重试", "Channel read failed");
+    case CHANNEL_EMPTY: return TR(STR_EMPTY_CHANNEL);
+    case CHANNEL_UNSUPPORTED: return TR(STR_UNSUPPORTED_CHANNEL);
+    case CHANNEL_UNSUPPORTED_AM: return TR(STR_AM_UNSUPPORTED);
+    case CHANNEL_UNSUPPORTED_SSB: return TR(STR_SSB_UNSUPPORTED);
+    case CHANNEL_READ_ERROR: return TR(STR_CHANNEL_READ_FAILED);
     case CHANNEL_READY: return NULL;
     }
     return NULL;
@@ -54,10 +54,10 @@ const char *channel_error(ChannelResult result)
 static const char *fm_field_label(unsigned field)
 {
     const char *const names[] = {
-        LABEL("步进", "Step"), LABEL("静噪", "Squelch"), LABEL("带宽", "Bandwidth"),
-        LABEL("发射频率", "TX freq"), LABEL("接收亚音", "RX tone"), LABEL("发射亚音", "TX tone"),
-        LABEL("功率", "Power"), LABEL("发射限时", "TX limit"), LABEL("繁忙禁发", "Busy lock"),
-        LABEL("仅接收", "RX only")
+        TR(STR_STEP), TR(STR_SQUELCH), TR(STR_BANDWIDTH),
+        TR(STR_TX_FREQ), TR(STR_RX_TONE), TR(STR_TX_TONE),
+        TR(STR_POWER), TR(STR_TX_LIMIT), TR(STR_BUSY_LOCK),
+        TR(STR_RX_ONLY)
     };
     return names[field];
 }
@@ -70,9 +70,9 @@ static RadioTone fm_edit_tone(const FmSettings *settings, unsigned field)
 const char *fm_power_label(FmPower power)
 {
     switch (power) {
-    case FM_POWER_HIGH: return LABEL("高功率", "High power");
-    case FM_POWER_ULTRA_LOW: return LABEL("超低功率", "Ultra low");
-    default: return LABEL("低功率", "Low power");
+    case FM_POWER_HIGH: return TR(STR_HIGH_POWER);
+    case FM_POWER_ULTRA_LOW: return TR(STR_ULTRA_LOW);
+    default: return TR(STR_LOW_POWER);
     }
 }
 
@@ -100,20 +100,20 @@ static void draw_fm_value(Line *line, const FmSettings *settings, unsigned field
     switch (field) {
     case FM_EDIT_STEP: line_step(line, value); break;
     case FM_EDIT_SQL: line_number(line, value); break;
-    case FM_EDIT_BW: line_text(line, value ? LABEL("窄", "Narrow") : LABEL("宽", "Wide")); break;
+    case FM_EDIT_BW: line_text(line, value ? TR(STR_NARROW) : TR(STR_WIDE)); break;
     case FM_EDIT_TX_FREQ:
         if (editor->editing && editor->count) {
             line_text(line, editor->entry);
         } else if (settings->tx_10hz && settings->tx_10hz != settings->frequency_10hz) {
             line_frequency(line, settings->tx_10hz);
         } else {
-            line_text(line, LABEL("同频", "Simplex"));
+            line_text(line, TR(STR_SIMPLEX));
         }
         break;
     case FM_EDIT_RX_TONE:
     case FM_EDIT_TX_TONE:
         if (editor->editing) {
-            const char *const types[] = {LABEL("无", "None"), "CTCSS", "DCS-N", "DCS-R"};
+            const char *const types[] = {TR(STR_NONE), "CTCSS", "DCS-N", "DCS-R"};
             line_text(line, types[value]);
             line_char(line, ' ');
             if (editor->count) {
@@ -131,27 +131,27 @@ static void draw_fm_value(Line *line, const FmSettings *settings, unsigned field
             line_number(line, stock_timeout_ms((uint8_t)value) / 1000u);
             line_char(line, 's');
         } else {
-            line_text(line, LABEL("关", "Off"));
+            line_text(line, TR(STR_OFF));
         }
         break;
     case FM_EDIT_ADMIT:
-        line_text(line, value == 1 ? LABEL("有载波", "Carrier") : value == 2 ?
-                        LABEL("亚音匹配", "Matched tone") : LABEL("关", "Off"));
+        line_text(line, value == 1 ? TR(STR_CARRIER) : value == 2 ?
+                        TR(STR_MATCHED_TONE) : TR(STR_OFF));
         break;
-    case FM_EDIT_RX_ONLY: line_text(line, value ? LABEL("开", "On") : LABEL("关", "Off")); break;
+    case FM_EDIT_RX_ONLY: line_text(line, value ? TR(STR_ON) : TR(STR_OFF)); break;
     }
 }
 
 static void draw_memory_power(const FmEditor *editor, bool digital)
 {
-    lcd_text(2, 0, editor->follow ? LABEL("全局用户功率", "Global power") :
-                    digital ? LABEL("数字功率", "DMR power") : LABEL("信道功率", "Channel power"));
+    lcd_text(2, 0, editor->follow ? TR(STR_GLOBAL_POWER) :
+                    digital ? TR(STR_DMR_POWER) : TR(STR_CHANNEL_POWER));
     lcd_text(2, 16, fm_power_label((FmPower)editor->value));
-    lcd_text(2, 32, editor->follow ? LABEL("#改为信道独立", "# Use fixed") :
-                                      LABEL("#改为跟随全局", "# Use global"));
+    lcd_text(2, 32, editor->follow ? TR(STR_HASH_USE_FIXED) :
+                                      TR(STR_HASH_USE_GLOBAL));
     lcd_text(2, 49, editor->error ? editor->error :
-                    editor->follow ? LABEL("确认影响所有跟随", "OK saves for all") :
-                                     LABEL("确认保存 返回取消", "OK save BACK undo"));
+                    editor->follow ? TR(STR_OK_SAVES_FOR_ALL) :
+                                     TR(STR_OK_SAVE_BACK_UNDO));
 }
 
 static void memory_power_key(FmEditor *editor, RadioView *view, uint32_t pressed)
@@ -183,18 +183,18 @@ void draw_fm_options(const RadioView *view, const FmEditor *editor)
         draw_fm_value(&line, settings, selected, editor);
         draw_line(16, &line);
         if (selected == FM_EDIT_TX_FREQ) {
-            lcd_text(2, 32, LABEL("输频率 0为同频", "Digits, 0 simplex"));
+            lcd_text(2, 32, TR(STR_DIGITS_0_SIMPLEX));
         } else if (selected == FM_EDIT_RX_TONE || selected == FM_EDIT_TX_TONE) {
-            lcd_text(2, 32, editor->value == TONE_CTCSS ? LABEL("输入885为88.5", "885 for 88.5 Hz") :
-                            editor->value >= TONE_DCS ? LABEL("三位DCS码", "3 octal digits") :
-                                                        LABEL("上下选择类型", "Arrows set type"));
+            lcd_text(2, 32, editor->value == TONE_CTCSS ? TR(STR_CTCSS_HINT) :
+                            editor->value >= TONE_DCS ? TR(STR_DCS_HINT) :
+                                                        TR(STR_ARROWS_SET_TYPE));
         } else if (selected == FM_EDIT_POWER && editor->value == FM_POWER_ULTRA_LOW) {
-            lcd_text(2, 32, LABEL("输出功率待实测", "Output unmeasured"));
+            lcd_text(2, 32, TR(STR_OUTPUT_UNMEASURED));
         }
-        lcd_text(2, 48, editor->error ? editor->error : LABEL("确认保存 返回取消", "OK save BACK undo"));
+        lcd_text(2, 48, editor->error ? editor->error : TR(STR_OK_SAVE_BACK_UNDO));
         return;
     }
-    lcd_text(2, 0, LABEL("模拟设置", "FM settings"));
+    lcd_text(2, 0, TR(STR_FM_SETTINGS));
     unsigned first = vfo ? 0u : 1u;
     unsigned start = first + ((selected - first) / LIST_ROWS) * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < FM_EDIT_COUNT; ++i) {
@@ -204,7 +204,7 @@ void draw_fm_options(const RadioView *view, const FmEditor *editor)
             line_text(&line, fm_field_label(field));
             line_char(&line, ' ');
         }
-        if (field == FM_EDIT_POWER && follows_user(view)) line_text(&line, LABEL("全局", "Global "));
+        if (field == FM_EDIT_POWER && follows_user(view)) line_text(&line, TR(STR_GLOBAL_PREFIX));
         draw_fm_value(&line, settings, field, editor);
         draw_line(y, &line);
         if (field == selected) {
@@ -234,7 +234,7 @@ static bool fm_apply_edit(FmSettings *settings, FmEditor *editor)
         }
         FmBand band;
         if (editor->count < 6 || !fm_band(freq, &band)) {
-            editor->error = LABEL("频率需6至8位", "Use 6-8 digits");
+            editor->error = TR(STR_USE_6_8_DIGITS);
             return false;
         }
         settings->tx_10hz = freq;
@@ -250,7 +250,7 @@ static bool fm_apply_edit(FmSettings *settings, FmEditor *editor)
             if (dcs) {
                 for (unsigned i = 0; i < editor->count; ++i) {
                     if (editor->entry[i] > '7') {
-                        editor->error = LABEL("DCS只能用0至7", "DCS digits 0-7");
+                        editor->error = TR(STR_DCS_DIGITS_0_7);
                         return false;
                     }
                 }
@@ -259,7 +259,7 @@ static bool fm_apply_edit(FmSettings *settings, FmEditor *editor)
                                    .value = (uint16_t)parse_entry(editor->entry, dcs ? 8 : 10),
                                    .alternate_word = tone->alternate_word};
             if (editor->count < 3 || (dcs && editor->count != 3) || !radio_tone_valid(candidate)) {
-                editor->error = LABEL("亚音值无效", "Invalid tone");
+                editor->error = TR(STR_INVALID_TONE);
                 return false;
             }
             *tone = candidate;
@@ -336,11 +336,11 @@ bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
 void draw_display_options(const DisplaySettings *display)
 {
     const char *const labels[] = {
-        LABEL("背光亮度", "Brightness"), LABEL("背光时间", "Light time"),
-        LABEL("对比度", "Contrast"), LABEL("自动锁键", "Auto lock")
+        TR(STR_BRIGHTNESS), TR(STR_LIGHT_TIME),
+        TR(STR_CONTRAST), TR(STR_AUTO_LOCK), TR(STR_LANGUAGE)
     };
-    lcd_text(2, 0, display->editing ? LABEL("确认保存 返回取消", "OK save BACK undo") :
-                                     LABEL("屏幕与按键", "Display and keys"));
+    lcd_text(2, 0, display->editing ? TR(STR_OK_SAVE_BACK_UNDO) :
+                                     TR(STR_DISPLAY_AND_KEYS));
     unsigned start = display->cursor / LIST_ROWS * LIST_ROWS;
     Line line = {0};
     for (unsigned i = 0; i < LIST_ROWS && start + i < DISPLAY_COUNT; ++i) {
@@ -353,10 +353,15 @@ void draw_display_options(const DisplaySettings *display)
                 line_number(&line, stock_timeout_ms((uint8_t)value) / 1000u);
                 line_char(&line, 's');
             } else if (field == DISPLAY_LIGHT_TIME) {
-                line_text(&line, LABEL("常亮", "Always on"));
+                line_text(&line, TR(STR_ALWAYS_ON));
             } else {
-                line_text(&line, LABEL("关", "Off"));
+                line_text(&line, TR(STR_OFF));
             }
+        } else if (field == DISPLAY_LANGUAGE) {
+            static const UiStr lang_names[UI_LANG_PREF_COUNT] = {
+                STR_LANG_AUTO, STR_LANG_ZH, STR_LANG_EN
+            };
+            line_text(&line, TR(lang_names[value < UI_LANG_PREF_COUNT ? value : 0u]));
         } else {
             line_number(&line, value);
         }
@@ -386,12 +391,17 @@ bool handle_display_options(DisplaySettings *display, uint32_t pressed)
         display->editing = false;
         if (field == DISPLAY_CONTRAST) {
             lcd_set_contrast((uint8_t)display->values[field]);
+        } else if (field == DISPLAY_LANGUAGE) {
+            ui_i18n_set_pref((UiLangPref)display->values[field]);
         }
     } else if (pressed & KEY_MENU) {
         display->values[field] = display->value;
+        if (field == DISPLAY_LANGUAGE) {
+            ui_i18n_set_pref((UiLangPref)display->value);
+        }
         display->editing = false;
     } else if (move) {
-        static const unsigned choices[] = {5, 64, 51, 64};
+        static const unsigned choices[DISPLAY_COUNT] = {5, 64, 51, 64, UI_LANG_PREF_COUNT};
         unsigned max = choices[field] - 1u;
         if ((pressed & KEY_UP) && display->value < max) {
             ++display->value;
@@ -400,6 +410,8 @@ bool handle_display_options(DisplaySettings *display, uint32_t pressed)
         }
         if (field == DISPLAY_CONTRAST) {
             lcd_set_contrast((uint8_t)display->value);
+        } else if (field == DISPLAY_LANGUAGE) {
+            ui_i18n_set_pref((UiLangPref)display->value);
         }
     }
     return true;
@@ -449,10 +461,10 @@ static unsigned directory_row_index(const DmrDirectory *dir, unsigned row)
 void draw_dmr_directory(const DmrDirectory *dir, const char *notice)
 {
     unsigned limit = dir->calls ? DMR_LOG_COUNT : DMR_CONTACT_COUNT;
-    lcd_text(2, 0, notice ? notice : dir->calls ? LABEL("通话记录", "Call history") :
-                                                 LABEL("联系人", "Contacts"));
+    lcd_text(2, 0, notice ? notice : dir->calls ? TR(STR_CALL_HISTORY) :
+                                                 TR(STR_CONTACTS));
     if (!dir->count) {
-        lcd_text(2, 16, dir->scanned < limit ? LABEL("读取中", "Reading") : LABEL("没有记录", "No records"));
+        lcd_text(2, 16, dir->scanned < limit ? TR(STR_READING) : TR(STR_NO_RECORDS));
         return;
     }
     unsigned start = dir->cursor / LIST_ROWS * LIST_ROWS;
@@ -463,7 +475,7 @@ void draw_dmr_directory(const DmrDirectory *dir, const char *notice)
         if (dir->calls) {
             DmrLogPeer peer;
             if (dmr_read_log_peer(read_stock, index, &peer)) {
-                lcd_text(4, y, peer.incoming ? LABEL("来话", "In") : LABEL("呼出", "Out"));
+                lcd_text(4, y, peer.incoming ? TR(STR_CALL_IN) : TR(STR_CALL_OUT));
                 dmr_id_text(id, peer.id);
                 lcd_text(38, y, id);
             }
@@ -510,51 +522,51 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
     dmr_id_text(target, profile->contact_id);
     if (editor->editing) {
         if (editor->cursor == DMR_EDIT_TARGET) {
-            lcd_text(2, 0, LABEL("设定呼叫目标", "Temporary target"));
+            lcd_text(2, 0, TR(STR_TEMPORARY_TARGET));
             lcd_frequency(4, 14, editor->count ? editor->entry : target);
-            lcd_text(2, 34, editor->value ? LABEL("组呼 上下切换", "Group, use arrows") :
-                                          LABEL("单呼 上下切换", "Private, arrows"));
+            lcd_text(2, 34, editor->value ? TR(STR_GROUP_USE_ARROWS) :
+                                          TR(STR_PRIVATE_USE_ARROWS));
         } else if (editor->cursor == DMR_EDIT_POWER) {
             draw_memory_power(editor, true);
             return;
         } else {
-            lcd_text(2, 0, editor->cursor == DMR_EDIT_SLOT ? LABEL("时隙", "Time slot") :
-                                                           LABEL("色码", "Color code"));
+            lcd_text(2, 0, editor->cursor == DMR_EDIT_SLOT ? TR(STR_TIME_SLOT) :
+                                                           TR(STR_COLOR_CODE));
             line_number(&line, editor->value);
             draw_line(16, &line);
         }
-        lcd_text(2, 49, editor->error ? editor->error : LABEL("确认保存 返回取消", "OK save BACK undo"));
+        lcd_text(2, 49, editor->error ? editor->error : TR(STR_OK_SAVE_BACK_UNDO));
         return;
     }
-    lcd_text(2, 0, LABEL("数字设置", "DMR settings"));
+    lcd_text(2, 0, TR(STR_DMR_SETTINGS));
     unsigned start = editor->cursor / LIST_ROWS * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < DMR_EDIT_COUNT; ++i) {
         unsigned field = start + i;
         unsigned y = 16u * (i + 1u);
         switch (field) {
         case DMR_EDIT_TARGET:
-            line_text(&line, LABEL("目标 ", "Target "));
+            line_text(&line, TR(STR_TARGET_PREFIX));
             line_text(&line, target);
             break;
         case DMR_EDIT_SLOT:
-            line_text(&line, LABEL("时隙 ", "Time slot "));
+            line_text(&line, TR(STR_TIME_SLOT_PREFIX));
             line_number(&line, profile->channel.time_slot);
             break;
         case DMR_EDIT_COLOR:
-            line_text(&line, LABEL("色码 ", "Color code "));
+            line_text(&line, TR(STR_COLOR_CODE_PREFIX));
             line_number(&line, profile->channel.color_code);
             break;
         case DMR_EDIT_CONTACTS:
-            line_text(&line, LABEL("联系人", "Contacts"));
+            line_text(&line, TR(STR_CONTACTS));
             break;
         case DMR_EDIT_CALLS:
-            line_text(&line, LABEL("通话记录", "Call history"));
+            line_text(&line, TR(STR_CALL_HISTORY));
             break;
         case DMR_EDIT_PRESET:
-            line_text(&line, LABEL("重读码表信道", "Reload channel"));
+            line_text(&line, TR(STR_RELOAD_CHANNEL));
             break;
         case DMR_EDIT_POWER:
-            if (follows_user(view)) line_text(&line, LABEL("全局", "Global "));
+            if (follows_user(view)) line_text(&line, TR(STR_GLOBAL_PREFIX));
             line_text(&line, fm_power_label(dmr_power(view)));
             break;
         }
@@ -630,7 +642,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
                 return true;
             }
             if (!dmr_set_target(profile, parse_entry(editor->entry, 10), editor->value != 0)) {
-                editor->error = LABEL("目标ID超出范围", "Invalid target ID");
+                editor->error = TR(STR_INVALID_TARGET_ID);
                 return true;
             }
             break;
@@ -649,7 +661,7 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
     uint32_t number = parse_entry(entry, 10);
     if (view->mode == RADIO_VFO) {
         if (count < 6u) {
-            *notice = LABEL("频率至少六位", "Enter 6-8 digits");
+            *notice = TR(STR_ENTER_6_8_DIGITS);
             return false;
         }
         for (; count < 8u; ++count) {
@@ -657,7 +669,7 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
         }
         FmBand band;
         if (!fm_band(number, &band)) {
-            *notice = LABEL("频率超出范围", "Outside VHF/UHF");
+            *notice = TR(STR_OUTSIDE_VHF_UHF);
             return false;
         }
         view->vfo.frequency_10hz = number;
@@ -665,7 +677,7 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
         return true;
     }
     if (!number || number > STOCK_CHANNEL_COUNT) {
-        *notice = LABEL("信道号 1-1024", "Channel range 1-1024");
+        *notice = TR(STR_CHANNEL_RANGE_1_1024);
         return false;
     }
     unsigned slot = number - 1u;
@@ -676,7 +688,7 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
     }
     if (view->zone_active && channel_index(channel_list(view), slot) == view->zone.count) {
         view->zone_active = false;
-        *notice = LABEL("已切到全信道", "All channels mode");
+        *notice = TR(STR_ALL_CHANNELS_MODE);
     }
     view->memory_scan = false;
     return true;

@@ -73,7 +73,20 @@ int main(void)
     cut=RESUME_BYTES;
     assert(resume_save(&log,&a));
     assert(resume_open(&log,io) && log.bank==0 && selection_equal(&log.saved,&a));
+    assert(log.saved.lang == 0);
+    Selection en = a;
+    en.lang = 2;
+    assert(!selection_equal(&en, &a));
+    assert(resume_save(&log, &en));
+    assert(resume_open(&log, io) && selection_equal(&log.saved, &en) && log.saved.lang == 2);
+    Selection zh = en;
+    zh.lang = 1;
+    assert(resume_save(&log, &zh));
+    assert(resume_open(&log, io) && selection_equal(&log.saved, &zh) && log.saved.lang == 1);
+    Selection bad_lang = zh;
+    bad_lang.lang = RESUME_LANG_MAX + 1u;
+    assert(!resume_save(&log, &bad_lang));
     b.zone[1]=250;
     assert(!resume_save(&log,&b));
-    puts("A/B resume, torn writes, CRC rollback, sector rotation and foreign data protection OK");
+    puts("A/B resume, language pref, torn writes, CRC rollback, sector rotation and foreign data protection OK");
 }
