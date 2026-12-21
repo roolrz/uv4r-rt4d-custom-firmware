@@ -9,7 +9,12 @@
 #include "sms.h"
 
 /* Private types and functions shared by the UI task modules. */
-enum { MENU_COUNT = 7, TOOL_COUNT = 9, LIST_ROWS = 3 };
+enum { TOOL_COUNT = 7, LIST_ROWS = 3 };
+
+typedef enum {
+    MENU_CONTACTS, MENU_ZONES, MENU_CHANNELS, MENU_MESSAGES,
+    MENU_CALL_LOG, MENU_PROGRAM, MENU_SETTINGS, MENU_ITEM_COUNT
+} MenuItem;
 
 typedef enum { RADIO_VFO, RADIO_MEMORY_FM, RADIO_MEMORY_DMR } RadioMode;
 typedef enum {
@@ -18,7 +23,7 @@ typedef enum {
 } ChannelResult;
 typedef enum {
     HOME, MENU, CHANNELS, FM_OPTIONS, SMS, TOOLS, INFO, CPS, DETAILS, ZONES, DMR_OPTIONS, DISPLAY_OPTIONS,
-    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS
+    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS, PROGRAM
 } Screen;
 
 typedef struct {
@@ -61,7 +66,7 @@ typedef struct {
     const char *error;
 } FmEditor;
 
-enum { DISPLAY_BRIGHTNESS, DISPLAY_LIGHT_TIME, DISPLAY_CONTRAST, DISPLAY_AUTOLOCK, DISPLAY_LANGUAGE, DISPLAY_COUNT };
+enum { DISPLAY_LANGUAGE, DISPLAY_BRIGHTNESS, DISPLAY_LIGHT_TIME, DISPLAY_CONTRAST, DISPLAY_AUTOLOCK, DISPLAY_COUNT };
 
 typedef struct {
     unsigned values[DISPLAY_COUNT];
@@ -81,8 +86,8 @@ typedef struct {
 } SmsView;
 
 typedef enum {
-    DMR_EDIT_TARGET, DMR_EDIT_SLOT, DMR_EDIT_COLOR, DMR_EDIT_CONTACTS, DMR_EDIT_CALLS,
-    DMR_EDIT_PRESET, DMR_EDIT_POWER, DMR_EDIT_COUNT
+    DMR_EDIT_TARGET, DMR_EDIT_SLOT, DMR_EDIT_COLOR, DMR_EDIT_POWER,
+    DMR_EDIT_PRESET, DMR_EDIT_COUNT
 } DmrField;
 
 typedef struct {
@@ -168,13 +173,19 @@ void packet_ui_load(uint8_t *scratch);
 bool append_packet_mode(unsigned offset, const uint8_t entry[4]);
 void packet_ui_refresh(RadioView *, PacketConfig *);
 void packet_menu_open(Screen from);
+void packet_log_open(Screen from);
+PacketMode packet_active_mode(void);
 const char *channel_signal(unsigned slot);
 Screen packet_menu_key(RadioView *, uint32_t, const char **);
 void draw_packets(const RadioView *view, const char *notice);
 bool packet_command(char *);
 bool draw_packet_banner(unsigned y);
 void draw_home(const RadioView *view, const HomeViewState *state);
-void draw_menu(unsigned cursor, RadioMode mode);
+unsigned menu_item_count(RadioMode mode);
+MenuItem menu_item_at(RadioMode mode, unsigned index);
+void draw_menu(unsigned cursor, RadioMode mode, PacketMode packet_mode);
+unsigned program_item_count(RadioMode mode);
+void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const char *notice);
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice);
 void draw_store_channel(const char *entry, const char *notice);
 void draw_serial_console(bool ready, bool live);

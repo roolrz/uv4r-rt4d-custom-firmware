@@ -179,6 +179,9 @@ static void verify_packets(void)
 {
     tap(KEY_MENU);
     tap(KEY_UP);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     CHECK(!strcmp(lines[0],"MDC / APRS"));
     /* Type a new ID with both numeric and alphabetic modes. */
@@ -212,6 +215,8 @@ static void verify_packets(void)
     for (unsigned i=0; i<2; ++i) {
         tap(KEY_MENU);
         tap(KEY_UP);
+        tap(KEY_UP);
+        tap(KEY_MENU);
         tap(KEY_MENU);
         tap(KEY_DOWN);
         tap(KEY_MENU);
@@ -247,6 +252,16 @@ static void verify_packets(void)
             CHECK(!afsk_active && !(rf[0x36]&0x80));
         }
     }
+    /* Verify MDC/APRS Call log directly from the FM main menu. */
+    tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    CHECK(strcmp(lines[0], "菜单4/6") == 0 && strcmp(channel_title, "呼叫记录 (MDC)") == 0);
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "MSG TEST-1"));
+    tap(KEY_BACK);
+    tap(KEY_BACK);
     supply_voltage=false;
     vTaskDelay(550);
 }
@@ -272,9 +287,7 @@ static void check_ui(void *argument)
     CHECK(strcmp(channel_title, "上海BR4AD") == 0 && !*large_frequency);
     CHECK(strstr(lines[32], "438.50000") && strstr(lines[32], "FM-W"));
     tap(KEY_MENU);
-    tap(KEY_UP);
-    tap(KEY_UP);
-    tap(KEY_UP);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "区域") == 0 && strcmp(lines[32], "测试区域") == 0);
     tap(KEY_BACK);
@@ -376,8 +389,9 @@ static void check_ui(void *argument)
     tap(KEY_SIDE1);
     CHECK(strcmp(lines[49], "超低功率") == 0 && strcmp(lines[0], "A FM VFO") == 0 && power_glyph == 'U');
     tap(KEY_MENU);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    tap(KEY_MENU);
     tap(KEY_MENU);
     for (unsigned i = 0; i < FM_EDIT_POWER; ++i) {
         tap(KEY_DOWN);
@@ -389,15 +403,16 @@ static void check_ui(void *argument)
     tap(KEY_BACK);
     tap(KEY_BACK);
     tap(KEY_BACK);
+    tap(KEY_BACK);
     CHECK(strcmp(lines[0], "A FM VFO") == 0 && power_glyph == 'U');
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
     tap(KEY_DOWN);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     CHECK(strstr(lines[0], "超低档不能保存"));
-    tap(KEY_UP);
     tap(KEY_BACK);
     tap(KEY_BACK);
     detector = 0;
@@ -445,7 +460,10 @@ static void check_ui(void *argument)
     CHECK(strcmp(large_frequency, "145.50625") == 0);
 
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "菜单1/7") == 0 && strcmp(channel_title, "信道列表") == 0 && analog_route);
+    CHECK(strcmp(lines[0], "菜单1/6") == 0 && strcmp(channel_title, "联系人") == 0 && analog_route);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
+    CHECK(strcmp(lines[0], "菜单3/6") == 0 && strcmp(channel_title, "信道列表") == 0);
     tap(KEY_MENU);
     CHECK(strstr(lines[0], "DMR") && strstr(lines[16], "0004") && strstr(lines[32], "0006"));
     CHECK(strstr(lines[32], "上海BR4AD") && strstr(lines[48], "0007未命名") && analog_route);
@@ -468,7 +486,10 @@ static void check_ui(void *argument)
 
     /* Confirm an FM channel follows user power, then check a fixed neighbour. */
     tap(KEY_MENU);
-    tap(KEY_DOWN);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    CHECK(strcmp(channel_title, "编程 (APRS)") == 0);
+    tap(KEY_MENU);
     tap(KEY_DOWN);
     tap(KEY_MENU);
     for (unsigned i = 1; i < FM_EDIT_POWER; ++i) tap(KEY_DOWN);
@@ -478,6 +499,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     CHECK(!strcmp(lines[0], "全局用户功率") && !strcmp(lines[16], "高功率"));
     tap(KEY_MENU);
+    tap(KEY_BACK);
     tap(KEY_BACK);
     tap(KEY_BACK);
     CHECK(power_glyph == 'H' && stock_le16(power_flash) == 0xb405);
@@ -513,9 +535,11 @@ static void check_ui(void *argument)
     vTaskDelay(220);
     CHECK(power_glyph == 'U' && hf_frequency_hz == 438500000u && hf_bias_writes == 2);
     tap(KEY_MENU);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
+    tap(KEY_UP);
+    tap(KEY_UP);
     tap(KEY_MENU);
+    tap(KEY_MENU);
+    tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "数字功率") == 0 && strcmp(lines[16], "超低功率") == 0);
@@ -523,6 +547,7 @@ static void check_ui(void *argument)
     CHECK(!strcmp(lines[0], "全局用户功率") && !strcmp(lines[16], "高功率"));
     tap(KEY_DOWN);
     tap(KEY_MENU);
+    tap(KEY_BACK);
     tap(KEY_BACK);
     tap(KEY_BACK);
     vTaskDelay(220);
@@ -533,12 +558,16 @@ static void check_ui(void *argument)
     tap_front(FRONT_RED);
     CHECK(strstr(lines[0], "A DMR0004"));
     tap_front(FRONT_FOUR_DOTS);
-    CHECK(strcmp(lines[0], "菜单1/7") == 0 && strcmp(channel_title, "信道列表") == 0);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
-    CHECK(strcmp(lines[0], "菜单3/7") == 0 && strcmp(channel_title, "数字设置") == 0);
+    CHECK(strcmp(lines[0], "菜单1/7") == 0 && strcmp(channel_title, "联系人") == 0);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "联系人") == 0 && strcmp(lines[16], "中继测试") == 0);
+    tap(KEY_BACK);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "菜单6/7") == 0 && strcmp(channel_title, "编程 (数字)") == 0);
     tap_front(FRONT_FOUR_DOTS);
-    CHECK(strcmp(lines[0], "数字设置1/3") == 0);
+    tap_front(FRONT_FOUR_DOTS);
+    CHECK(strcmp(lines[0], "数字设置1/2") == 0);
     tap(KEY_MENU);
     tap(KEY_4);
     tap(KEY_6);
@@ -547,16 +576,27 @@ static void check_ui(void *argument)
     tap(KEY_1);
     tap(KEY_MENU);
     CHECK(strstr(lines[16], "00046001"));
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
-    tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "联系人") == 0 && strcmp(lines[16], "中继测试") == 0);
     tap(KEY_BACK);
-    tap(KEY_DOWN);
+    tap(KEY_BACK);
+    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "菜单5/7") == 0 && strcmp(channel_title, "呼叫记录 (DMR)") == 0);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "通话记录") == 0 && strstr(lines[16], "00046001"));
     tap(KEY_BACK);
+    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "菜单4/7") == 0 && strcmp(channel_title, "短消息") == 0);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "预设 1/1") == 0);
+    tap(KEY_HASH);
+    CHECK(strcmp(lines[48], "井键重试") == 0 && flash_writes == 1);
+    tap(KEY_BACK | KEY_HASH);
+    CHECK(strcmp(lines[0], "菜单4/7") == 0 && strcmp(channel_title, "短消息") == 0 && flash_writes == 1);
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[48], "井键重试") == 0);
+    flash_locked = false;
+    tap(KEY_HASH);
+    CHECK(strcmp(lines[48], "已存为草稿") == 0 && flash_writes == 3);
+    CHECK(draft[0] == SMS_DRAFT && memcmp(draft + SMS_BODY_OFFSET, "TEST", 4) == 0);
     tap(KEY_BACK);
     vTaskDelay(400);
     keys = KEY_PTT;
@@ -591,8 +631,9 @@ static void check_ui(void *argument)
     vTaskDelay(55);
 
     tap(KEY_MENU);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    tap(KEY_MENU);
     tap(KEY_MENU);
     for (unsigned i = 0; i < 4; ++i) {
         tap(KEY_DOWN);
@@ -606,14 +647,19 @@ static void check_ui(void *argument)
     CHECK(strstr(lines[32], "88.5") && rf[0x07] == 1827);
     tap(KEY_BACK);
     tap(KEY_BACK);
+    tap(KEY_BACK);
 
     tap(KEY_MENU);
     tap(KEY_UP);
-    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "菜单6/6") == 0 && strcmp(channel_title, "设置") == 0);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "工具1/3") == 0);
+    CHECK(strcmp(lines[0], "设置1/3") == 0);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     CHECK(led == BOARD_LED_OFF);
+    tap(KEY_UP);
+    tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(cps_active && strcmp(lines[32], "等待连接") == 0);
@@ -622,27 +668,6 @@ static void check_ui(void *argument)
     CHECK(status_writes == writes_before_cps);
     tap(KEY_BACK);
     CHECK(!cps_active && status_writes > writes_before_cps && strstr(status_line, "PAGE=TOOLS"));
-    tap(KEY_BACK);
-
-    tap(KEY_UP);
-    tap(KEY_UP);
-    tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "预设 1/1") == 0);
-    tap(KEY_HASH);
-    CHECK(strcmp(lines[48], "井键重试") == 0 && flash_writes == 1);
-    tap(KEY_BACK | KEY_HASH);
-    CHECK(strcmp(lines[0], "菜单4/7") == 0 && strcmp(channel_title, "短消息") == 0 && flash_writes == 1);
-    tap(KEY_MENU);
-    CHECK(strcmp(lines[48], "井键重试") == 0);
-    flash_locked = false;
-    tap(KEY_HASH);
-    CHECK(strcmp(lines[48], "已存为草稿") == 0 && flash_writes == 3);
-    CHECK(draft[0] == SMS_DRAFT && memcmp(draft + SMS_BODY_OFFSET, "TEST", 4) == 0);
-    tap(KEY_BACK);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
-    tap(KEY_MENU);
-    tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
@@ -745,7 +770,9 @@ static void check_ui(void *argument)
     CHECK(!dmr_audio && radio_read_status().dmr.phase == DMR_IDLE);
     command("channel select 1024\r", "OK channel selected");
     command("exit\r", "OK bye");
-    CHECK(!cps_active && strcmp(lines[0], "工具3/3") == 0);
+    CHECK(!cps_active && strcmp(lines[0], "设置2/3") == 0);
+    tap(KEY_UP);
+    tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(!strcmp(lines[0], "全局用户功率"));
@@ -756,9 +783,7 @@ static void check_ui(void *argument)
     tap(KEY_DOWN);
     tap(KEY_MENU);
     CHECK(user_power() == FM_POWER_LOW);
-    for (unsigned i = 0; i < 5; ++i) {
-        tap(KEY_UP);
-    }
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     tap(KEY_BACK);
     tap(KEY_BACK);
@@ -893,30 +918,25 @@ static void check_ui(void *argument)
     vTaskDelay(40);
     CHECK(led == BOARD_LED_RX);
 
-    /* Display & Keys -> Language: wrap-around cycle, dedicated edit view, BACK revert, MENU commit & persist. */
+    /* Settings -> Display & Keys -> Language (item 1 on page 1): wrap-around cycle, BACK revert, MENU commit & persist. */
     tap(KEY_MENU);
     tap(KEY_UP);
-    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "菜单7/7") == 0 && strcmp(channel_title, "设置") == 0);
     tap(KEY_MENU);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
-    tap(KEY_DOWN);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "屏幕与按键1/2") == 0);
-    tap(KEY_UP);
-    CHECK(strcmp(lines[0], "屏幕与按键2/2") == 0 && strstr(lines[32], "语言") && strstr(lines[32], "自动"));
+    CHECK(strcmp(lines[0], "屏幕与按键1/2") == 0 && strstr(lines[16], "语言") && strstr(lines[16], "自动"));
     tap(KEY_MENU);
     /* KEY_DOWN wraps immediately from Auto -> English. */
     tap(KEY_DOWN);
     CHECK(strcmp(lines[0], "Language") == 0 && strcmp(channel_title, "< English >") == 0 &&
           strcmp(lines[48], "OK save BACK undo") == 0);
     tap(KEY_BACK);
-    CHECK(strcmp(lines[0], "屏幕与按键2/2") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_AUTO);
+    CHECK(strcmp(lines[0], "屏幕与按键1/2") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_AUTO);
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "Display & keys2/2") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_EN);
+    CHECK(strcmp(lines[0], "Display & keys1/2") == 0 && ((resume_record[3] >> 3) & 3u) == UI_LANG_PREF_EN);
     semihost(4, "MDC1200 and APRS FIFO/PTT, radio, device and keypad scheduling under LCD load, DMR A/B, SWD, shell, CPS, i18n and SMS OK (mocked board)\n");
     semihost(0x20, (uint32_t[]){0x20026u, 0});
     radio_panic();

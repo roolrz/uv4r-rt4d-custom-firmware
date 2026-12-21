@@ -359,8 +359,8 @@ static void format_display_value(Line *line, unsigned field, unsigned value)
 void draw_display_options(const DisplaySettings *display, const char *notice)
 {
     const char *const labels[] = {
-        TR(STR_BRIGHTNESS), TR(STR_LIGHT_TIME),
-        TR(STR_CONTRAST), TR(STR_AUTO_LOCK), TR(STR_LANGUAGE)
+        TR(STR_LANGUAGE), TR(STR_BRIGHTNESS), TR(STR_LIGHT_TIME),
+        TR(STR_CONTRAST), TR(STR_AUTO_LOCK)
     };
     Line line = {0};
     if (display->editing) {
@@ -417,7 +417,7 @@ bool handle_display_options(DisplaySettings *display, uint32_t pressed)
         }
         display->editing = false;
     } else if (move) {
-        static const unsigned choices[DISPLAY_COUNT] = {5, 64, 51, 64, UI_LANG_PREF_COUNT};
+        static const unsigned choices[DISPLAY_COUNT] = {UI_LANG_PREF_COUNT, 5, 64, 51, 64};
         unsigned count = choices[field];
         if (field == DISPLAY_LANGUAGE) {
             display->value = (display->value + (pressed & KEY_UP ? 1u : count - 1u)) % count;
@@ -578,14 +578,6 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             lcd_text(2, y, TR(STR_COLOR_CODE));
             line_number(&line, profile->channel.color_code);
             lcd_right_text(126, y, line.text);
-            break;
-        case DMR_EDIT_CONTACTS:
-            lcd_text(2, y, TR(STR_CONTACTS));
-            lcd_right_text(126, y, ">");
-            break;
-        case DMR_EDIT_CALLS:
-            lcd_text(2, y, TR(STR_CALL_HISTORY));
-            lcd_right_text(126, y, ">");
             break;
         case DMR_EDIT_PRESET:
             lcd_text(2, y, TR(STR_RELOAD_CHANNEL));

@@ -261,22 +261,51 @@ const char *channel_signal(unsigned slot)
 }
 
 static Screen previous_screen;
+static bool log_only;
+
+PacketMode packet_active_mode(void)
+{
+    return config.mode;
+}
 
 void packet_menu_open(Screen from)
 {
     previous_screen=from;
     editor.active=false;
+    log_only=false;
     cursor=config.mode;
     page=0;
+}
+
+void packet_log_open(Screen from)
+{
+    previous_screen=from;
+    editor.active=false;
+    log_only=true;
+    cursor=latest.serial ? LAST_RX : inbox.serial ? INBOX : LAST_RX;
+    page=1;
 }
 
 Screen packet_menu_key(RadioView *view, uint32_t key, const char **notice)
 {
     if (editor.active) edit_key(key,notice);
     else if (page) {
-        if (key & (KEY_BACK|KEY_MENU)) page=0;
-        else if ((key & (KEY_UP|KEY_DOWN)) && strlen(cursor==INBOX ? inbox.text : latest.text)>48)
-            page=3-page;
+        if (key & KEY_BACK) {
+            if (log_only) return previous_screen;
+            page=0;
+        } else if (key & KEY_MENU) {
+            if (log_only) {
+                cursor = cursor == LAST_RX ? INBOX : LAST_RX;
+                page = 1;
+            } else {
+                page = 0;
+            }
+        } else if (key & (KEY_UP|KEY_DOWN)) {
+            if (strlen(cursor==INBOX ? inbox.text : latest.text)>48)
+                page=3-page;
+            else if (log_only)
+                cursor = cursor == LAST_RX ? INBOX : LAST_RX;
+        }
     } else if ((key & KEY_HASH) && cursor<=APRS_LISTEN) {
         PacketMode mode=(PacketMode)cursor;
         if (view->mode!=RADIO_MEMORY_FM || view->memory_scan)
@@ -322,14 +351,16 @@ void draw_packets(const RadioView *view, const char *notice)
     const PacketReport *report=cursor==INBOX ? &inbox : &latest;
     if (page) {
         if (!report->serial) {
-            lcd_text(2,0,cursor==INBOX ? TR(STR_LAST_MSG) : TR(STR_LAST_RX));
+            draw_header_bar(cursor==INBOX ? TR(STR_LAST_MSG) : TR(STR_LAST_RX), 1u, 1u);
             lcd_text(2,16,TR(STR_NO_PACKETS));
             lcd_text(2,48,TR(STR_BACK_TO_EXIT));
             return;
         }
         if (strlen(report->text)<=48) page=1;
         describe(&l,report);
-        draw_line(0,&l);
+        draw_header_bar(l.text, 1u, 1u);
+        l.length=0;
+        l.text[0]='\0';
         unsigned start=(page-1)*48;
         for (unsigned i=0; i<48 && i+start<strlen(report->text); ++i) {
             line_char(&l,report->text[start+i]);

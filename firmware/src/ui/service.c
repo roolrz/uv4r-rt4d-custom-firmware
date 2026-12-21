@@ -70,7 +70,7 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     unsigned slot = view->mode == RADIO_VFO ? 0u : view->slot + 1u;
     static const char *const pages[] = {
         "HOME", "MENU", "CHANNELS", "FM-SETTINGS", "SMS", "TOOLS", "DIAGNOSTICS", "CPS", "DETAILS", "ZONES",
-        "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE", "PACKETS"
+        "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE", "PACKETS", "PROGRAM"
     };
     line_text(&line, "DM-UV4R ");
     line_text(&line, mode);
