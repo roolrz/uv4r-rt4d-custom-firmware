@@ -236,14 +236,14 @@ static void draw_frequency(const RadioView *view, const FmSettings *settings, co
                          settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
     line_frequency(&line, frequency);
     lcd_frequency(4, 16, line.text);
-    draw_side_badge(34, view->side);
+    draw_side_badge(33, view->side);
     line = (Line){0};
     line_text(&line, "VFO S");
     line_number(&line, settings->squelch);
-    lcd_text(12, 34, line.text);
+    lcd_text(12, 33, line.text);
     line = (Line){0};
     line_step(&line, settings->step);
-    lcd_right_text(126, 34, line.text);
+    lcd_right_text(126, 33, line.text);
 }
 
 static void format_zone_slot(Line *line, const RadioView *view)
@@ -330,7 +330,8 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
             if (state->locked) {
                 lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
             } else {
-                draw_softkeys(TR(STR_MENU), "A/B");
+                draw_softkeys(TR(STR_SOFTKEY_CALL), "A/B");
+                lcd_centered_text(STATUS_Y, 16, TR(STR_MENU));
             }
         } else {
             lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));
@@ -343,12 +344,12 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
     line_frequency(&line, tx);
     lcd_frequency(4, 16, line.text);
 
-    draw_icon(2, 38, ICON_TX);
-    lcd_text(13, 34, TR(STR_STATUS_TX));
+    draw_icon(2, 37, ICON_TX);
+    lcd_text(13, 33, TR(STR_STATUS_TX));
     if (settings->tx_tone.kind) {
         line = (Line){0};
         line_tone(&line, settings->tx_tone);
-        lcd_right_text(126, 34, line.text);
+        lcd_right_text(126, 33, line.text);
     }
     lcd_rect(0, 48, 128, 1);
     lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));

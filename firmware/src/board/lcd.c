@@ -276,8 +276,8 @@ void lcd_frequency(unsigned x, unsigned y, const char *digits)
         if (*digits >= ' ' && *digits <= '~' && *digits != ' ') {
             const uint8_t *columns = stock_glyph((uint8_t)*digits);
             uint16_t fallback = glyph(*digits);
-            for (unsigned row = 0; row < 20 && y + row < HEIGHT; ++row) {
-                unsigned source_y = 2u + row * 12u / 20u;
+            for (unsigned row = 0; row < 15u && y + row < HEIGHT; ++row) {
+                unsigned source_y = 2u + row * 12u / 15u;
                 for (unsigned col = 0; col < width; ++col) {
                     if (pixel_in_glyph(columns, fallback, col / scale, source_y)) {
                         set_pixel(x + col, y + row);

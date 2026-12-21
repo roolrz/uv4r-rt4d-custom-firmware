@@ -162,7 +162,7 @@ static void verify_dmr_call(void)
     vTaskDelay(220);
     CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[0], "dBm") &&
           strcmp(large_frequency, "00001234") == 0 && strstr(lines[33], "来话") && strstr(lines[33], "T1"));
-    CHECK(strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
+    CHECK(strstr(lines[49], "呼叫") && strstr(lines[49], "A/B") && strcmp(channel_title, "菜单") == 0);
 }
 
 static void inject_fifo(const uint8_t *bytes, unsigned size)
@@ -273,7 +273,7 @@ static void check_ui(void *argument)
     vTaskDelay(100);
     CHECK(power_ons == 1 && strcmp(lines[0], "--dBm") == 0 && font_attached);
     CHECK(strcmp(large_frequency, "145.50000") == 0);
-    CHECK(strstr(lines[34], "AVFO S7") && strstr(lines[34], "6.25 KHZ"));
+    CHECK(strstr(lines[33], "AVFO S7") && strstr(lines[33], "6.25 KHZ"));
     CHECK(strstr(status_line, "VFO SLOT=0 RX=145.50000 MHZ PAGE=HOME"));
     supply_voltage = true;
     vTaskDelay(9650);
@@ -380,15 +380,15 @@ static void check_ui(void *argument)
     tap(KEY_HASH);
     CHECK(strstr(lines[32], "BZ1/0007"));
     tap(KEY_HASH);
-    CHECK(strstr(lines[34], "BVFO"));
+    CHECK(strstr(lines[33], "BVFO"));
     tap(KEY_HASH);
     CHECK(strstr(lines[32], "BALL/0007"));
     tap(KEY_BACK);
-    CHECK(strstr(lines[34], "AVFO") && strcmp(large_frequency, "145.50000") == 0);
+    CHECK(strstr(lines[33], "AVFO") && strcmp(large_frequency, "145.50000") == 0);
     tap(KEY_SIDE1);
     CHECK(strcmp(lines[49], "高功率") == 0 && power_glyph == 'H' && strcmp(large_frequency, "145.50000") == 0);
     tap(KEY_SIDE1);
-    CHECK(strcmp(lines[49], "超低功率") == 0 && strstr(lines[34], "AVFO") && power_glyph == 'U');
+    CHECK(strcmp(lines[49], "超低功率") == 0 && strstr(lines[33], "AVFO") && power_glyph == 'U');
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
@@ -405,7 +405,7 @@ static void check_ui(void *argument)
     tap(KEY_BACK);
     tap(KEY_BACK);
     tap(KEY_BACK);
-    CHECK(strstr(lines[34], "AVFO") && power_glyph == 'U');
+    CHECK(strstr(lines[33], "AVFO") && power_glyph == 'U');
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
@@ -433,7 +433,7 @@ static void check_ui(void *argument)
     vTaskDelay(520);
     keys = KEY_PTT;
     vTaskDelay(250);
-    CHECK(led == BOARD_LED_TX && strstr(lines[0], "dBm") && strstr(lines[34], "发射") &&
+    CHECK(led == BOARD_LED_TX && strstr(lines[0], "dBm") && strstr(lines[33], "发射") &&
           strcmp(channel_title, "松开结束") == 0 && rf[0x36] == 0x50c0);
     stall_display();
     keys = 0;
@@ -443,7 +443,7 @@ static void check_ui(void *argument)
     CHECK(led == BOARD_LED_RX && strcmp(lines[49], "接收") == 0);
     supply_voltage = false;
     tap(KEY_SIDE1);
-    CHECK(strcmp(lines[49], "低功率") == 0 && strstr(lines[34], "AVFO") && power_glyph == 'L');
+    CHECK(strcmp(lines[49], "低功率") == 0 && strstr(lines[33], "AVFO") && power_glyph == 'L');
     tap(KEY_4);
     tap(KEY_3);
     tap(KEY_8);
@@ -472,7 +472,7 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     CHECK(strstr(lines[32], "AALL/0006") && strcmp(channel_title, "上海BR4AD") == 0 && !*large_frequency && analog_route);
     tap(KEY_HASH);
-    CHECK(strstr(lines[34], "AVFO") && strcmp(large_frequency, "145.50625") == 0);
+    CHECK(strstr(lines[33], "AVFO") && strcmp(large_frequency, "145.50625") == 0);
     tap(KEY_HASH);
     CHECK(strstr(lines[32], "AALL/0006"));
     tap(KEY_STAR);
@@ -615,7 +615,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     CHECK(strstr(lines[32], "AALL/0006"));
     tap(KEY_HASH);
-    CHECK(strstr(lines[34], "AVFO"));
+    CHECK(strstr(lines[33], "AVFO"));
     keys = KEY_STAR;
     vTaskDelay(725);
     keys = 0;
@@ -808,7 +808,7 @@ static void check_ui(void *argument)
     vTaskDelay(725);
     keys = 0;
     vTaskDelay(55);
-    CHECK(home_icons[LOCK_ICON][0] == 0 && strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
+    CHECK(home_icons[LOCK_ICON][0] == 0 && strstr(lines[49], "呼叫") && strstr(lines[49], "A/B") && strcmp(channel_title, "菜单") == 0);
 
     /* The analog handoff still works when the module doesn't acknowledge 0x42. */
     unsigned boots_before_switch = power_ons;
@@ -1296,7 +1296,7 @@ void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 }
 void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 {
-    bool side_badge = x == 1 && w == 9 && (y == 33 || y == 35) && h == 13;
+    bool side_badge = x == 1 && w == 9 && (y == 33 || y == 34) && h == 13;
     bool power_badge = x == 84 && w == 7 && y == 1 && h == 13;
     bool call_header = x == 0 && y == 0 && w == 128 && h == 15;
     bool dial_badge = x == 1 && y == 0 && w <= 40 && h == 15;
@@ -1344,7 +1344,7 @@ void lcd_frequency(unsigned x, unsigned y, const char *label)
 
 void lcd_centered_text(unsigned y, unsigned height, const char *label)
 {
-    CHECK((y == 16 || y == 47 || y == 48) && (height == 16 || height == 32) && strlen(label) < sizeof channel_title);
+    CHECK((y == 16 || y == 47 || y == 48 || y == 49) && (height == 15 || height == 16 || height == 32) && strlen(label) < sizeof channel_title);
     strcpy(channel_title, label);
 }
 
