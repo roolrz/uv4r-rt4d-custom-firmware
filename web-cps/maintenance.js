@@ -776,7 +776,7 @@ function renderMaintenance() {
           <ol class="guide">
             <li>Extract settings, 1024 channels, DMR contacts, and RX groups from an unzipped <code>spi-nor.bin</code>.</li>
             <li><strong>Safety guard:</strong> Only writable codeplug sectors are extracted; factory RF calibration (<code>0x000000–0x001FFF</code>) and fonts (<code>0x164000–0x251FFF</code>) are never modified.</li>
-            <li>Connect & Read your radio first (Tools → PC Program), then import <code>spi-nor.bin</code> to review diffs and Write to Radio.</li>
+            <li>Connect & Read your radio first (Settings → PC programming), then import <code>spi-nor.bin</code> to review diffs and Write to Radio.</li>
           </ol>
           <div class="actions">
             <button id="restoreSpiCodeplug" type="button" ${maintState.running ? 'disabled' : ''}>Load Codeplug from spi-nor.bin…</button>
@@ -878,7 +878,7 @@ function renderMaintenance() {
           <ol class="guide">
             <li>支持从备份包解压出的 <code>spi-nor.bin</code> 提取设置、1024 信道、数字联系人与接收组。</li>
             <li><strong>安全保护：</strong>仅提取可写码表扇区，绝不触碰出厂校准（<code>0x000000–0x001FFF</code>）和字库（<code>0x164000–0x251FFF</code>）。</li>
-            <li>先在顶部「连接并读取」当前电台（固件进入「工具 → 电脑写频」），再导入 <code>spi-nor.bin</code> 核对差异后点击顶部「写入电台」。</li>
+            <li>先在顶部「连接并读取」当前电台（固件进入「设置 → 电脑写频」），再导入 <code>spi-nor.bin</code> 核对差异后点击顶部「写入电台」。</li>
           </ol>
           <div class="actions">
             <button id="restoreSpiCodeplug" type="button" ${maintState.running ? 'disabled' : ''}>从 spi-nor.bin 载入码表…</button>

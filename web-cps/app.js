@@ -33,7 +33,7 @@ function example() {
   return new Project(data,true);
 }
 let project=example(), page='channels', key=1, radio=null, pending=false, busy=false;
-const introText=()=>t('示例项目仅供预览。请在电台「工具」中选择「电脑写频」或「电脑备份」，再连接并读取。','Sample project for preview only. On the radio, open Tools -> PC Program or PC Backup, then Connect & Read.');
+const introText=()=>t('示例项目仅供预览。请在电台「设置」中选择「电脑写频」或「电脑备份」，再连接并读取。','Sample project for preview only. On the radio, open Settings -> PC programming or PC backup, then Connect & Read.');
 function notice(text,bad=false) {
   $('#notice').textContent=text;
   $('#notice').classList.toggle('bad',bad);

@@ -17,8 +17,8 @@
 
 | 目录 | 说明 | 状态 |
 | --- | --- | --- |
-| [`firmware/`](firmware/) | 面向 AT32F423（`0x08002800` 启动）的独立 FreeRTOS V11.3.0 固件，支持模拟 FM、DMR（HF6853）、128×64 GBK 面板 UI、断电恢复信道、三级/全局功率、实验性 MDC1200 与 APRS、短信浏览、USART6 调试终端和 PTT 烧录工具。 | 开发中 |
-| [`web-cps/`](web-cps/) | 零前端依赖静态网页写频工具（支持浏览器 Web Serial 及 Python 本机串口代理 `local.py`）。支持 FM/DMR 信道、数字联系人、接收组、设备设置、MDC1200/APRS 配置，并内置**「固件与备份」**向导（刷入 Dumper → 读取全量 ZIP 备份 → 刷写/恢复固件 → 从 `spi-nor.bin` 安全恢复码表）。 | 开发中 |
+| [`firmware/`](firmware/) | 面向 AT32F423（`0x08002800` 启动）的独立 FreeRTOS V11.3.0 固件，支持模拟 FM、DMR（HF6853）、目录化中/英文 i18n 语言包、128×64 标准主屏（11 格 S1–S9+20 信号条 + dBm RSSI、左右软键条与独立来话/发射通话界面）、功能机风格图标轮播主菜单、断电恢复信道与语言偏好、三级/全局功率、实验性 MDC1200 与 APRS、DMR 短信浏览、USART6 调试终端和 PTT 烧录工具。 | 开发中 |
+| [`web-cps/`](web-cps/) | 零前端依赖中英双语静态网页写频工具（支持浏览器 Web Serial 及 Python 本机串口代理 `local.py`）。支持 FM/DMR 信道、数字联系人、接收组、设备设置、MDC1200/APRS 配置，并内置**「固件与备份」**向导（刷入 Dumper → 读取全量 ZIP 备份 → 刷写/恢复固件 → 从 `spi-nor.bin` 安全恢复码表）。 | 开发中 |
 | [`dumper-restorer/`](dumper-restorer/) | 仅占 2 KiB（`0x08002800–0x08002FFF`）的只读转储固件与 Python 备份/合并工具，用于读取主控 Flash（含 10 KiB Bootloader）、AT32 系统启动区、用户系统数据与整片外置 SPI NOR。 | 可用 |
 | [`hf685x/`](hf685x/) | 配套 HF685x（FM100B V1.2.0.32）数字模块的离线拆解、模块化重建与 M17 基带实验。**仅供离线研究与 QEMU 仿真，严禁直接刷机。** | 离线研究 WIP |
 | [`docs/flash-layout.md`](docs/flash-layout.md) | 已核对的 AT32F423 与外置 SPI NOR 存储布局、只读保护边界和备份清单说明。 | 参考文档 |
