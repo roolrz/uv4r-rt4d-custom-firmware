@@ -311,18 +311,18 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
         dmr_id_text(id, incoming ? state->dmr->call.source : view->memory_dmr.contact_id);
         lcd_frequency(8, 16, id);
 
-        draw_icon(2, 38, incoming ? ICON_RX : status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
+        draw_icon(2, 37, incoming ? ICON_RX : status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
         line_text(&line, incoming ? TR(STR_CALL_INCOMING) :
                          status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
         if (!incoming) {
             line_char(&line, ' ');
             line_text(&line, view->memory_dmr.contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
         }
-        lcd_text(13, 34, line.text);
+        lcd_text(13, 33, line.text);
 
         unsigned ts = incoming && state->dmr->rx_slot ? state->dmr->rx_slot : view->channel.stock.time_slot;
         if (ts) {
-            lcd_right_text(126, 34, ts == 1u ? "T1" : "T2");
+            lcd_right_text(126, 33, ts == 1u ? "T1" : "T2");
         }
 
         lcd_rect(0, 48, 128, 1);

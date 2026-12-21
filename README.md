@@ -4,6 +4,10 @@
 
 Open-source FreeRTOS firmware, browser-based Web CPS (with guided backup, firmware flashing, and restore), read-only Flash dumper, and offline HF685x digital module research for the **DM-UV4R** handheld transceiver (AT32F423 + BK4819 + HF6853 + 16 MiB SPI NOR).
 
+![DM-UV4R Open Firmware UI Preview (English)](docs/images/ui-preview-en.png)
+
+*Pixel-exact 128×64 LCD renders (top: DMR channel standby with 11-bar S1–S9+20 S-meter & dBm RSSI, FM VFO RX, dedicated DMR incoming call view; bottom: phone-style icon carousel menu, DMR call target dialer, Display & keys / Language settings).*
+
 > [!WARNING]
 > **Work in Progress & Disclaimer — Read Before Flashing**
 >

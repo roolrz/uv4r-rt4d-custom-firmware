@@ -161,7 +161,7 @@ static void verify_dmr_call(void)
     start_dmr_call();
     vTaskDelay(220);
     CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[0], "dBm") &&
-          strcmp(large_frequency, "00001234") == 0 && strstr(lines[34], "来话") && strstr(lines[34], "T1"));
+          strcmp(large_frequency, "00001234") == 0 && strstr(lines[33], "来话") && strstr(lines[33], "T1"));
     CHECK(strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
 }
 
@@ -798,7 +798,7 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "菜单1/7") == 0);
     tap(KEY_BACK);
-    CHECK(strstr(lines[0], "dBm") && strcmp(large_frequency, "00001234") == 0 && strstr(lines[34], "来话"));
+    CHECK(strstr(lines[0], "dBm") && strcmp(large_frequency, "00001234") == 0 && strstr(lines[33], "来话"));
     keys = KEY_STAR;
     vTaskDelay(725);
     keys = 0;
@@ -1299,7 +1299,7 @@ void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
     bool side_badge = x == 1 && w == 9 && (y == 33 || y == 35) && h == 13;
     bool power_badge = x == 84 && w == 7 && y == 1 && h == 13;
     bool call_header = x == 0 && y == 0 && w == 128 && h == 15;
-    bool dial_badge = x == 1 && y == 1 && w <= 40 && h == 13;
+    bool dial_badge = x == 1 && y == 0 && w <= 40 && h == 15;
     CHECK(side_badge || power_badge || call_header || dial_badge);
 }
 void lcd_highlight(unsigned y) { CHECK(y < 64); }
