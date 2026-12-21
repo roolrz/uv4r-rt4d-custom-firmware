@@ -88,6 +88,74 @@ static void draw_list(const char *title, const char *const *items, unsigned coun
     }
 }
 
+static void draw_menu_icon(unsigned x, unsigned y, unsigned index)
+{
+    static const uint32_t icons[MENU_COUNT][24] = {
+        { /* Channels */
+            0x000000u, 0x000000u, 0x3ffffcu, 0x400002u, 0x400002u, 0x4e7ff2u,
+            0x4e7ff2u, 0x4e7ff2u, 0x400002u, 0x400002u, 0x4e7ff2u, 0x4e7ff2u,
+            0x4e7ff2u, 0x400002u, 0x400002u, 0x4e7ff2u, 0x4e7ff2u, 0x4e7ff2u,
+            0x400002u, 0x400002u, 0x400002u, 0x3ffffcu, 0x000000u, 0x000000u,
+        },
+        { /* Radio info */
+            0x000000u, 0x01ff80u, 0x07ffe0u, 0x0e0070u, 0x180018u, 0x30180cu,
+            0x303c0cu, 0x603c06u, 0x601806u, 0x600006u, 0x603806u, 0x601806u,
+            0x601806u, 0x601806u, 0x601806u, 0x601806u, 0x601806u, 0x303c0cu,
+            0x30000cu, 0x180018u, 0x0e0070u, 0x07ffe0u, 0x01ff80u, 0x000000u,
+        },
+        { /* FM / DMR settings */
+            0x000000u, 0x003c00u, 0x003c00u, 0x0e3c70u, 0x1f7ef8u, 0x1ffff8u,
+            0x0ffff0u, 0x0781e0u, 0x0e0070u, 0x0c0030u, 0x7c003eu, 0x78001eu,
+            0x78001eu, 0x7c003eu, 0x0c0030u, 0x0e0070u, 0x0781e0u, 0x0ffff0u,
+            0x1ffff8u, 0x1f7ef8u, 0x0e3c70u, 0x003c00u, 0x003c00u, 0x000000u,
+        },
+        { /* Messages */
+            0x000000u, 0x000000u, 0x000000u, 0x3ffffcu, 0x7ffffeu, 0x70000eu,
+            0x78001eu, 0x6c0036u, 0x660066u, 0x6300c6u, 0x618186u, 0x60c306u,
+            0x606606u, 0x603c06u, 0x601806u, 0x600006u, 0x600006u, 0x600006u,
+            0x600006u, 0x7ffffeu, 0x3ffffcu, 0x000000u, 0x000000u, 0x000000u,
+        },
+        { /* Zones */
+            0x000000u, 0x000000u, 0x000000u, 0x3fc000u, 0x7fe000u, 0x603000u,
+            0x601ffcu, 0x600006u, 0x7ffffeu, 0x600006u, 0x600006u, 0x600006u,
+            0x600006u, 0x600006u, 0x600006u, 0x600006u, 0x600006u, 0x600006u,
+            0x600006u, 0x7ffffeu, 0x3ffffcu, 0x000000u, 0x000000u, 0x000000u,
+        },
+        { /* Tools */
+            0x000000u, 0x000000u, 0x0007c0u, 0x000fe0u, 0x001e30u, 0x003c00u,
+            0x003c00u, 0x003e18u, 0x003ff8u, 0x007ff0u, 0x00ff80u, 0x01f800u,
+            0x03f000u, 0x07e000u, 0x0fc000u, 0x1f8000u, 0x3f0000u, 0x3e0000u,
+            0x360000u, 0x3e0000u, 0x1c0000u, 0x000000u, 0x000000u, 0x000000u,
+        },
+        { /* MDC / APRS */
+            0x000000u, 0x001800u, 0x003c00u, 0x043c20u, 0x0c1830u, 0x191898u,
+            0x3318ccu, 0x3318ccu, 0x3318ccu, 0x191898u, 0x0c1830u, 0x041820u,
+            0x001800u, 0x003c00u, 0x003c00u, 0x007e00u, 0x006600u, 0x00c300u,
+            0x00c300u, 0x01ff80u, 0x018180u, 0x0300c0u, 0x0300c0u, 0x000000u,
+        },
+    };
+    if (index >= MENU_COUNT) {
+        return;
+    }
+    for (unsigned row = 0; row < 24u; ++row) {
+        uint32_t bits = icons[index][row];
+        for (unsigned col = 0; col < 24u; ++col) {
+            if (bits & (0x800000u >> col)) {
+                lcd_rect(x + col, y + row, 1, 1);
+            }
+        }
+    }
+}
+
+static void draw_menu_chevron(unsigned x, unsigned y, bool right)
+{
+    for (unsigned row = 0; row < 10u; ++row) {
+        unsigned dist = row < 5u ? 4u - row : row - 5u;
+        unsigned col = right ? 4u - dist : dist;
+        lcd_rect(x + col, y + row, 2, 1);
+    }
+}
+
 void draw_menu(unsigned cursor, RadioMode mode)
 {
     const char *const items[] = {
@@ -95,7 +163,11 @@ void draw_menu(unsigned cursor, RadioMode mode)
         mode == RADIO_MEMORY_DMR ? TR(STR_DMR_SETTINGS) : TR(STR_FM_SETTINGS),
         TR(STR_MESSAGES), TR(STR_ZONES), TR(STR_TOOLS), "MDC / APRS"
     };
-    draw_list(TR(STR_MENU), items, MENU_COUNT, cursor);
+    draw_header_bar(TR(STR_MENU), cursor + 1u, MENU_COUNT);
+    draw_menu_chevron(12, 26, false);
+    draw_menu_icon(52, 19, cursor);
+    draw_menu_chevron(110, 26, true);
+    lcd_centered_text(47, 16, items[cursor]);
 }
 
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice)

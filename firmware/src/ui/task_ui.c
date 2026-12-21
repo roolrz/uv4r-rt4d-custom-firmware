@@ -270,6 +270,11 @@ static void task_ui(void *argument)
                     last_signal = now - pdMS_TO_TICKS(FM_SCAN_RESUME_MS);
                 }
             } else if (screen == MENU) {
+                int digit = key_digit(pressed);
+                if (digit >= 1 && digit <= (int)MENU_COUNT) {
+                    menu_cursor = (unsigned)(digit - 1);
+                    confirm = true;
+                }
                 if (back) {
                     screen = HOME;
                 } else if (move) {

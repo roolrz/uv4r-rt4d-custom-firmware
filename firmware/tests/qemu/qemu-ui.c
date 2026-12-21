@@ -445,7 +445,7 @@ static void check_ui(void *argument)
     CHECK(strcmp(large_frequency, "145.50625") == 0);
 
     tap(KEY_MENU);
-    CHECK(strcmp(lines[16], "信道列表") == 0 && analog_route);
+    CHECK(strcmp(lines[0], "菜单1/7") == 0 && strcmp(channel_title, "信道列表") == 0 && analog_route);
     tap(KEY_MENU);
     CHECK(strstr(lines[0], "DMR") && strstr(lines[16], "0004") && strstr(lines[32], "0006"));
     CHECK(strstr(lines[32], "上海BR4AD") && strstr(lines[48], "0007未命名") && analog_route);
@@ -533,9 +533,10 @@ static void check_ui(void *argument)
     tap_front(FRONT_RED);
     CHECK(strstr(lines[0], "A DMR0004"));
     tap_front(FRONT_FOUR_DOTS);
-    CHECK(strcmp(lines[0], "菜单1/3") == 0);
+    CHECK(strcmp(lines[0], "菜单1/7") == 0 && strcmp(channel_title, "信道列表") == 0);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
+    CHECK(strcmp(lines[0], "菜单3/7") == 0 && strcmp(channel_title, "数字设置") == 0);
     tap_front(FRONT_FOUR_DOTS);
     CHECK(strcmp(lines[0], "数字设置1/3") == 0);
     tap(KEY_MENU);
@@ -630,7 +631,7 @@ static void check_ui(void *argument)
     tap(KEY_HASH);
     CHECK(strcmp(lines[48], "井键重试") == 0 && flash_writes == 1);
     tap(KEY_BACK | KEY_HASH);
-    CHECK(strcmp(lines[0], "菜单2/3") == 0 && flash_writes == 1);
+    CHECK(strcmp(lines[0], "菜单4/7") == 0 && strcmp(channel_title, "短消息") == 0 && flash_writes == 1);
     tap(KEY_MENU);
     CHECK(strcmp(lines[48], "井键重试") == 0);
     flash_locked = false;
@@ -1313,7 +1314,7 @@ void lcd_frequency(unsigned x, unsigned y, const char *label)
 
 void lcd_centered_text(unsigned y, unsigned height, const char *label)
 {
-    CHECK(y == 16 && (height == 16 || height == 32) && strlen(label) < sizeof channel_title);
+    CHECK((y == 16 || y == 47) && (height == 16 || height == 32) && strlen(label) < sizeof channel_title);
     strcpy(channel_title, label);
 }
 
