@@ -152,41 +152,55 @@ static void draw_s_meter(unsigned bars)
     }
 }
 
-static void draw_signal(const RadioView *view, const FmSettings *settings, const HomeViewState *state)
+static bool read_signal_dbm(const RadioView *view, const FmSettings *settings,
+                            const HomeViewState *state, int *out_dbm)
 {
-    bool valid = false;
-    int dbm = -160;
     if (view->mode == RADIO_MEMORY_DMR) {
         if (state->dmr->phase == DMR_LISTENING && state->dmr->quality_valid) {
             unsigned quality = state->dmr->quality;
-            dbm = -141 + (int)(quality > 21u ? (quality - 21u) * 2u : 0u);
-            if (dbm > -40) {
-                dbm = -40;
-            }
-            valid = true;
+            int dbm = -141 + (int)(quality > 21u ? (quality - 21u) * 2u : 0u);
+            *out_dbm = dbm > -40 ? -40 : dbm;
+            return true;
         }
-    } else {
-        const FmStatus *fm = state->fm;
-        if (fm->active && fm->valid && !fm->transmitting && fm->frequency_10hz == settings->frequency_10hz) {
-            /* BK4819 REG 0x67 RSSI is 0.5 dB/LSB referenced to -160 dBm. */
-            dbm = (int)(fm->rssi / 2u) - 160;
-            valid = true;
-        }
+        return false;
     }
+    const FmStatus *fm = state->fm;
+    if (fm->active && fm->valid && !fm->transmitting && fm->frequency_10hz == settings->frequency_10hz) {
+        /* BK4819 REG 0x67 RSSI is 0.5 dB/LSB referenced to -160 dBm. */
+        *out_dbm = (int)(fm->rssi / 2u) - 160;
+        return true;
+    }
+    return false;
+}
+
+static void format_dbm(Line *line, bool valid, int dbm)
+{
+    if (!valid) {
+        line_text(line, "--dBm");
+        return;
+    }
+    if (dbm < 0) {
+        line_char(line, '-');
+        line_number(line, (uint32_t)(-dbm));
+    } else {
+        line_number(line, (uint32_t)dbm);
+    }
+    line_text(line, "dBm");
+}
+
+static void draw_signal(const RadioView *view, const FmSettings *settings, const HomeViewState *state)
+{
+    int dbm = -160;
+    bool valid = read_signal_dbm(view, settings, state, &dbm);
     draw_s_meter(valid ? dbm_to_s_bars(dbm) : 0u);
     Line rssi = {0};
-    if (valid) {
-        if (dbm < 0) {
-            line_char(&rssi, '-');
-            line_number(&rssi, (uint32_t)(-dbm));
-        } else {
-            line_number(&rssi, (uint32_t)dbm);
-        }
-        line_text(&rssi, "dBm");
-    } else {
-        line_text(&rssi, "--dBm");
-    }
+    format_dbm(&rssi, valid, dbm);
     lcd_text(RSSI_X, 0, rssi.text);
+}
+
+static const char *power_letter(FmPower power)
+{
+    return power == FM_POWER_ULTRA_LOW ? "U" : power == FM_POWER_HIGH ? "H" : "L";
 }
 
 static void draw_header(const RadioView *view, const FmSettings *settings, const HomeViewState *state)
@@ -194,7 +208,7 @@ static void draw_header(const RadioView *view, const FmSettings *settings, const
     bool digital = view->mode == RADIO_MEMORY_DMR;
     draw_signal(view, settings, state);
     FmPower power = digital ? dmr_power(view) : settings->power;
-    lcd_text(POWER_X, 0, power == FM_POWER_ULTRA_LOW ? "U" : power == FM_POWER_HIGH ? "H" : "L");
+    lcd_text(POWER_X, 0, power_letter(power));
     if (follows_user(view)) {
         lcd_invert_rect(POWER_X, 1, 7, 13);
     }
@@ -232,19 +246,24 @@ static void draw_frequency(const RadioView *view, const FmSettings *settings, co
     lcd_right_text(126, 34, line.text);
 }
 
+static void format_zone_slot(Line *line, const RadioView *view)
+{
+    if (view->zone_active) {
+        line_char(line, 'Z');
+        line_number(line, view->zone_index + 1u);
+    } else {
+        line_text(line, "ALL");
+    }
+    line_char(line, '/');
+    line_slot(line, view->slot + 1u);
+}
+
 static void draw_channel_summary(const RadioView *view, const FmSettings *settings, bool digital)
 {
     lcd_centered_text(16, 16, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
     draw_side_badge(32, view->side);
     Line line = {0};
-    if (view->zone_active) {
-        line_char(&line, 'Z');
-        line_number(&line, view->zone_index + 1u);
-    } else {
-        line_text(&line, "ALL");
-    }
-    line_char(&line, '/');
-    line_slot(&line, view->slot + 1u);
+    format_zone_slot(&line, view);
     lcd_text(12, 32, line.text);
 
     line = (Line){0};
@@ -270,14 +289,96 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
     lcd_right_text(126, 32, line.text);
 }
 
-static void draw_call(const DmrStatus *dmr)
+static void draw_softkeys(const char *left, const char *right)
 {
-    char id[DMR_ID_TEXT_SIZE];
-    if (dmr->rx_slot) {
-        lcd_text(46, STATUS_Y, dmr->rx_slot == 1u ? "T1" : "T2");
+    if (left && *left) {
+        lcd_text(2, STATUS_Y, left);
     }
-    dmr_id_text(id, dmr->call.source);
-    lcd_text(68, STATUS_Y, id);
+    if (right && *right) {
+        lcd_right_text(126, STATUS_Y, right);
+    }
+}
+
+/* Dedicated full-screen call view for DMR RX/TX and FM TX. */
+static void draw_call_screen(const RadioView *view, const FmSettings *settings,
+                             const HomeViewState *state, HomeStatus status, bool digital)
+{
+    Line line = {0};
+    if (digital) {
+        bool incoming = status == HOME_RECEIVE;
+        draw_icon(2, 4, incoming ? ICON_RX : status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
+        line_text(&line, incoming ? TR(STR_CALL_INCOMING) :
+                         status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
+        unsigned ts = incoming && state->dmr->rx_slot ? state->dmr->rx_slot : view->channel.stock.time_slot;
+        if (ts) {
+            line_text(&line, ts == 1u ? " T1" : " T2");
+        }
+        lcd_text(13, 0, line.text);
+        if (incoming) {
+            int dbm = -160;
+            bool valid = read_signal_dbm(view, settings, state, &dbm);
+            line = (Line){0};
+            format_dbm(&line, valid, dbm);
+            lcd_right_text(126, 0, line.text);
+        } else {
+            lcd_right_text(126, 0, power_letter(dmr_power(view)));
+        }
+        lcd_invert_rect(0, 0, 128, 15);
+
+        char id[DMR_ID_TEXT_SIZE];
+        dmr_id_text(id, incoming ? state->dmr->call.source : view->memory_dmr.contact_id);
+        line = (Line){0};
+        if (incoming) {
+            line_text(&line, "ID ");
+            line_text(&line, id);
+        } else {
+            line_text(&line, view->memory_dmr.contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
+            line_char(&line, ' ');
+            line_text(&line, id);
+        }
+        lcd_centered_text(16, 16, line.text);
+
+        lcd_text(2, 32, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
+        line = (Line){0};
+        format_zone_slot(&line, view);
+        lcd_right_text(126, 32, line.text);
+
+        lcd_rect(0, 48, 128, 1);
+        if (incoming) {
+            if (state->locked) {
+                draw_icon(118, 53, ICON_LOCK);
+                lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
+            } else {
+                draw_softkeys(TR(STR_MENU), "A/B");
+            }
+        } else {
+            lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));
+        }
+        return;
+    }
+
+    /* FM / VFO active TX screen. */
+    draw_icon(2, 4, ICON_TX);
+    lcd_text(13, 0, TR(STR_STATUS_TX));
+    lcd_right_text(126, 0, power_letter(settings->power));
+    lcd_invert_rect(0, 0, 128, 15);
+
+    uint32_t tx = settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
+    line_frequency(&line, tx);
+    lcd_frequency(4, 16, line.text);
+
+    if (view->mode == RADIO_VFO) {
+        lcd_text(2, 35, "VFO");
+    } else {
+        lcd_text(2, 35, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
+    }
+    if (settings->tx_tone.kind) {
+        line = (Line){0};
+        line_tone(&line, settings->tx_tone);
+        lcd_right_text(126, 35, line.text);
+    }
+    lcd_rect(0, 48, 128, 1);
+    lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));
 }
 
 void draw_home(const RadioView *view, const HomeViewState *state)
@@ -285,6 +386,17 @@ void draw_home(const RadioView *view, const HomeViewState *state)
     bool vfo = view->mode == RADIO_VFO;
     bool digital = view->mode == RADIO_MEMORY_DMR;
     const FmSettings *settings = vfo || digital ? &view->vfo : &view->memory_fm;
+    HomeStatus status = digital ? dmr_home_status(&view->memory_dmr, state->dmr) :
+                                  fm_home_status(settings, state->fm, state->monitoring);
+
+    bool active_call = !*state->entry && !state->notice &&
+                       (digital ? (status == HOME_RECEIVE || status == HOME_KEYING || status == HOME_TRANSMIT)
+                                : status == HOME_TRANSMIT);
+    if (active_call) {
+        draw_call_screen(view, settings, state, status, digital);
+        return;
+    }
+
     draw_header(view, settings, state);
     if (*state->entry) {
         lcd_frequency(4, 16, state->entry);
@@ -296,17 +408,29 @@ void draw_home(const RadioView *view, const HomeViewState *state)
     }
 
     lcd_rect(0, 48, 128, 1);
-    if (*state->entry || (state->notice && (!digital || state->dmr->phase != DMR_ERROR))) {
-        lcd_text(2, STATUS_Y, *state->entry ? TR(STR_OK_BACK) : state->notice);
+    if (*state->entry) {
+        draw_softkeys(TR(STR_SOFTKEY_OK), TR(STR_SOFTKEY_CANCEL));
         return;
     }
-    HomeStatus status = digital ? dmr_home_status(&view->memory_dmr, state->dmr) :
-                                  fm_home_status(settings, state->fm, state->monitoring);
+    if (state->notice && (!digital || state->dmr->phase != DMR_ERROR)) {
+        lcd_text(2, STATUS_Y, state->notice);
+        return;
+    }
     if (!digital && state->fm->valid && !state->fm->transmitting && !state->fm->tx_blocked) {
         if (draw_packet_banner(STATUS_Y)) return;
     }
+    if (status == HOME_STANDBY) {
+        if (state->locked) {
+            lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
+        } else {
+            bool scanning = vfo ? view->vfo.scan : view->memory_scan;
+            draw_softkeys(digital ? TR(STR_SOFTKEY_CALL) : TR(STR_SOFTKEY_DATA),
+                          scanning ? TR(STR_SOFTKEY_STOP) : "A/B");
+        }
+        return;
+    }
     draw_status(status);
-    if (digital && status == HOME_RECEIVE) {
-        draw_call(state->dmr);
+    if (status == HOME_RX_ONLY && !state->locked) {
+        lcd_right_text(126, STATUS_Y, "A/B");
     }
 }

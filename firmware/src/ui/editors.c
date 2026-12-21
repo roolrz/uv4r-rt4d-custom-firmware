@@ -542,10 +542,21 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
     dmr_id_text(target, profile->contact_id);
     if (editor->editing) {
         if (editor->cursor == DMR_EDIT_TARGET) {
-            draw_header_bar(TR(STR_TEMPORARY_TARGET), 1u, 1u);
+            const char *badge = editor->value ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE);
+            unsigned bw = lcd_text_width(badge);
+            lcd_text(2, 0, badge);
+            lcd_invert_rect(1, 1, bw + 2u, 13);
+            lcd_text(bw + 6u, 0, TR(STR_TEMPORARY_TARGET));
+            if (editor->count) {
+                lcd_right_text(126, 0, "#C");
+            }
+            lcd_rect(0, 15, 128, 1);
             lcd_frequency(4, 16, editor->count ? editor->entry : target);
-            lcd_text(2, 35, editor->value ? TR(STR_GROUP_USE_ARROWS) :
-                                          TR(STR_PRIVATE_USE_ARROWS));
+            lcd_text(2, 35, editor->error ? editor->error : TR(STR_CALL_TOGGLE_HINT));
+            lcd_rect(0, 48, 128, 1);
+            lcd_text(2, 49, TR(STR_SOFTKEY_OK));
+            lcd_right_text(126, 49, TR(STR_SOFTKEY_CANCEL));
+            return;
         } else if (editor->cursor == DMR_EDIT_POWER) {
             draw_memory_power(editor, true);
             return;

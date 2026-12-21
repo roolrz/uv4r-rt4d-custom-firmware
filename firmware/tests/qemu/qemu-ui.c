@@ -160,8 +160,8 @@ static void verify_dmr_call(void)
 {
     start_dmr_call();
     vTaskDelay(220);
-    CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[49], "接收") && strstr(lines[49], "00001234"));
-    CHECK(home_icons[STATUS_ICON][4] == 0xff);
+    CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[0], "来话") && strstr(channel_title, "00001234"));
+    CHECK(strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
 }
 
 static void inject_fifo(const uint8_t *bytes, unsigned size)
@@ -432,8 +432,7 @@ static void check_ui(void *argument)
     vTaskDelay(520);
     keys = KEY_PTT;
     vTaskDelay(250);
-    CHECK(led == BOARD_LED_TX && strcmp(lines[49], "发射") == 0 && rf[0x36] == 0x50c0);
-    CHECK(home_icons[STATUS_ICON][3] == 0xff && home_icons[STATUS_ICON][4] != 0xff);
+    CHECK(led == BOARD_LED_TX && strstr(lines[0], "发射") && strcmp(channel_title, "松开结束") == 0 && rf[0x36] == 0x50c0);
     stall_display();
     keys = 0;
     vTaskDelay(30);
@@ -518,7 +517,7 @@ static void check_ui(void *argument)
     reject_profile = false;
     tap(KEY_STAR);
     vTaskDelay(1300);
-    CHECK(strcmp(lines[49], "守候") == 0 && power_ons >= 3 && led == BOARD_LED_OFF);
+    CHECK(strcmp(lines[49], "呼叫A/B") == 0 && power_ons >= 3 && led == BOARD_LED_OFF);
     tap(KEY_SIDE1);
     vTaskDelay(220);
     CHECK(power_glyph == 'H' && hf_power == 1 && strcmp(lines[49], "数字高功率") == 0);
@@ -554,7 +553,7 @@ static void check_ui(void *argument)
     CHECK(power_glyph == 'L' && hf_power == 0 && hf_bias_writes == 2);
     CHECK(stock_le16(power_flash+4) == 0xb003 && user_power() == FM_POWER_LOW);
     tap_front(FRONT_GREEN);
-    CHECK(strcmp(lines[0], "设定呼叫目标") == 0);
+    CHECK(strstr(lines[0], "呼叫目标") && strstr(lines[49], "确认") && strstr(lines[49], "取消"));
     tap_front(FRONT_RED);
     CHECK(strstr(lines[32], "AALL/0004") && strstr(lines[32], "DMR"));
     tap_front(FRONT_FOUR_DOTS);
@@ -603,7 +602,7 @@ static void check_ui(void *argument)
     vTaskDelay(200);
     keys = KEY_PTT | KEY_BACK;
     vTaskDelay(250);
-    CHECK(strstr(lines[32], "AALL/0004") && strstr(lines[32], "DMR") && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "AALL/0004") && strstr(lines[32], "DMR") && strcmp(lines[49], "呼叫A/B") == 0);
     keys = 0;
     vTaskDelay(50);
     keys = KEY_PTT;
@@ -791,18 +790,23 @@ static void check_ui(void *argument)
     tap(KEY_4);
     tap(KEY_MENU);
     vTaskDelay(220);
-    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && strcmp(lines[49], "呼叫A/B") == 0);
     verify_dmr_call();
+    /* MENU key still enters the main menu during an active incoming DMR call. */
+    tap(KEY_MENU);
+    CHECK(strcmp(lines[0], "菜单1/7") == 0);
+    tap(KEY_BACK);
+    CHECK(strstr(lines[0], "来话") && strstr(channel_title, "00001234"));
     keys = KEY_STAR;
     vTaskDelay(725);
     keys = 0;
     vTaskDelay(55);
-    CHECK(home_icons[LOCK_ICON][0] == 0x3c && strstr(lines[49], "00001234"));
+    CHECK(strstr(lines[49], "长按*解锁") && strstr(channel_title, "00001234"));
     keys = KEY_STAR;
     vTaskDelay(725);
     keys = 0;
     vTaskDelay(55);
-    CHECK(home_icons[LOCK_ICON][0] == 0);
+    CHECK(strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
 
     /* The analog handoff still works when the module doesn't acknowledge 0x42. */
     unsigned boots_before_switch = power_ons;
@@ -814,7 +818,7 @@ static void check_ui(void *argument)
     verify_packets();
     tap_front(FRONT_RED);
     vTaskDelay(220);
-    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && !analog_route && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && !analog_route && strcmp(lines[49], "呼叫A/B") == 0);
     CHECK(power_ons == boots_before_switch && leave_commands == leaves_before_switch + 1u);
     verify_dmr_call();
 
@@ -824,7 +828,7 @@ static void check_ui(void *argument)
     tap(KEY_3);
     tap(KEY_MENU);
     vTaskDelay(220);
-    CHECK(strstr(lines[32], "AALL/0043") && strstr(lines[32], "DMR") && hf_frequency_hz == 145500000u && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "AALL/0043") && strstr(lines[32], "DMR") && hf_frequency_hz == 145500000u && strcmp(lines[49], "呼叫A/B") == 0);
     tap_front(FRONT_RED);
     vTaskDelay(220);
     verify_dmr_call();
@@ -832,10 +836,10 @@ static void check_ui(void *argument)
     leaves_before_switch = leave_commands;
     tap_front(FRONT_RED);
     vTaskDelay(220);
-    CHECK(strstr(lines[32], "AALL/0043") && strstr(lines[32], "DMR") && !dmr_audio && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "AALL/0043") && strstr(lines[32], "DMR") && !dmr_audio && strcmp(lines[49], "呼叫A/B") == 0);
     tap_front(FRONT_RED);
     vTaskDelay(220);
-    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && hf_frequency_hz == 438500000u && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && hf_frequency_hz == 438500000u && strcmp(lines[49], "呼叫A/B") == 0);
     CHECK(power_ons == boots_before_switch && leave_commands == leaves_before_switch);
     verify_dmr_call();
 
@@ -858,7 +862,7 @@ static void check_ui(void *argument)
     drop_next_profile_ack = true;
     tap_front(FRONT_RED);
     vTaskDelay(1600);
-    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && strcmp(lines[49], "守候") == 0);
+    CHECK(strstr(lines[32], "BALL/0004") && strstr(lines[32], "DMR") && strcmp(lines[49], "呼叫A/B") == 0);
     CHECK(power_ons == boots_before_switch + 1u && leave_commands == leaves_before_switch);
     verify_dmr_call();
     queue_hf_reply(0x06, 0x6f, NULL, 0);
@@ -1290,7 +1294,11 @@ void lcd_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 }
 void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 {
-    CHECK(((x == 1 && w == 9 && (y == 33 || y == 35)) || (x == 84 && w == 7 && y == 1)) && h == 13);
+    bool side_badge = x == 1 && w == 9 && (y == 33 || y == 35) && h == 13;
+    bool power_badge = x == 84 && w == 7 && y == 1 && h == 13;
+    bool call_header = x == 0 && y == 0 && w == 128 && h == 15;
+    bool dial_badge = x == 1 && y == 1 && w <= 40 && h == 13;
+    CHECK(side_badge || power_badge || call_header || dial_badge);
 }
 void lcd_highlight(unsigned y) { CHECK(y < 64); }
 
@@ -1334,7 +1342,7 @@ void lcd_frequency(unsigned x, unsigned y, const char *label)
 
 void lcd_centered_text(unsigned y, unsigned height, const char *label)
 {
-    CHECK((y == 16 || y == 47) && (height == 16 || height == 32) && strlen(label) < sizeof channel_title);
+    CHECK((y == 16 || y == 47 || y == 48) && (height == 16 || height == 32) && strlen(label) < sizeof channel_title);
     strcpy(channel_title, label);
 }
 
