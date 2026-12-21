@@ -160,7 +160,8 @@ static void verify_dmr_call(void)
 {
     start_dmr_call();
     vTaskDelay(220);
-    CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[0], "来话") && strstr(channel_title, "00001234"));
+    CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[0], "dBm") &&
+          strcmp(large_frequency, "00001234") == 0 && strstr(lines[34], "来话") && strstr(lines[34], "T1"));
     CHECK(strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
 }
 
@@ -432,7 +433,8 @@ static void check_ui(void *argument)
     vTaskDelay(520);
     keys = KEY_PTT;
     vTaskDelay(250);
-    CHECK(led == BOARD_LED_TX && strstr(lines[0], "发射") && strcmp(channel_title, "松开结束") == 0 && rf[0x36] == 0x50c0);
+    CHECK(led == BOARD_LED_TX && strstr(lines[0], "dBm") && strstr(lines[34], "发射") &&
+          strcmp(channel_title, "松开结束") == 0 && rf[0x36] == 0x50c0);
     stall_display();
     keys = 0;
     vTaskDelay(30);
@@ -796,17 +798,17 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "菜单1/7") == 0);
     tap(KEY_BACK);
-    CHECK(strstr(lines[0], "来话") && strstr(channel_title, "00001234"));
+    CHECK(strstr(lines[0], "dBm") && strcmp(large_frequency, "00001234") == 0 && strstr(lines[34], "来话"));
     keys = KEY_STAR;
     vTaskDelay(725);
     keys = 0;
     vTaskDelay(55);
-    CHECK(strstr(lines[49], "长按*解锁") && strstr(channel_title, "00001234"));
+    CHECK(home_icons[LOCK_ICON][0] == 0x3c && strstr(lines[49], "长按*解锁") && strcmp(large_frequency, "00001234") == 0);
     keys = KEY_STAR;
     vTaskDelay(725);
     keys = 0;
     vTaskDelay(55);
-    CHECK(strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
+    CHECK(home_icons[LOCK_ICON][0] == 0 && strstr(lines[49], "菜单") && strstr(lines[49], "A/B"));
 
     /* The analog handoff still works when the module doesn't acknowledge 0x42. */
     unsigned boots_before_switch = power_ons;
@@ -1336,7 +1338,7 @@ void lcd_right_text(unsigned right_x, unsigned y, const char *label)
 
 void lcd_frequency(unsigned x, unsigned y, const char *label)
 {
-    CHECK(x == 4 && (y == 14 || y == 16) && strlen(label) < sizeof large_frequency);
+    CHECK((x == 4 || x == 8) && (y == 14 || y == 16) && strlen(label) < sizeof large_frequency);
     strcpy(large_frequency, label);
 }
 

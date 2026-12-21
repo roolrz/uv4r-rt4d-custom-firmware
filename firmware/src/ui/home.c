@@ -299,54 +299,35 @@ static void draw_softkeys(const char *left, const char *right)
     }
 }
 
-/* Dedicated full-screen call view for DMR RX/TX and FM TX. */
+/* Dedicated middle call stage while keeping the top status bar unchanged. */
 static void draw_call_screen(const RadioView *view, const FmSettings *settings,
                              const HomeViewState *state, HomeStatus status, bool digital)
 {
+    draw_header(view, settings, state);
     Line line = {0};
     if (digital) {
         bool incoming = status == HOME_RECEIVE;
-        draw_icon(2, 4, incoming ? ICON_RX : status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
-        line_text(&line, incoming ? TR(STR_CALL_INCOMING) :
-                         status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
-        unsigned ts = incoming && state->dmr->rx_slot ? state->dmr->rx_slot : view->channel.stock.time_slot;
-        if (ts) {
-            line_text(&line, ts == 1u ? " T1" : " T2");
-        }
-        lcd_text(13, 0, line.text);
-        if (incoming) {
-            int dbm = -160;
-            bool valid = read_signal_dbm(view, settings, state, &dbm);
-            line = (Line){0};
-            format_dbm(&line, valid, dbm);
-            lcd_right_text(126, 0, line.text);
-        } else {
-            lcd_right_text(126, 0, power_letter(dmr_power(view)));
-        }
-        lcd_invert_rect(0, 0, 128, 15);
-
         char id[DMR_ID_TEXT_SIZE];
         dmr_id_text(id, incoming ? state->dmr->call.source : view->memory_dmr.contact_id);
-        line = (Line){0};
-        if (incoming) {
-            line_text(&line, "ID ");
-            line_text(&line, id);
-        } else {
-            line_text(&line, view->memory_dmr.contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
-            line_char(&line, ' ');
-            line_text(&line, id);
-        }
-        lcd_centered_text(16, 16, line.text);
+        lcd_frequency(8, 16, id);
 
-        lcd_text(2, 32, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
-        line = (Line){0};
-        format_zone_slot(&line, view);
-        lcd_right_text(126, 32, line.text);
+        draw_icon(2, 38, incoming ? ICON_RX : status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
+        line_text(&line, incoming ? TR(STR_CALL_INCOMING) :
+                         status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
+        if (!incoming) {
+            line_char(&line, ' ');
+            line_text(&line, view->memory_dmr.contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
+        }
+        lcd_text(13, 34, line.text);
+
+        unsigned ts = incoming && state->dmr->rx_slot ? state->dmr->rx_slot : view->channel.stock.time_slot;
+        if (ts) {
+            lcd_right_text(126, 34, ts == 1u ? "T1" : "T2");
+        }
 
         lcd_rect(0, 48, 128, 1);
         if (incoming) {
             if (state->locked) {
-                draw_icon(118, 53, ICON_LOCK);
                 lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
             } else {
                 draw_softkeys(TR(STR_MENU), "A/B");
@@ -357,25 +338,17 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
         return;
     }
 
-    /* FM / VFO active TX screen. */
-    draw_icon(2, 4, ICON_TX);
-    lcd_text(13, 0, TR(STR_STATUS_TX));
-    lcd_right_text(126, 0, power_letter(settings->power));
-    lcd_invert_rect(0, 0, 128, 15);
-
+    /* FM / VFO active TX stage with top status bar preserved. */
     uint32_t tx = settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
     line_frequency(&line, tx);
     lcd_frequency(4, 16, line.text);
 
-    if (view->mode == RADIO_VFO) {
-        lcd_text(2, 35, "VFO");
-    } else {
-        lcd_text(2, 35, *view->channel.name ? view->channel.name : TR(STR_UNNAMED_CHANNEL));
-    }
+    draw_icon(2, 38, ICON_TX);
+    lcd_text(13, 34, TR(STR_STATUS_TX));
     if (settings->tx_tone.kind) {
         line = (Line){0};
         line_tone(&line, settings->tx_tone);
-        lcd_right_text(126, 35, line.text);
+        lcd_right_text(126, 34, line.text);
     }
     lcd_rect(0, 48, 128, 1);
     lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));
