@@ -339,20 +339,38 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
         return;
     }
 
-    /* FM / VFO active TX stage with top status bar preserved. */
-    uint32_t tx = settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
-    line_frequency(&line, tx);
+    /* FM / VFO active RX or TX stage with top status bar preserved. */
+    bool incoming = status == HOME_RECEIVE;
+    uint32_t freq = !incoming && settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
+    line_frequency(&line, freq);
     lcd_frequency(4, 16, line.text);
 
-    draw_icon(2, 37, ICON_TX);
-    lcd_text(13, 33, TR(STR_STATUS_TX));
-    if (settings->tx_tone.kind) {
-        line = (Line){0};
-        line_tone(&line, settings->tx_tone);
+    draw_icon(2, 37, incoming ? ICON_RX : ICON_TX);
+    lcd_text(13, 33, incoming ? TR(STR_STATUS_RX) : TR(STR_STATUS_TX));
+    RadioTone tone = incoming ? settings->rx_tone : settings->tx_tone;
+    line = (Line){0};
+    if (tone.kind) {
+        line_tone(&line, tone);
+    } else if (incoming) {
+        line_text(&line, settings->narrow ? "FM-N" : "FM-W");
+    }
+    if (line.length) {
         lcd_right_text(126, 33, line.text);
     }
     lcd_rect(0, 48, 128, 1);
-    lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));
+    if (incoming) {
+        if (state->fm->valid && draw_packet_banner(STATUS_Y)) {
+            return;
+        }
+        if (state->locked) {
+            lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
+        } else {
+            draw_softkeys(TR(STR_SOFTKEY_DATA), "A/B");
+            lcd_centered_text(STATUS_Y, 16, TR(STR_MENU));
+        }
+    } else {
+        lcd_centered_text(48, 16, TR(STR_CALL_RELEASE_PTT));
+    }
 }
 
 void draw_home(const RadioView *view, const HomeViewState *state)
@@ -364,8 +382,8 @@ void draw_home(const RadioView *view, const HomeViewState *state)
                                   fm_home_status(settings, state->fm, state->monitoring);
 
     bool active_call = !*state->entry && !state->notice &&
-                       (digital ? (status == HOME_RECEIVE || status == HOME_KEYING || status == HOME_TRANSMIT)
-                                : status == HOME_TRANSMIT);
+                       (status == HOME_RECEIVE || status == HOME_TRANSMIT ||
+                        (digital && status == HOME_KEYING));
     if (active_call) {
         draw_call_screen(view, settings, state, status, digital);
         return;

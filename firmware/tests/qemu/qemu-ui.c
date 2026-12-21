@@ -281,7 +281,10 @@ static void check_ui(void *argument)
     vTaskDelay(400);
     CHECK(!swd_pins && led == BOARD_LED_RX);
     CHECK(strcmp(lines[0], "-80dBm") == 0);
-    CHECK(strcmp(lines[49], "接收") == 0 && home_icons[STATUS_ICON][4] == 0xff);
+    CHECK(strstr(lines[33], "接收") && strstr(lines[49], "数据") && strstr(lines[49], "A/B") &&
+          strcmp(channel_title, "菜单") == 0);
+    detector = 0;
+    vTaskDelay(100);
     CHECK(!resume_writes);
     tap(KEY_BACK);
     CHECK(resume_writes == 1 && resume_record[3] == 3);
@@ -301,7 +304,6 @@ static void check_ui(void *argument)
     CHECK(home_icons[SCAN_ICON][2] == 0xff);
     CHECK(rf[0x59]!=0x1008);
     CHECK(resume_writes == 1 && stock_le16(resume_record+10)==5);
-    detector = 2;
     tap(KEY_7);
     tap(KEY_MENU);
     CHECK(strstr(lines[32], "BZ1/0007"));
@@ -440,7 +442,8 @@ static void check_ui(void *argument)
     vTaskDelay(30);
     CHECK(frame_stalled && led != BOARD_LED_TX && rf[0x36] == 0x0040);
     vTaskDelay(650);
-    CHECK(led == BOARD_LED_RX && strcmp(lines[49], "接收") == 0);
+    CHECK(led == BOARD_LED_RX && strstr(lines[33], "接收") && strstr(lines[49], "数据"));
+    detector = 0;
     supply_voltage = false;
     tap(KEY_SIDE1);
     CHECK(strcmp(lines[49], "低功率") == 0 && strstr(lines[33], "AVFO") && power_glyph == 'L');

@@ -6,7 +6,7 @@ Open-source FreeRTOS firmware, browser-based Web CPS (with guided backup, firmwa
 
 ![DM-UV4R Open Firmware UI Preview (English)](docs/images/ui-preview-en.png)
 
-*Pixel-exact 128×64 LCD renders (top: DMR channel standby with 11-bar S1–S9+20 S-meter & dBm RSSI, FM VFO RX, dedicated DMR incoming call view; bottom: phone-style icon carousel menu, DMR call target dialer, Display & keys / Language settings).*
+*Pixel-exact 128×64 LCD renders (top: DMR channel standby with 11-bar S1–S9+20 S-meter & dBm RSSI, FM VFO standby, dedicated DMR incoming call view; bottom: phone-style icon carousel menu, DMR call target dialer, Display & keys / Language settings).*
 
 > [!WARNING]
 > **Work in Progress & Disclaimer — Read Before Flashing**
