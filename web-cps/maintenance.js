@@ -690,8 +690,8 @@ function renderMaintenance() {
       <div class="maint-card warning-card">
         <h3>⚠ Disclaimer & Flash Protection Boundaries (Read Before Proceeding)</h3>
         <ul>
-          <li><strong>No warranty & risk:</strong> Open-source under GNU GPLv3, work-in-progress, provided "AS IS" without warranty. Power loss, unstable cables, or hardware differences during flashing can leave the radio unbootable. You are responsible for compliance with local amateur radio regulations.</li>
-          <li><strong>Version matching:</strong> This Web CPS matches the pre-built open-source firmware and Dumper from the same release. Cross-version compatibility is not guaranteed.</li>
+          <li><strong>No warranty & risk:</strong> Licensed under MITNC-1.0 (<code>LicenseRef-MITNC-1.0</code>, MIT + No Claude source-available license; see <code>LICENSE</code>), work-in-progress, provided "AS IS" without warranty. Power loss, unstable cables, or hardware differences during flashing can leave the radio unbootable. You are responsible for compliance with local amateur radio regulations.</li>
+          <li><strong>Version matching:</strong> This Web CPS matches the pre-built custom firmware and Dumper from the same release. Cross-version compatibility is not guaranteed.</li>
           <li><strong>Read-only protected regions (NEVER touched by PTT flashing):</strong> Radio Bootloader (<code>0x08000000–0x080027FF</code>), AT32 system boot memory (<code>0x1FFFA400–0x1FFFF3FF</code>), external SPI NOR factory RF calibration (<code>0x000000–0x001FFF</code>), and GBK fonts/pinyin (<code>0x164000–0x251FFF</code>).</li>
           <li><strong>Important:</strong> Flashing the Dumper via PTT upgrade mode overwrites the MCU application area (<code>0x08002800–0x0803FFFF</code>). Keep your own stock V3.16 application <code>.hex</code> if you want to restore stock firmware later (this project does not distribute vendor firmware).</li>
         </ul>
@@ -755,7 +755,7 @@ function renderMaintenance() {
         </div>
 
         <div class="maint-card">
-          <h3>Step 3 · Flash Open Firmware / Restore Stock App</h3>
+          <h3>Step 3 · Flash Custom Firmware / Restore Stock App</h3>
           <ol class="guide">
             <li>After saving your backup, <strong>power off → hold PTT and power on → release PTT when green LED lights</strong>.</li>
             <li>Use the bundled matching firmware, or pick a local <code>.bin/.hex</code> (including your own stock V3.16 app <code>.hex</code>; full-chip HEX starting at <code>0x08000000</code> is rejected).</li>
@@ -792,10 +792,10 @@ function renderMaintenance() {
       <div class="maint-card warning-card">
         <h3>⚠ 免责声明与存储保护边界（操作前必读）</h3>
         <ul>
-          <li><strong>风险与无担保：</strong>本项目基于 GNU GPLv3 开源，处于持续开发阶段，按“原样”提供，不附带任何担保。刷机期间断电、串口线接触不良或硬件差异可能导致启动异常，用户须自行承担操作风险并遵守当地无线电法规。</li>
+          <li><strong>风险与无担保：</strong>本项目采用 MITNC-1.0（<code>LicenseRef-MITNC-1.0</code>，MIT + No Claude 源码可用协议，详见 <code>LICENSE</code>），处于持续开发阶段，按“原样”提供，不附带任何担保。刷机期间断电、串口线接触不良或硬件差异可能导致启动异常，用户须自行承担操作风险并遵守当地无线电法规。</li>
           <li><strong>版本匹配：</strong>本 Web CPS 与同版本发布的预编译固件/Dumper 配套使用，不承诺跨版本兼容。</li>
           <li><strong>只读保护区（PTT 刷写绝不触碰）：</strong>电台 Bootloader（<code>0x08000000–0x080027FF</code>）、AT32 系统启动区（<code>0x1FFFA400–0x1FFFF3FF</code>）、外置 SPI NOR 出厂射频校准（<code>0x000000–0x001FFF</code>）及 GBK 字库/拼音表（<code>0x164000–0x251FFF</code>）保持只读。</li>
-          <li><strong>重要提示：</strong>通过 PTT 升级模式刷入 Dumper 会覆盖主控应用区（<code>0x08002800–0x0803FFFF</code>）。若日后需要恢复原厂系统，请自行保存好原厂 V3.16 应用 <code>.hex</code>（本开源项目不分发原厂镜像）。</li>
+          <li><strong>重要提示：</strong>通过 PTT 升级模式刷入 Dumper 会覆盖主控应用区（<code>0x08002800–0x0803FFFF</code>）。若日后需要恢复原厂系统，请自行保存好原厂 V3.16 应用 <code>.hex</code>（本项目不分发原厂镜像）。</li>
         </ul>
         <div class="backup-summary">
           <strong>主要备份内容（经由 Dumper 逐块 CRC-32 校验读取）：</strong>
@@ -857,7 +857,7 @@ function renderMaintenance() {
         </div>
 
         <div class="maint-card">
-          <h3>步骤 3 · 刷写开源固件 / 恢复原厂应用</h3>
+          <h3>步骤 3 · 刷写自定义固件 / 恢复原厂应用</h3>
           <ol class="guide">
             <li>确认已妥善保存备份后，<strong>关机 → 按住 PTT 开机 → 绿灯亮起后松开 PTT</strong> 进入 PTT 升级模式。</li>
             <li>使用本版本配套构建固件，或点击「选择本地固件」载入自编 <code>.bin/.hex</code> 或原厂 V3.16 应用 <code>.hex</code>（自动拒绝含 Bootloader 的全片 HEX）。</li>

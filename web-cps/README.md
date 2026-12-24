@@ -2,7 +2,7 @@
 
 原生 HTML、CSS 和 JavaScript，可使用浏览器的 [Web Serial](https://developer.chrome.com/docs/capabilities/serial) 直接连接电台，也可选用 Python 本机串口。无需安装前端依赖，不上传数据。配套固件见 [firmware](../firmware/)。网页兼容 Web CPS v1 和 v2（需要读写数字联系人和接收组时请使用 v2 固件），并内置**「固件与备份」**向导（支持刷写 Dumper、全量读取备份 ZIP、PTT 刷写/恢复固件及从 `spi-nor.bin` 安全恢复码表）。
 
-> **发布包版本匹配说明**：正式发布压缩包内会随 Web CPS 附带同一版本构建的开源固件和 Dumper（由 `release-bundle.js` 提供并做 SHA-256 校验），仅保证同版本匹配，不承诺跨版本兼容。刷机与存储保护规则详见 [Flash 地址图与保护规则](../docs/flash-layout.md)。
+> **发布包版本匹配说明**：正式发布压缩包内会随 Web CPS 附带同一版本构建的自定义固件和 Dumper（由 `release-bundle.js` 提供并做 SHA-256 校验），仅保证同版本匹配，不承诺跨版本兼容。刷机与存储保护规则详见 [Flash 地址图与保护规则](../docs/flash-layout.md)。
 
 ## 本机串口
 

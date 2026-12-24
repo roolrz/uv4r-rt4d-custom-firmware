@@ -193,22 +193,22 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           COMMIT="${{ steps.meta.outputs.commit }}"
           cat > dist/RELEASE_NOTES.md <<EOF
-          ## DM-UV4R Open Firmware & Web CPS ${TAG}
+          ## DM-UV4R Custom Firmware & Web CPS ${TAG}
 
           > **Draft Release / 草稿发布** — Built from commit \`${COMMIT}\`. Review artifacts and checksums before publishing.
 
           ### Included in \`dmuv4r-${TAG}.zip\` / 发布包内容
           - **Web CPS (\`web-cps/\`)**: Bilingual (中文 / English) static HTML/JS codeplug editor + guided Dumper backup + PTT firmware flasher/restorer + standalone Python local serial bridge (\`local.py\`).
-          - **Matched Pre-built Open-Source Binaries / 版本匹配的开源固件产物**:
+          - **Matched Pre-built Custom Binaries / 版本匹配的自定义固件产物**:
             - \`firmware/dmuv4r-firmware.bin\` & \`.hex\` (pre-embedded in Web CPS)
             - \`dumper/dmuv4r-dumper.bin\` & \`.hex\` (pre-embedded in Web CPS)
-          - **Docs & License**: \`README.md\`, \`README_ZH.md\`, \`docs/flash-layout.md\`, \`LICENSE\` (GNU GPLv3).
+          - **Docs & License**: \`README.md\`, \`README_ZH.md\`, \`docs/flash-layout.md\`, \`LICENSE\` (\`MITNC-1.0\` / \`LicenseRef-MITNC-1.0\`).
 
           ### Important Notices / 重要提示
           - **Version-matched only / 版本严格匹配**: Use the Web CPS and firmware bundled in this archive together; cross-version compatibility is not guaranteed.
           - **Back up first / 先备份再刷机**: Open \`web-cps/index.html\` (or run \`python3 web-cps/local.py\`), switch to **Firmware & Backup / 固件与备份**, flash the bundled Dumper, and save your full \`.zip\` backup (especially \`spi-nor.bin\` RF calibration & fonts and \`mcu-flash.bin\` Bootloader) before flashing firmware.
           - **No proprietary vendor files / 不含原厂固件**: Restore stock firmware using your own stock V3.16 application \`.hex\` via PTT mode.
-          - **License / Disclaimer**: GNU GPLv3, work-in-progress, provided AS IS without warranty.
+          - **License / Disclaimer**: MITNC-1.0 (\`LicenseRef-MITNC-1.0\`, MIT + No Claude source-available license; see \`LICENSE\`), work-in-progress, provided AS IS without warranty.
 
           ### SHA-256 Checksums
           \`\`\`

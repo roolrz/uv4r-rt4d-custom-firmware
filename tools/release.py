@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and assemble a self-contained, version-matched DM-UV4R open-source release."""
+"""Build and assemble a self-contained, version-matched DM-UV4R release."""
 import argparse
 import base64
 from datetime import datetime, timezone
@@ -97,7 +97,7 @@ def main() -> None:
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
 
-    # 1. Copy compiled open-source firmware and dumper binaries
+    # 1. Copy compiled custom firmware and dumper binaries
     (stage / "firmware").mkdir()
     (stage / "dumper").mkdir()
     (stage / "firmware/dmuv4r-firmware.bin").write_bytes(fw_bytes)
@@ -160,7 +160,7 @@ def main() -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
 
-    # 3. Copy documentation & GPLv3 license
+    # 3. Copy documentation & MITNC-1.0 license
     for rel in ("LICENSE", "README.md", "README_ZH.md", "docs/flash-layout.md"):
         dst = stage / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -168,11 +168,11 @@ def main() -> None:
 
     # 4. Write manifest & SHA256SUMS
     manifest = {
-        "project": "DM-UV4R Open Firmware & Web CPS",
-        "license": "GPL-3.0-only",
+        "project": "DM-UV4R Custom Firmware & Web CPS",
+        "license": "LicenseRef-MITNC-1.0",
         "version": version,
         "builtAt": built_at,
-        "note": "Web CPS and pre-built open-source binaries in this release are version-matched. No vendor firmware is included.",
+        "note": "Web CPS and pre-built custom binaries in this release are version-matched. No vendor firmware is included.",
         "artifacts": {
             "firmware/dmuv4r-firmware.bin": {"bytes": len(fw_bytes), "sha256": sha256_bytes(fw_bytes)},
             "firmware/dmuv4r-firmware.hex": {"bytes": (stage / "firmware/dmuv4r-firmware.hex").stat().st_size,
