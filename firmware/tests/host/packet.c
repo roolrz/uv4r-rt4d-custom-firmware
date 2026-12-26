@@ -154,5 +154,81 @@ int main(void)
     assert(!aprs_encode(&c,&b));
     c.call[0]=0;
     assert(!aprs_encode(&c,&b) && !b.bits);
+    /* Verify CRC-valid non-uncompressed APRS UI frames (status '>' and Mic-E '`') decode cleanly. */
+    {
+        uint8_t status_frame[64] = {
+            'A'<<1,'P'<<1,'R'<<1,'S'<<1,' '<<1,' '<<1,0xe0,
+            'B'<<1,'A'<<1,'4'<<1,'L'<<1,'W'<<1,'Q'<<1,0x61|(7<<1),
+            0x03,0xf0,'>','O','n',' ','a','i','r'
+        };
+        unsigned len = 23;
+        uint16_t fcs = packet_crc(status_frame, len, 0xffff);
+        status_frame[len++] = (uint8_t)fcs;
+        status_frame[len++] = (uint8_t)(fcs >> 8);
+        AprsDecoder rx = {0};
+        bool tone = false;
+        unsigned ones = 0, got = 0;
+        for (unsigned f = 0; f < 4; ++f) {
+            for (unsigned k = 0; k < 8; ++k) {
+                tone ^= !((0x7eu >> k) & 1u);
+                got += aprs_receive(&rx, tone, &r);
+            }
+        }
+        for (unsigned i = 0; i < len * 8u; ++i) {
+            unsigned bit = (status_frame[i / 8u] >> (i % 8u)) & 1u;
+            tone ^= !bit;
+            got += aprs_receive(&rx, tone, &r);
+            ones = bit ? ones + 1u : 0u;
+            if (ones == 5u) {
+                tone ^= 1u;
+                got += aprs_receive(&rx, tone, &r);
+                ones = 0;
+            }
+        }
+        for (unsigned k = 0; k < 8; ++k) {
+            tone ^= !((0x7eu >> k) & 1u);
+            got += aprs_receive(&rx, tone, &r);
+        }
+        assert(got == 1 && r.kind == APRS_LISTEN && !strcmp(r.from, "BA4LWQ-7") && !strcmp(r.text, ">On air"));
+    }
+    /* Verify Mic-E frame decoding (real Yaesu over-the-air frame layout). */
+    {
+        uint8_t mice[64] = {
+            'S'<<1,'Q'<<1,'P'<<1,'V'<<1,'Z'<<1,'L'<<1,0xe0,
+            'B'<<1,'I'<<1,'4'<<1,'B'<<1,'H'<<1,'G'<<1,0x61|(1<<1),
+            0x03,0xf0,'`','1','>',0x1c,'l',' ',0x1c,'R','/','`',
+            'S','h','a','n','g','h','a','i'
+        };
+        unsigned len = 34;
+        uint16_t fcs = packet_crc(mice, len, 0xffff);
+        mice[len++] = (uint8_t)fcs;
+        mice[len++] = (uint8_t)(fcs >> 8);
+        AprsDecoder rx = {0};
+        bool tone = false;
+        unsigned ones = 0, got = 0;
+        for (unsigned f = 0; f < 4; ++f) {
+            for (unsigned k = 0; k < 8; ++k) {
+                tone ^= !((0x7eu >> k) & 1u);
+                got += aprs_receive(&rx, tone, &r);
+            }
+        }
+        for (unsigned i = 0; i < len * 8u; ++i) {
+            unsigned bit = (mice[i / 8u] >> (i % 8u)) & 1u;
+            tone ^= !bit;
+            got += aprs_receive(&rx, tone, &r);
+            ones = bit ? ones + 1u : 0u;
+            if (ones == 5u) {
+                tone ^= 1u;
+                got += aprs_receive(&rx, tone, &r);
+                ones = 0;
+            }
+        }
+        for (unsigned k = 0; k < 8; ++k) {
+            tone ^= !((0x7eu >> k) & 1u);
+            got += aprs_receive(&rx, tone, &r);
+        }
+        assert(got == 1 && r.kind == APRS_POSITION && !strcmp(r.from, "BI4BHG-1") &&
+               !strcmp(r.text, "3106.  N/12134.00ER Shanghai"));
+    }
     puts("MDC1200 PTT ID, single-symbol correction, AX.25 FCS, HDLC and APRS position/message OK");
 }

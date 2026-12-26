@@ -21,6 +21,12 @@ typedef struct {
     char from[10], to[10], text[APRS_TEXT+7];
 } PacketReport;
 
+typedef struct {
+    uint32_t syncs;
+    uint32_t words;
+    uint32_t decoded;
+} PacketStats;
+
 /* Tone decisions in chronological order, MSB first within each byte. */
 typedef struct {
     uint8_t bytes[PACKET_BYTES];

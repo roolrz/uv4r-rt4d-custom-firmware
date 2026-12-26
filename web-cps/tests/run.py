@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
         respond(handler, code, body, mime)
 
     link = MockLink()
-    link.version = 2
+    link.version = 3
     with local.create(None, True) as server, patch.object(local.Handler, 'respond', inject), \
             patch.object(local, 'serial_ports', return_value=ports), \
             patch.object(local, 'open_serial', return_value=nullcontext(link)) as opened:

@@ -34,25 +34,26 @@ class MockPort {
     const [cmd,a,b,op]=frame;
     if (cmd===0x34) {
       if (op===0x10) this.respond([6]);
-      else if (op===0x11) this.respond([85,86,52,82,this.flash.length===FULL_SIZE?2:1,+this.allow]);
+      else if (op===0x11) this.respond([85,86,52,82,this.flash.length===ZONE_SIZE?3:this.flash.length===FULL_SIZE?2:1,+this.allow]);
       else if (op===0x12) { this.crc=a*256+b; this.respond([6]); }
       else check(op===0xee,'exit');
     } else if (cmd===0x52) {
       const n=a*256+b;
-      check((n>=8&&n<=11)||(n>=16&&n<=63)||(n>=376&&n<=583)||(n>=792&&n<=811),'read address');
+      check((n>=8&&n<=11)||(n>=16&&n<=63)||(n>=120&&n<=247)||(n>=376&&n<=583)||(n>=792&&n<=811),'read address');
       this.frames.push(n);
       if (this.drop>0) { this.drop--; return; }
-      const offset=(n<12?n-8:n<64?n-12:n<584?n-376+52:n-792+260)*1024;
+      const offset=(n<12?n-8:n<64?n-12:n<248?n-120+280:n<584?n-376+52:n-792+260)*1024;
       if (this.truncate) this.rx.enqueue(Uint8Array.of(...frame,...this.flash.slice(offset,offset+112)));
       else this.respond([...frame,...this.flash.slice(offset,offset+1024)]);
     } else {
-      check(this.allow && !a && b<({144:4,145:48,148:208,149:20})[cmd],'write address');
-      const offset=({144:0,145:1,148:13,149:65})[cmd]*SECTOR+1024*b;
+      check(this.allow && !a && b<({144:4,145:48,147:128,148:208,149:20})[cmd],'write address');
+      const offset=({144:0,145:1,147:70,148:13,149:65})[cmd]*SECTOR+1024*b;
       this.flash.set(frame.slice(3),offset);
       this.writes++;
       if (b%4===3) {
         const n=offset>>12;
-        check(this.crc===crc16(sector(this.flash,n),65535^(n===0?2:n<13?n+3:n<65?n-13+94:n-65+198)),'sector checksum');
+        const phys=n===0?2:n<13?n+3:n<65?n-13+94:n<70?n-65+198:n-70+30;
+        check(this.crc===crc16(sector(this.flash,n),65535^phys),'sector checksum');
         this.crc=null;
         if (this.damage) this.flash[offset]^=1;
       }
@@ -150,7 +151,7 @@ async function tests() {
   check(!optionsUsed.filters && $('#state').textContent.includes('WCH CH340'),'unfiltered Web Serial');
   check(adapterName({usbVendorId:0x067b,usbProductId:0x2303})==='PL2303','PL2303 name');
   check(!project.demo && radio.ready && same(project.base,original),'read');
-  check(port.frames.length===282 && port.frames.slice(0,4).join()==='8,8,8,9','silent retry');
+  check(port.frames.length===410 && port.frames.slice(0,4).join()==='8,8,8,9','silent retry');
   // Use the actual channel controls and keep a byte-for-byte reference.
   $('tbody').rows[5].click();
   $('#up').click();
@@ -183,7 +184,7 @@ async function tests() {
   check($('form').elements.power.options.length===4,'power choices');
   $('form').elements.power.value='3';
   $('#save').click();
-  tabs[1].click();
+  $('[data-page=settings]').click();
   const device=$('form').elements;
   check(device.lightTime.selectedOptions[0].text==='15 秒' && device.autoLock.options[0].text==='关闭' &&
     device.lightTime.options[63].text==='15 分 15 秒','stock time encoding');
@@ -269,15 +270,15 @@ async function tests() {
   $('form').elements.id.value='1234567';
   $('#save').click();
   check(fields(project.data,9).id==='1234567' && fields(project.data,9).listen==='1','new DMR');
-  tabs[1].click();
+  $('[data-page=settings]').click();
   $('form').elements.dmr.value='16776415';
   $('#save').click();
   check(view(project.data).getUint32(0x180,true)===0x16776415,'BCD');
-  tabs[2].click();
+  $('[data-page=mdc]').click();
   $('form').elements.mdc.value='12af';
   $('#save').click();
   check(!$('form').elements.call,'MDC independent');
-  tabs[3].click();
+  $('[data-page=packet]').click();
   check(!$('form').elements.mdc,'APRS independent');
   $('form').elements.position.value='3112.00N/12130.00E-';
   $('#save').click();
@@ -558,7 +559,34 @@ async function tests() {
   fakeSpi.set(original.subarray(SECTOR,13*SECTOR),0x004000);
   fakeSpi.set(original.subarray(13*SECTOR,65*SECTOR),0x05e000);
   fakeSpi.set(original.subarray(65*SECTOR,70*SECTOR),0x0c6000);
+  fakeSpi.set(original.subarray(70*SECTOR,102*SECTOR),0x01e000);
   check(same(extractCodeplugFromSpiNor(fakeSpi),original),'safe spi codeplug extract');
+
+  // Exercise Zone editing, serial write (0x93) and readback verification.
+  const zport=new MockPort(port.flash);
+  const zradio=new Radio(zport);
+  await zradio.open();
+  check(zradio.version===3,'v3 radio version');
+  const zproj=await zradio.readAll(noop);
+  check(zproj.data.length===ZONE_SIZE && entry(zproj.data,'Z1')?.name==='常用中继','zone read');
+  zproj.save('Z3',{name:'测试区',members:'1,3,5'});
+  check(zproj.sectors().includes(70) && entry(zproj.data,'Z3').members==='1,3,5','zone save');
+  const zraw=entryBytes(zproj.data,'Z3');
+  check(view(zraw).getUint16(0,true)===0 && view(zraw).getUint16(2,true)===0 &&
+    view(zraw).getUint16(20,true)===0 && view(zraw).getUint16(22,true)===2 && view(zraw).getUint16(24,true)===4,'zone binary format');
+  await zradio.program(zproj,noop);
+  check(entry(zport.flash,'Z3')?.name==='测试区' && entry(zport.flash,'Z3')?.members==='1,3,5','zone written to radio');
+  await zradio.close();
+
+  $('[data-page=zones]').click();
+  check(!$('#directory').hidden && $('#directoryTitle').textContent.includes('区域'),'zones page visible');
+  $('#createEntry').click();
+  $('form').elements.name.value='新分区';
+  [...$('#members').querySelectorAll('input')].slice(0,2).forEach(cb=>{ cb.checked=true; });
+  $('form').requestSubmit();
+  check(entry(project.data,'Z3')?.name==='新分区' && entry(project.data,'Z3')?.members==='1,2','zone UI create');
+  $('#undo').click();
+  check(entry(project.data,'Z3')===null,'zone UI revert');
 
   $('[data-page=maintenance]').click();
   check(!$('#maintenance').hidden && $('#editor').hidden,'maintenance page visible');
@@ -571,7 +599,8 @@ async function tests() {
   // Exercise bilingual Chinese / English toggle across tabs and maintenance view.
   $('#langToggle').click();
   check(LANG==='en' && document.documentElement.lang==='en' && $('#langToggle').textContent==='中文','switch to English');
-  check($('[data-page=maintenance]').textContent==='Firmware & Backup' &&
+  check($('[data-page=zones]').textContent==='Zones' &&
+    $('[data-page=maintenance]').textContent==='Firmware & Backup' &&
     $('#maintenance').textContent.includes('Disclaimer & Flash Protection Boundaries') &&
     $('#flashFirmware').textContent==='Step 3: Flash / Restore Firmware','English maintenance UI');
   $('[data-page=channels]').click();

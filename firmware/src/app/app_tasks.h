@@ -64,6 +64,7 @@ bool radio_hf_control(HfControl action);
 uint32_t radio_set_request(const RadioRequest *request);
 RadioStatus radio_read_status(void);
 void radio_read_packet(PacketReport *report);
+void radio_read_packet_stats(PacketStats *stats);
 
 BatteryStatus device_read_battery(void);
 void device_set_backlight(uint8_t level);

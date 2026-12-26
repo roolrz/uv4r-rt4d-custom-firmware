@@ -276,17 +276,18 @@ function buildZip(entries) {
   return out;
 }
 
-// Extract ONLY safe writable Web CPS v2 codeplug partitions from an external SPI NOR dump.
+// Extract ONLY safe writable Web CPS v3 codeplug partitions from an external SPI NOR dump.
 // Calibration (0x000000-0x001FFF) and fonts/pinyin (0x164000-0x251FFF) are never touched.
 function extractCodeplugFromSpiNor(bytes) {
   check(bytes instanceof Uint8Array && bytes.length >= 0x0cb000,
     t('SPI NOR 文件过小，至少需要包含完整码表区域（>= 812 KiB，完整备份为 16 MiB）',
       'SPI NOR file is too small (needs >= 812 KiB covering codeplug partitions; full backup is 16 MiB)'));
-  const out = new Uint8Array(FULL_SIZE);
+  const out = new Uint8Array(ZONE_SIZE);
   out.set(bytes.subarray(0x002000, 0x003000), 0);                  // sector 0: primary settings
   out.set(bytes.subarray(0x004000, 0x010000), 1 * SECTOR);         // sectors 1..12: 1024 channels
   out.set(bytes.subarray(0x05e000, 0x092000), 13 * SECTOR);        // sectors 13..64: DMR contacts
   out.set(bytes.subarray(0x0c6000, 0x0cb000), 65 * SECTOR);        // sectors 65..69: DMR RX groups
+  out.set(bytes.subarray(0x01e000, 0x03e000), 70 * SECTOR);        // sectors 70..101: 250 zones
   return out;
 }
 
@@ -1084,7 +1085,7 @@ function initMaintenanceInputs() {
       const extracted = extractCodeplugFromSpiNor(raw);
       if (radio?.ready && radio.snapshot && !project.demo) {
         const base = radio.snapshot.slice();
-        const target = base.length === FULL_SIZE ? extracted : extracted.subarray(0, SIZE);
+        const target = extracted.subarray(0, base.length);
         const restored = new Project(base, false);
         restored.data.set(target);
         if (!same(sector(base, 0), sector(restored.data, 0))) restored.edits.set('settings', fields(restored.data, 'settings'));
@@ -1094,8 +1095,9 @@ function initMaintenanceInputs() {
             restored.edits.set(i, f || {deleted: true});
           }
         }
-        if (base.length === FULL_SIZE) {
-          for (const type of ['C', 'G']) {
+        if (hasDirectory(base)) {
+          const types = hasZones(base) ? ['C', 'G', 'Z'] : ['C', 'G'];
+          for (const type of types) {
             for (let i = 1; i <= limits[type]; i++) {
               const k = type + i;
               if (!same(entryBytes(base, k), entryBytes(restored.data, k))) {

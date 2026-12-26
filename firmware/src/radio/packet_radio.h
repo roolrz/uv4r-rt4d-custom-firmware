@@ -9,4 +9,5 @@ void packet_radio_update(FmReceiver *rx, const FmCalibration *cal, const FmSetti
                          bool enabled, bool monitor, bool ptt, bool allowed,
                          const PacketConfig *config, uint32_t now);
 const PacketReport *packet_last(void);
+const PacketStats *packet_stats(void);
 #endif

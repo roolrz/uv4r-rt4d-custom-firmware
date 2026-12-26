@@ -118,13 +118,16 @@ class Cable:
             if frame == VERSION and not self.negotiated:
                 info = exchange(self.link, frame, 7)
                 checked(info, b'UV4R')
-                if info[4] not in (1, 2):
+                if info[4] not in (1, 2, 3):
                     raise ValueError('不支持此写频版本')
                 self.blocks = set(range(8,12)) | set(range(16,64))
                 self.limits = {0x90:4, 0x91:48}
-                if info[4] == 2:
+                if info[4] >= 2:
                     self.blocks.update(range(376,584), range(792,812))
                     self.limits.update({0x94:208, 0x95:20})
+                if info[4] >= 3:
+                    self.blocks.update(range(120,248))
+                    self.limits[0x93] = 128
                 self.negotiated = True
                 self.writable = not self.readonly and info[5] == 1
                 info[5] = int(self.writable)

@@ -158,38 +158,24 @@ static void draw_menu_chevron(unsigned x, unsigned y, bool right)
 
 unsigned menu_item_count(RadioMode mode)
 {
-    return mode == RADIO_MEMORY_DMR ? 7u : 6u;
+    (void)mode;
+    return 7u;
 }
 
 MenuItem menu_item_at(RadioMode mode, unsigned index)
 {
-    static const MenuItem dmr_items[7] = {
+    (void)mode;
+    static const MenuItem items[7] = {
         MENU_CONTACTS, MENU_ZONES, MENU_CHANNELS, MENU_MESSAGES,
         MENU_CALL_LOG, MENU_PROGRAM, MENU_SETTINGS
     };
-    static const MenuItem fm_items[6] = {
-        MENU_CONTACTS, MENU_ZONES, MENU_CHANNELS,
-        MENU_CALL_LOG, MENU_PROGRAM, MENU_SETTINGS
-    };
-    unsigned count = menu_item_count(mode);
-    if (index >= count) {
-        index = 0;
-    }
-    return mode == RADIO_MEMORY_DMR ? dmr_items[index] : fm_items[index];
+    return items[index < 7u ? index : 0u];
 }
 
 static const char *program_title(RadioMode mode, PacketMode packet_mode)
 {
-    if (mode == RADIO_MEMORY_DMR) {
-        return TR(STR_PROGRAM_DMR);
-    }
-    if (packet_mode == MDC_ID) {
-        return TR(STR_PROGRAM_MDC);
-    }
-    if (packet_mode != PACKET_OFF) {
-        return TR(STR_PROGRAM_APRS);
-    }
-    return TR(STR_PROGRAM_FM);
+    (void)packet_mode;
+    return radio_is_dmr(mode) ? TR(STR_PROGRAM_DMR) : TR(STR_PROGRAM_FM);
 }
 
 void draw_menu(unsigned cursor, RadioMode mode, PacketMode packet_mode)
@@ -206,7 +192,8 @@ void draw_menu(unsigned cursor, RadioMode mode, PacketMode packet_mode)
     case MENU_CHANNELS: label = TR(STR_CHANNELS); break;
     case MENU_MESSAGES: label = TR(STR_MESSAGES); break;
     case MENU_CALL_LOG:
-        label = mode == RADIO_MEMORY_DMR ? TR(STR_CALL_LOG_DMR) : TR(STR_CALL_LOG_MDC);
+        label = radio_is_dmr(mode) ? TR(STR_CALL_LOG_DMR) :
+                packet_mode >= APRS_POSITION ? TR(STR_CALL_LOG_APRS) : TR(STR_CALL_LOG_MDC);
         break;
     case MENU_PROGRAM: label = program_title(mode, packet_mode); break;
     case MENU_SETTINGS: label = TR(STR_SETTINGS); break;
@@ -221,7 +208,9 @@ void draw_menu(unsigned cursor, RadioMode mode, PacketMode packet_mode)
 
 unsigned program_item_count(RadioMode mode)
 {
-    return mode == RADIO_MEMORY_DMR ? 2u : 5u;
+    if (mode == RADIO_MEMORY_DMR) return 2u;
+    if (mode == RADIO_VFO_DMR) return 3u;
+    return mode == RADIO_VFO ? 7u : 6u;
 }
 
 void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const char *notice)
@@ -231,15 +220,33 @@ void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const
         draw_list(notice ? notice : program_title(mode, packet_mode), items, 2u, cursor);
         return;
     }
-    bool packet_first = packet_mode != PACKET_OFF;
+    if (mode == RADIO_VFO_DMR) {
+        const char *const items[] = {TR(STR_SWITCH_TO_FM), TR(STR_DMR_SETTINGS), TR(STR_RADIO_INFO)};
+        draw_list(notice ? notice : program_title(mode, packet_mode), items, 3u, cursor);
+        return;
+    }
+    if (mode == RADIO_VFO) {
+        const char *const items[] = {
+            TR(STR_SWITCH_TO_DMR),
+            TR(STR_FM_SETTINGS),
+            "MDC1200",
+            "APRS",
+            TR(STR_SAVE_VFO),
+            TR(STR_SAVE_AS_CHANNEL),
+            TR(STR_RADIO_INFO)
+        };
+        draw_list(notice ? notice : program_title(mode, packet_mode), items, 7u, cursor);
+        return;
+    }
     const char *const items[] = {
-        packet_first ? "MDC / APRS" : TR(STR_FM_SETTINGS),
-        packet_first ? TR(STR_FM_SETTINGS) : "MDC / APRS",
+        TR(STR_FM_SETTINGS),
+        "MDC1200",
+        "APRS",
         TR(STR_SAVE_VFO),
         TR(STR_SAVE_AS_CHANNEL),
         TR(STR_RADIO_INFO)
     };
-    draw_list(notice ? notice : program_title(mode, packet_mode), items, 5u, cursor);
+    draw_list(notice ? notice : program_title(mode, packet_mode), items, 6u, cursor);
 }
 
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
@@ -331,9 +338,10 @@ void draw_details(RadioView *view)
 {
     Line line = {0};
     const FmSettings *settings = fm_settings(view);
-    bool digital = view->mode == RADIO_MEMORY_DMR;
-    uint32_t rx = digital ? view->channel.stock.rx_10hz : settings->frequency_10hz;
-    uint32_t tx = digital ? view->channel.stock.tx_10hz : settings->tx_10hz;
+    bool digital = radio_is_dmr(view->mode);
+    const DmrProfile *profile = digital ? active_dmr_profile(view) : NULL;
+    uint32_t rx = digital ? profile->channel.rx_10hz : settings->frequency_10hz;
+    uint32_t tx = digital ? profile->channel.tx_10hz : settings->tx_10hz;
     draw_header_bar(TR(STR_RADIO_INFO), 1u, 1u);
     line_text(&line, "RX ");
     line_frequency(&line, rx);
@@ -343,9 +351,9 @@ void draw_details(RadioView *view)
     draw_line(32, &line);
     if (digital) {
         line_text(&line, "CC ");
-        line_number(&line, view->channel.stock.color_code);
+        line_number(&line, profile->channel.color_code);
         line_text(&line, " TS ");
-        line_number(&line, view->channel.stock.time_slot);
+        line_number(&line, profile->channel.time_slot);
     } else {
         line_tone(&line, settings->rx_tone);
         line_text(&line, " / ");

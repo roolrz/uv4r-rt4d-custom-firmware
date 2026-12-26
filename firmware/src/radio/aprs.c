@@ -139,6 +139,62 @@ static bool source(char *s, const uint8_t *p)
     return true;
 }
 
+static bool parse_mice(const uint8_t *p, unsigned i, unsigned n, PacketReport *r)
+{
+    if (n < i + 8u) return false;
+    char lat[6];
+    for (unsigned k = 0; k < 6u; ++k) {
+        char ch = (char)(p[k] >> 1);
+        if (ch >= '0' && ch <= '9') lat[k] = ch;
+        else if (ch >= 'A' && ch <= 'J') lat[k] = (char)('0' + (ch - 'A'));
+        else if (ch >= 'P' && ch <= 'Y') lat[k] = (char)('0' + (ch - 'P'));
+        else if (ch == 'K' || ch == 'L' || ch == 'Z') lat[k] = ' ';
+        else return false;
+    }
+    bool north = (p[3] >> 1) >= 'P';
+    unsigned lon_off = (p[4] >> 1) >= 'P' ? 100u : 0u;
+    bool west = (p[5] >> 1) >= 'P';
+    if (p[i] < 28u || p[i + 1u] < 28u || p[i + 2u] < 28u) return false;
+    unsigned d_lon = (unsigned)(p[i] - 28u) + lon_off;
+    if (d_lon >= 180u && d_lon <= 189u) d_lon -= 80u;
+    else if (d_lon >= 190u && d_lon <= 199u) d_lon -= 190u;
+    unsigned m_lon = (unsigned)(p[i + 1u] - 28u);
+    if (m_lon >= 60u) m_lon -= 60u;
+    unsigned h_lon = (unsigned)(p[i + 2u] - 28u);
+    if (d_lon > 180u || m_lon >= 60u || h_lon >= 100u) return false;
+
+    char *dst = r->text;
+    unsigned len = 0;
+    dst[len++] = lat[0]; dst[len++] = lat[1];
+    dst[len++] = lat[2]; dst[len++] = lat[3];
+    dst[len++] = '.';
+    dst[len++] = lat[4]; dst[len++] = lat[5];
+    dst[len++] = north ? 'N' : 'S';
+    dst[len++] = (p[i + 7u] >= '!' && p[i + 7u] <= '~') ? (char)p[i + 7u] : '/';
+    dst[len++] = (char)('0' + d_lon / 100u);
+    dst[len++] = (char)('0' + (d_lon / 10u) % 10u);
+    dst[len++] = (char)('0' + d_lon % 10u);
+    dst[len++] = (char)('0' + m_lon / 10u);
+    dst[len++] = (char)('0' + m_lon % 10u);
+    dst[len++] = '.';
+    dst[len++] = (char)('0' + h_lon / 10u);
+    dst[len++] = (char)('0' + h_lon % 10u);
+    dst[len++] = west ? 'W' : 'E';
+    if (p[i + 6u] >= '!' && p[i + 6u] <= '~') dst[len++] = (char)p[i + 6u];
+
+    unsigned comment = i + 8u;
+    if (comment < n && (p[comment] == '`' || p[comment] == '\'' || p[comment] == ']')) ++comment;
+    if (comment < n && len + 1u < APRS_TEXT) {
+        dst[len++] = ' ';
+        for (unsigned j = comment; j < n && len < APRS_TEXT; ++j) {
+            if (p[j] >= ' ' && p[j] <= '~') dst[len++] = (char)p[j];
+        }
+    }
+    dst[len] = '\0';
+    r->kind = APRS_POSITION;
+    return true;
+}
+
 static bool parse(const uint8_t *p, unsigned n, PacketReport *out)
 {
     if (n < 19 || (p[6]&1)) return false;
@@ -163,13 +219,33 @@ static bool parse(const uint8_t *p, unsigned n, PacketReport *out)
         for (unsigned j=i; j<n; ++j) if (p[j]<' ' || p[j]>'~') return false;
         memcpy(r.text,p+i,n-i);
         r.kind = APRS_MESSAGE;
+    } else if ((type=='\'' || type=='`') && parse_mice(p, i, n, &r)) {
+        *out = r;
+        return true;
+    } else if ((type=='!' || type=='=' || type=='/' || type=='@') &&
+               (type=='/' || type=='@' ? i+7+19<=n : i+19<=n)) {
+        unsigned pos_at = (type=='/' || type=='@') ? i + 7u : i;
+        char candidate[20] = {0};
+        memcpy(candidate, p + pos_at, 19);
+        if (aprs_position(candidate)) {
+            memcpy(r.text, candidate, 19);
+            r.kind = APRS_POSITION;
+            *out = r;
+            return true;
+        }
+        goto raw_info;
     } else {
-        if (type=='/' || type=='@') i += 7;
-        else if (type!='!' && type!='=') return false;
-        if (i+19>n) return false;
-        memcpy(r.text,p+i,19);
-        if (!aprs_position(r.text)) return false;
-        r.kind = APRS_POSITION;
+raw_info:;
+        /* Accept any other CRC-verified AX.25 UI APRS frame (compressed
+         * position, status, object, telemetry, weather) with printable text. */
+        unsigned out_len = 0;
+        for (unsigned j = i - 1u; j < n && out_len < APRS_TEXT; ++j) {
+            uint8_t ch = p[j];
+            r.text[out_len++] = (ch >= ' ' && ch <= '~') ? (char)ch : '.';
+        }
+        if (!out_len) return false;
+        r.text[out_len] = '\0';
+        r.kind = APRS_LISTEN;
     }
     *out = r;
     return true;

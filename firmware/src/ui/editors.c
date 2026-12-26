@@ -1,5 +1,7 @@
 #include "ui.h"
 
+#include <string.h>
+
 int key_digit(uint32_t pressed)
 {
     static const uint32_t keys[] = {KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9};
@@ -444,7 +446,7 @@ static unsigned directory_storage_index(const DmrDirectory *dir, unsigned offset
 bool directory_scan(DmrDirectory *dir)
 {
     unsigned limit = dir->calls ? DMR_LOG_COUNT : DMR_CONTACT_COUNT;
-    if (dir->scanned == limit) {
+    if (dir->scanned >= limit) {
         return false;
     }
     bool changed = false;
@@ -458,10 +460,19 @@ bool directory_scan(DmrDirectory *dir)
         if (valid) {
             dir->usable[offset / 8u] |= (uint8_t)(1u << (offset % 8u));
             ++dir->count;
+            dir->empty_run = 0;
+            dir->cache_valid = false;
             changed = true;
+        } else if (dir->calls && dir->count > 0) {
+            if (++dir->empty_run >= 4u) {
+                /* Call log entries are written contiguously before log_head;
+                 * once a contiguous block ends, stop scanning trailing empty slots. */
+                dir->scanned = limit;
+                break;
+            }
         }
     }
-    return changed || (dir->scanned == limit && dir->count == 0);
+    return changed || (dir->scanned >= limit && dir->count == 0);
 }
 
 static unsigned directory_row_index(const DmrDirectory *dir, unsigned row)
@@ -477,7 +488,7 @@ static unsigned directory_row_index(const DmrDirectory *dir, unsigned row)
     return dir->calls ? DMR_LOG_COUNT : DMR_CONTACT_COUNT;
 }
 
-void draw_dmr_directory(const DmrDirectory *dir, const char *notice)
+void draw_dmr_directory(DmrDirectory *dir, const char *notice)
 {
     unsigned limit = dir->calls ? DMR_LOG_COUNT : DMR_CONTACT_COUNT;
     unsigned pages = dir->count ? (dir->count + LIST_ROWS - 1u) / LIST_ROWS : 1u;
@@ -488,22 +499,34 @@ void draw_dmr_directory(const DmrDirectory *dir, const char *notice)
         return;
     }
     unsigned start = dir->cursor / LIST_ROWS * LIST_ROWS;
+    if (!dir->cache_valid || dir->cache_start != start) {
+        memset(&dir->page, 0, sizeof dir->page);
+        for (unsigned i = 0; i < LIST_ROWS && start + i < dir->count; ++i) {
+            unsigned index = directory_row_index(dir, start + i);
+            if (dir->calls) {
+                dmr_read_log_peer(read_stock, index, &dir->page.logs[i]);
+            } else {
+                dmr_read_contact(read_stock, index, &dir->page.contacts[i]);
+            }
+        }
+        dir->cache_start = start;
+        dir->cache_valid = true;
+    }
     for (unsigned i = 0; i < LIST_ROWS && start + i < dir->count; ++i) {
-        unsigned index = directory_row_index(dir, start + i);
         unsigned y = 16u * (i + 1u);
         char id[DMR_ID_TEXT_SIZE];
         if (dir->calls) {
-            DmrLogPeer peer;
-            if (dmr_read_log_peer(read_stock, index, &peer)) {
-                lcd_text(4, y, peer.incoming ? TR(STR_CALL_IN) : TR(STR_CALL_OUT));
-                dmr_id_text(id, peer.id);
+            const DmrLogPeer *peer = &dir->page.logs[i];
+            if (peer->type) {
+                lcd_text(4, y, peer->incoming ? TR(STR_CALL_IN) : TR(STR_CALL_OUT));
+                dmr_id_text(id, peer->id);
                 lcd_text(38, y, id);
             }
         } else {
-            DmrContact contact;
-            if (dmr_read_contact(read_stock, index, &contact)) {
-                dmr_id_text(id, contact.id);
-                lcd_text(4, y, *contact.name ? contact.name : id);
+            const DmrContact *contact = &dir->page.contacts[i];
+            if (contact->type) {
+                dmr_id_text(id, contact->id);
+                lcd_text(4, y, *contact->name ? contact->name : id);
             }
         }
         if (i + start == dir->cursor) {
@@ -515,29 +538,40 @@ void draw_dmr_directory(const DmrDirectory *dir, const char *notice)
 bool select_directory_target(const DmrDirectory *dir, RadioView *view)
 {
     unsigned index = directory_row_index(dir, dir->cursor);
+    uint32_t id;
+    uint8_t type;
     if (dir->calls) {
         DmrLogPeer peer;
         if (!dmr_read_log_peer(read_stock, index, &peer)) {
             return false;
         }
-        view->memory_dmr.contact_id = peer.id;
-        view->memory_dmr.contact_type = peer.type;
+        id = peer.id;
+        type = peer.type;
     } else {
         DmrContact contact;
         if (!dmr_read_contact(read_stock, index, &contact)) {
             return false;
         }
-        view->memory_dmr.contact_id = contact.id;
-        view->memory_dmr.contact_type = contact.type;
+        id = contact.id;
+        type = contact.type;
     }
-    request_dmr_profile(&view->memory_dmr);
+    if (view->mode == RADIO_VFO_DMR) {
+        view->vfo_dmr.contact_id = id;
+        view->vfo_dmr.contact_type = type;
+        sync_vfo_dmr(view);
+    } else {
+        view->memory_dmr.contact_id = id;
+        view->memory_dmr.contact_type = type;
+        request_dmr_profile(&view->memory_dmr);
+    }
     return true;
 }
 
 void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
 {
     Line line = {0};
-    const DmrProfile *profile = &view->memory_dmr;
+    bool vfo = view->mode == RADIO_VFO_DMR;
+    const DmrProfile *profile = active_dmr_profile(view);
     char target[DMR_ID_TEXT_SIZE];
     dmr_id_text(target, profile->contact_id);
     if (editor->editing) {
@@ -558,7 +592,29 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             lcd_right_text(126, 49, TR(STR_SOFTKEY_CANCEL));
             return;
         } else if (editor->cursor == DMR_EDIT_POWER) {
-            draw_memory_power(editor, true);
+            if (vfo) {
+                draw_header_bar(TR(STR_DMR_POWER), 1u, 1u);
+                lcd_text(2, 16, fm_power_label((FmPower)editor->value));
+                if (editor->value == FM_POWER_ULTRA_LOW) {
+                    lcd_text(2, 32, TR(STR_OUTPUT_UNMEASURED));
+                }
+                lcd_text(2, 49, TR(STR_OK_SAVE_BACK_UNDO));
+            } else {
+                draw_memory_power(editor, true);
+            }
+            return;
+        } else if (vfo && editor->cursor == DMR_EDIT_PRESET) {
+            draw_header_bar(TR(STR_TX_FREQ), 1u, 1u);
+            if (editor->count) {
+                lcd_frequency(4, 16, editor->entry);
+            } else if (view->vfo.tx_10hz) {
+                line_frequency(&line, view->vfo.tx_10hz);
+                lcd_frequency(4, 16, line.text);
+            } else {
+                lcd_text(2, 16, TR(STR_SIMPLEX));
+            }
+            lcd_text(2, 35, editor->error ? editor->error : TR(STR_DIGITS_0_SIMPLEX));
+            lcd_text(2, 49, TR(STR_OK_SAVE_BACK_UNDO));
             return;
         } else {
             draw_header_bar(editor->cursor == DMR_EDIT_SLOT ? TR(STR_TIME_SLOT) :
@@ -591,7 +647,17 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             lcd_right_text(126, y, line.text);
             break;
         case DMR_EDIT_PRESET:
-            lcd_text(2, y, TR(STR_RELOAD_CHANNEL));
+            if (vfo) {
+                lcd_text(2, y, TR(STR_TX_FREQ));
+                if (view->vfo.tx_10hz) {
+                    line_frequency(&line, view->vfo.tx_10hz);
+                    lcd_right_text(126, y, line.text);
+                } else {
+                    lcd_right_text(126, y, TR(STR_SIMPLEX));
+                }
+            } else {
+                lcd_text(2, y, TR(STR_RELOAD_CHANNEL));
+            }
             break;
         case DMR_EDIT_POWER:
             lcd_text(2, y, follows_user(view) ? TR(STR_GLOBAL_PREFIX) : TR(STR_POWER));
@@ -608,7 +674,8 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
 
 bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
 {
-    DmrProfile *profile = &view->memory_dmr;
+    bool vfo = view->mode == RADIO_VFO_DMR;
+    const DmrProfile *active = active_dmr_profile(view);
     bool move = (pressed & (KEY_UP | KEY_DOWN)) != 0;
     if (pressed & KEY_BACK) {
         if (!editor->editing) {
@@ -620,17 +687,17 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
     if (!editor->editing) {
         if (move) {
             editor->cursor = move_selection(editor->cursor, DMR_EDIT_COUNT, pressed);
-        } else if ((pressed & KEY_MENU) && editor->cursor == DMR_EDIT_PRESET) {
+        } else if ((pressed & KEY_MENU) && !vfo && editor->cursor == DMR_EDIT_PRESET) {
             if (select_channel(view, view->slot, false) == CHANNEL_READY) {
                 return false;
             }
         } else if (pressed & KEY_MENU) {
             editor->editing = true;
             editor->follow = follows_user(view);
-            editor->value = editor->cursor == DMR_EDIT_SLOT ? profile->channel.time_slot :
-                            editor->cursor == DMR_EDIT_COLOR ? profile->channel.color_code :
+            editor->value = editor->cursor == DMR_EDIT_SLOT ? active->channel.time_slot :
+                            editor->cursor == DMR_EDIT_COLOR ? active->channel.color_code :
                             editor->cursor == DMR_EDIT_POWER ? dmr_power(view) :
-                                                               profile->contact_type != 1u;
+                                                               active->contact_type != 1u;
             editor->entry[0] = '\0';
             editor->count = 0;
             editor->error = NULL;
@@ -638,10 +705,55 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
         return true;
     }
     if (editor->cursor == DMR_EDIT_POWER) {
-        memory_power_key(editor, view, pressed);
+        if (vfo) {
+            if (move) {
+                editor->value = move_selection(editor->value, FM_POWER_COUNT,
+                                               pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+            } else if (pressed & KEY_MENU) {
+                view->vfo.power = (FmPower)editor->value;
+                sync_vfo_dmr(view);
+                editor->editing = false;
+            }
+        } else {
+            memory_power_key(editor, view, pressed);
+        }
         return true;
     }
     int digit = key_digit(pressed);
+    if (vfo && editor->cursor == DMR_EDIT_PRESET) {
+        if (digit >= 0) {
+            if (editor->count == 8u) {
+                editor->count = 0;
+            }
+            enter_digit(editor->entry, &editor->count, (unsigned)digit, true);
+            editor->error = NULL;
+        } else if (pressed & KEY_HASH) {
+            editor->count = 0;
+            editor->entry[0] = '\0';
+            editor->error = NULL;
+        } else if (pressed & KEY_MENU) {
+            if (!editor->count || (editor->count == 1u && editor->entry[0] == '0')) {
+                view->vfo.tx_10hz = 0;
+            } else if (editor->count < 6u) {
+                editor->error = TR(STR_USE_6_8_DIGITS);
+                return true;
+            } else {
+                uint32_t tx = parse_entry(editor->entry, 10);
+                for (unsigned n = editor->count; n < 8u; ++n) {
+                    tx *= 10u;
+                }
+                FmBand band;
+                if (!fm_band(tx, &band)) {
+                    editor->error = TR(STR_OUTSIDE_VHF_UHF);
+                    return true;
+                }
+                view->vfo.tx_10hz = tx == view->vfo.frequency_10hz ? 0u : tx;
+            }
+            sync_vfo_dmr(view);
+            editor->editing = false;
+        }
+        return true;
+    }
     if (editor->cursor == DMR_EDIT_TARGET) {
         if (move) {
             editor->value ^= 1u;
@@ -664,6 +776,31 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
         }
     }
     if (pressed & KEY_MENU) {
+        if (vfo) {
+            switch (editor->cursor) {
+            case DMR_EDIT_TARGET:
+                if (!editor->count) {
+                    editor->editing = false;
+                    return true;
+                }
+                {
+                    DmrProfile temp = *active;
+                    if (!dmr_set_target(&temp, parse_entry(editor->entry, 10), editor->value != 0)) {
+                        editor->error = TR(STR_INVALID_TARGET_ID);
+                        return true;
+                    }
+                    view->vfo_dmr.contact_id = temp.contact_id;
+                    view->vfo_dmr.contact_type = temp.contact_type;
+                }
+                break;
+            case DMR_EDIT_SLOT: view->vfo_dmr.time_slot = (uint8_t)editor->value; break;
+            case DMR_EDIT_COLOR: view->vfo_dmr.color_code = (uint8_t)editor->value; break;
+            }
+            sync_vfo_dmr(view);
+            editor->editing = false;
+            return true;
+        }
+        DmrProfile *profile = &view->memory_dmr;
         switch (editor->cursor) {
         case DMR_EDIT_TARGET:
             if (!editor->count) {
@@ -688,7 +825,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
 bool confirm_entry(RadioView *view, const char *entry, unsigned count, const char **notice)
 {
     uint32_t number = parse_entry(entry, 10);
-    if (view->mode == RADIO_VFO) {
+    if (radio_is_vfo(view->mode)) {
         if (count < 6u) {
             *notice = TR(STR_ENTER_6_8_DIGITS);
             return false;
@@ -703,6 +840,9 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
         }
         view->vfo.frequency_10hz = number;
         view->vfo.tx_10hz = 0;
+        if (view->mode == RADIO_VFO_DMR) {
+            sync_vfo_dmr(view);
+        }
         return true;
     }
     if (!number || number > STOCK_CHANNEL_COUNT) {

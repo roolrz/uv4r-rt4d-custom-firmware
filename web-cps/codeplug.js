@@ -436,7 +436,7 @@ function reorderBase(base,origins) {
 }
 class Project {
   constructor(base,demo=false,origins=new Map()) {
-    check([SIZE,FULL_SIZE].includes(base.length) && [0xabcd,0x1111,0x2222].includes(view(base).getUint16(12,true)),
+    check([SIZE,FULL_SIZE,ZONE_SIZE].includes(base.length) && [0xabcd,0x1111,0x2222].includes(view(base).getUint16(12,true)),
       t('主设置区无效或版本不兼容','Primary settings sector is invalid or incompatible'));
     this.base=base;
     this.demo=demo;
@@ -512,8 +512,8 @@ class Project {
     return next;
   }
   withDirectory(snapshot) {
-    if (this.base.length!==SIZE || snapshot?.length!==FULL_SIZE ||
-        !same(this.base,snapshot.subarray(0,SIZE))) return this;
+    if (!snapshot || snapshot.length<=this.base.length || ![FULL_SIZE,ZONE_SIZE].includes(snapshot.length) ||
+        !same(this.base,snapshot.subarray(0,this.base.length))) return this;
     const next=new Project(snapshot,this.demo,this.origins);
     for (const [k,p] of this.changes) next.save(k,p);
     return next;
@@ -524,13 +524,14 @@ class Project {
   export() {
     let encoded='';
     for (let i=0;i<this.base.length;i+=16384) encoded+=String.fromCharCode(...this.base.subarray(i,i+16384));
-    return JSON.stringify({format:this.origins.size||this.base.length===FULL_SIZE?'UV4R-CPS-2':'UV4R-CPS-1',
+    const format=this.base.length===ZONE_SIZE?'UV4R-CPS-3':(this.origins.size||this.base.length===FULL_SIZE?'UV4R-CPS-2':'UV4R-CPS-1');
+    return JSON.stringify({format,
       demo:this.demo,origins:[...this.origins],
       base:btoa(encoded),crc:crc16(this.base),edits:[...this.changes]});
   }
   static open(text) {
     const obj=JSON.parse(text);
-    check(['UV4R-CPS-1','UV4R-CPS-2'].includes(obj.format) && obj.base.length<400000 && obj.edits.length<=11281,t('项目格式错误','Invalid project format'));
+    check(['UV4R-CPS-1','UV4R-CPS-2','UV4R-CPS-3'].includes(obj.format) && obj.base.length<700000 && obj.edits.length<=12000,t('项目格式错误','Invalid project format'));
     const base=Uint8Array.from(atob(obj.base),c=>c.charCodeAt(0));
     check(obj.crc===crc16(base),t('项目校验失败','Project checksum mismatch'));
     const project=new Project(base,obj.demo===true,new Map(obj.origins||[]));

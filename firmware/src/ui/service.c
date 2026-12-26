@@ -67,10 +67,12 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     Line line = {0};
     Hf6853Phase phase = radio_read_status().hf_phase;
     BatteryStatus battery = device_read_battery();
-    const char *mode = view->mode == RADIO_VFO ? "VFO" : view->mode == RADIO_MEMORY_FM ? "CH-FM" : "CH-DMR";
+    const char *mode = view->mode == RADIO_VFO ? "VFO" :
+                       view->mode == RADIO_VFO_DMR ? "VFO-DMR" :
+                       view->mode == RADIO_MEMORY_FM ? "CH-FM" : "CH-DMR";
     const char *hf = phase == HF6853_LISTEN ? "READY" : phase == HF6853_POWER_OFF ? "OFF" : "STARTING";
     uint32_t frequency = view->mode == RADIO_MEMORY_DMR ? view->channel.stock.rx_10hz : fm_config->frequency_10hz;
-    unsigned slot = view->mode == RADIO_VFO ? 0u : view->slot + 1u;
+    unsigned slot = radio_is_vfo(view->mode) ? 0u : view->slot + 1u;
     static const char *const pages[] = {
         "HOME", "MENU", "CHANNELS", "FM-SETTINGS", "SMS", "TOOLS", "DIAGNOSTICS", "CPS", "DETAILS", "ZONES",
         "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE", "PACKETS", "PROGRAM"
@@ -87,7 +89,7 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     line_text(&line, hf);
     line_text(&line, " RF=");
     line_text(&line, rf);
-    if (view->mode != RADIO_MEMORY_DMR && fm->active && fm->frequency_10hz == frequency) {
+    if (!radio_is_dmr(view->mode) && fm->active && fm->frequency_10hz == frequency) {
         if (fm->valid) {
             line_text(&line, " RSSI=");
             line_number(&line, fm->rssi);
@@ -272,7 +274,7 @@ static void hf_command(Console *console, const RadioView *view, const char *op)
         console->hf_live = false;
         console_write("OK HF live off\r\n");
     } else if (!strcmp(op, "on")) {
-        if (view->mode != RADIO_MEMORY_DMR) {
+        if (!radio_is_dmr(view->mode)) {
             console_write("ERR select a DMR channel first\r\n");
             return;
         }
@@ -308,7 +310,7 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
                       "packet | mdc id HEX4 | aprs call CALL-SSID\r\n"
                       "aprs pos DDMM.mmN/DDDMM.mmE- | aprs msg CALL TEXT\r\n"
                       "help | status | lang [auto|zh|en] | led 13|14|off | swd [status|on|off] | exit\r\n"
-                      "vfo set <MHz> | channel show|select|store <1-1024>\r\n"
+                      "vfo set <MHz> | vfo fm|dmr | channel show|select|store <1-1024>\r\n"
                       "codeplug info | codeplug record <1-1024>\r\n");
     } else if (count <= 2 && !strcmp(args[0], "lang")) {
         if (count == 2) {
@@ -334,7 +336,7 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
         hf_command(console, view, args[1]);
     } else if (count == 1 && !strcmp(args[0], "status")) {
         const FmSettings *settings = fm_settings(view);
-        const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(dmr) : fm_state(settings, fm);
+        const char *rf = radio_is_dmr(view->mode) ? dmr_state(dmr) : fm_state(settings, fm);
         write_radio_status(view, settings, fm, rf, SERIAL_CONSOLE, 0);
         Line reply = {0};
         line_text(&reply, console->hf_live ? "OK RF=LIVE-RX UART_DROP=" : "OK RF=SERVICE-OFF UART_DROP=");
@@ -373,16 +375,32 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
         line_char(&reply, board_swd_attached() ? '1' : '0');
         line_text(&reply, "\r\n");
         console_write(reply.text);
+    } else if (count == 2 && !strcmp(args[0], "vfo") && (!strcmp(args[1], "fm") || !strcmp(args[1], "dmr"))) {
+        bool dmr_mode = !strcmp(args[1], "dmr");
+        console->hf_live = false;
+        view->zone_active = false;
+        view->vfo.scan = false;
+        view->memory_scan = false;
+        view->mode = dmr_mode ? RADIO_VFO_DMR : RADIO_VFO;
+        if (dmr_mode) {
+            sync_vfo_dmr(view);
+        }
+        console_write(dmr_mode ? "OK VFO DMR\r\n" : "OK VFO FM\r\n");
     } else if (count == 3 && !strcmp(args[0], "vfo") && !strcmp(args[1], "set")) {
         uint32_t frequency;
         if (console_frequency(args[2], &frequency)) {
             console->hf_live = false;
-            view->mode = RADIO_VFO;
+            if (!radio_is_vfo(view->mode)) {
+                view->mode = RADIO_VFO;
+            }
             view->zone_active = false;
             view->vfo.scan = false;
             view->memory_scan = false;
             view->vfo.frequency_10hz = frequency;
             view->vfo.tx_10hz = 0;
+            if (view->mode == RADIO_VFO_DMR) {
+                sync_vfo_dmr(view);
+            }
             console_write("OK VFO updated\r\n");
         } else {
             console_write("ERR frequency outside supported VHF/UHF range\r\n");
@@ -413,7 +431,7 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
                 if (view->zone_active && channel_index(channel_list(view), slot - 1u) == view->zone.count) {
                     view->zone_active = false;
                 }
-                if (view->mode != RADIO_MEMORY_DMR) {
+                if (!radio_is_dmr(view->mode)) {
                     console->hf_live = false;
                 }
                 view->memory_scan = false;
@@ -422,7 +440,7 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
                 console_channel_error(result);
             }
         } else if (!strcmp(args[1], "store")) {
-            if (view->mode == RADIO_MEMORY_DMR) {
+            if (radio_is_dmr(view->mode)) {
                 console_write("ERR use an analog channel or VFO\r\n");
             } else if (fm_settings(view)->power == FM_POWER_ULTRA_LOW) {
                 console_write("ERR select high or low power before storing\r\n");

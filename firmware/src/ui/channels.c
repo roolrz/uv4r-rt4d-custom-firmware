@@ -185,19 +185,108 @@ static FmSettings base_fm_settings(void)
     return settings;
 }
 
-static void read_vfo(FmSettings *settings, unsigned side)
+static DmrProfile vfo_dmr_buf;
+
+static void init_vfo_dmr(VfoDmr *vfo_dmr)
+{
+    *vfo_dmr = (VfoDmr){
+        .contact_id = 0x00000009u,
+        .contact_type = 2u,
+        .time_slot = 1u,
+        .color_code = 1u
+    };
+    DmrContact contact;
+    for (unsigned i = 0; i < 8u; ++i) {
+        if (dmr_read_contact(read_stock, i, &contact)) {
+            vfo_dmr->contact_id = contact.id;
+            vfo_dmr->contact_type = contact.type;
+            break;
+        }
+    }
+}
+
+static void build_vfo_dmr(const RadioView *view, DmrProfile *profile)
+{
+    uint32_t rx_10hz = view->vfo.frequency_10hz;
+    uint32_t tx_10hz = view->vfo.tx_10hz ? view->vfo.tx_10hz : rx_10hz;
+    FmBand rx_band, tx_band;
+    bool band_ok = fm_band(rx_10hz, &rx_band) && fm_band(tx_10hz, &tx_band) && rx_band == tx_band;
+    uint32_t radio_id = stock_le32(stock_settings + STOCK_DMR_RADIO_ID);
+    bool id_ok = radio_id >= 1u && radio_id <= 0x16777215u;
+    if (!id_ok) {
+        radio_id = 1u;
+    }
+    *profile = (DmrProfile){
+        .channel = {
+            .mode = STOCK_DMR,
+            .rx_10hz = rx_10hz,
+            .tx_10hz = tx_10hz,
+            .tx_limit_ms = view->vfo.tx_limit_ms,
+            .power = view->vfo.power == FM_POWER_HIGH,
+            .receive_only = view->vfo.receive_only,
+            .time_slot = view->vfo_dmr.time_slot == 2u ? 2u : 1u,
+            .color_code = view->vfo_dmr.color_code & 0x0fu,
+        },
+        .radio_id = radio_id,
+        .contact_id = view->vfo_dmr.contact_id ? view->vfo_dmr.contact_id : 0x00000009u,
+        .contact_type = view->vfo_dmr.contact_type ? view->vfo_dmr.contact_type : 2u,
+        .tx_level = stock_settings[STOCK_DMR_TX_LEVEL] % 25u,
+        .rx_level = stock_settings[STOCK_DMR_RX_LEVEL] % 25u,
+        .setting_4d = stock_settings[STOCK_DMR_SETTING_4D] % 17u,
+        .setting_55 = 1u + (stock_settings[STOCK_DMR_SETTING_55] & 1u),
+        .setting_5d = stock_settings[STOCK_DMR_SETTING_5D] & 1u,
+        .setting_0c = stock_submode == 1u ? 0u : stock_settings[STOCK_DMR_SETTING_0C],
+        .mic = {stock_settings[STOCK_DMR_MIC_0], stock_settings[STOCK_DMR_MIC_1]},
+        .tx_permitted = id_ok && !view->vfo.receive_only && band_ok &&
+                        stock_tx_frequency_allowed(stock_settings, tx_10hz),
+        .ultra_low = view->vfo.power == FM_POWER_ULTRA_LOW
+    };
+}
+
+const DmrProfile *active_dmr_profile(const RadioView *view)
+{
+    if (view->mode == RADIO_VFO_DMR) {
+        build_vfo_dmr(view, &vfo_dmr_buf);
+        return &vfo_dmr_buf;
+    }
+    return &view->memory_dmr;
+}
+
+void sync_vfo_dmr(RadioView *view)
+{
+    build_vfo_dmr(view, &vfo_dmr_buf);
+    request_dmr_profile(&vfo_dmr_buf);
+}
+
+static void read_vfo(FmSettings *settings, VfoDmr *vfo_dmr, unsigned side)
 {
     uint8_t record[STOCK_RECORD_SIZE];
     StockChannel channel;
     *settings = base_fm_settings();
+    init_vfo_dmr(vfo_dmr);
     for (unsigned attempt = 0; attempt < 2; ++attempt) {
         unsigned slot = side ^ attempt;
         for (unsigned copy = 0; copy < 2; ++copy) {
             uint32_t address = STOCK_VFO_BASE + slot * STOCK_RECORD_SIZE + copy * VFO_NOR_SECTOR;
-            if (read_stock(address, record, sizeof record) &&
-                stock_channel_decode(&channel, record) && fm_channel_supported(&channel)) {
-                load_fm_channel(settings, &channel);
-                return;
+            if (read_stock(address, record, sizeof record) && stock_channel_decode(&channel, record)) {
+                if (fm_channel_supported(&channel)) {
+                    load_fm_channel(settings, &channel);
+                    return;
+                }
+                FmBand band;
+                if (channel.mode == STOCK_DMR && fm_band(channel.rx_10hz, &band)) {
+                    settings->frequency_10hz = channel.rx_10hz;
+                    settings->tx_10hz = channel.tx_10hz != channel.rx_10hz ? channel.tx_10hz : 0u;
+                    settings->power = channel.power ? FM_POWER_HIGH : FM_POWER_LOW;
+                    vfo_dmr->time_slot = channel.time_slot == 2u ? 2u : 1u;
+                    vfo_dmr->color_code = channel.color_code & 0x0fu;
+                    DmrContact contact;
+                    if (dmr_read_contact(read_stock, channel.contact, &contact)) {
+                        vfo_dmr->contact_id = contact.id;
+                        vfo_dmr->contact_type = contact.type;
+                    }
+                    return;
+                }
             }
         }
     }
@@ -438,7 +527,7 @@ static void load_working_side(RadioView *view, unsigned side, const Selection *s
 {
     view->side = side;
     view->zone_index = stock_state[0x18u + side];
-    read_vfo(&view->vfo, side);
+    read_vfo(&view->vfo, &view->vfo_dmr, side);
     if (saved_state) {
         unsigned slot = saved_state->slot[side], zone = saved_state->zone[side];
         bool loaded = zone != ALL_CHANNELS && slot < STOCK_CHANNEL_COUNT &&
@@ -482,7 +571,7 @@ static void capture_side(Selection *state, const RadioView *view)
     unsigned i = view->side;
     state->slot[i] = view->memory_valid ? view->slot : UINT16_MAX;
     state->zone[i] = view->zone_active ? view->zone_index : ALL_CHANNELS;
-    state->vfo[i] = view->mode == RADIO_VFO;
+    state->vfo[i] = radio_is_vfo(view->mode);
 }
 
 RadioView *restore_selection(RadioView sides[2])
@@ -539,6 +628,9 @@ FmSettings *fm_settings(RadioView *view)
 
 FmPower dmr_power(const RadioView *view)
 {
+    if (view->mode == RADIO_VFO_DMR) {
+        return view->vfo.power;
+    }
     if (view->memory_dmr.ultra_low) {
         return FM_POWER_ULTRA_LOW;
     }
@@ -564,14 +656,14 @@ void power_load(uint8_t *scratch)
 
 bool follows_user(const RadioView *view)
 {
-    return view->mode != RADIO_VFO && power_choice(&powers, view->slot) == POWER_FOLLOW;
+    return !radio_is_vfo(view->mode) && power_choice(&powers, view->slot) == POWER_FOLLOW;
 }
 
 FmPower user_power(void) { return powers.user; }
 
 void sync_power(RadioView *view)
 {
-    if (view->mode == RADIO_VFO) return;
+    if (radio_is_vfo(view->mode)) return;
     unsigned choice = power_choice(&powers, view->slot);
     FmPower level = choice == POWER_FOLLOW ? powers.user : choice ? (FmPower)(choice - 1u) :
                     view->channel.stock.power ? FM_POWER_HIGH : FM_POWER_LOW;
@@ -592,10 +684,16 @@ static void apply_power(RadioView *view, bool follow, FmPower level)
 
 void cycle_power(RadioView *view)
 {
-    FmPower level = view->mode == RADIO_MEMORY_DMR ? dmr_power(view) : fm_settings(view)->power;
+    FmPower level = radio_is_dmr(view->mode) ? dmr_power(view) : fm_settings(view)->power;
     level = (level + 1u) % FM_POWER_COUNT;
-    if (view->mode == RADIO_VFO) view->vfo.power = level;
-    else apply_power(view, follows_user(view), level);
+    if (radio_is_vfo(view->mode)) {
+        view->vfo.power = level;
+        if (view->mode == RADIO_VFO_DMR) {
+            sync_vfo_dmr(view);
+        }
+    } else {
+        apply_power(view, follows_user(view), level);
+    }
 }
 
 static const char *append_power(unsigned slot, bool follow, FmPower level)
@@ -630,7 +728,7 @@ const char *save_user_power(RadioView *view, FmPower level)
 
 const char *save_power(RadioView *view, bool follow, FmPower level)
 {
-    if (view->mode == RADIO_VFO || view->slot >= STOCK_CHANNEL_COUNT)
+    if (radio_is_vfo(view->mode) || view->slot >= STOCK_CHANNEL_COUNT)
         return TR(STR_SELECT_CHANNEL);
     const char *error = append_power(view->slot, follow, level);
     if (error) return error;

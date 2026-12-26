@@ -15,6 +15,7 @@ const t = (zh, en) => LANG === 'en' ? en : zh;
 
 const STATIC_TEXT = {
   'nav.channels': ['信道管理', 'Channels'],
+  'nav.zones': ['区域管理', 'Zones'],
   'nav.settings': ['设备设置', 'Settings'],
   'nav.mdc': ['MDC1200', 'MDC1200'],
   'nav.packet': ['APRS', 'APRS'],

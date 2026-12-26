@@ -23,9 +23,9 @@ static uint8_t mode_flash[4]={255,255,255,255};
 
 unsigned int system_core_clock = 16000000u;
 static StaticTask_t check_task;
-static StackType_t check_stack[480];
+static StackType_t check_stack[544];
 static uint32_t keys;
-static char lines[64][40];
+static char lines[64][32];
 static BoardRadioLed led;
 static bool font_attached;
 static bool supply_voltage;
@@ -170,13 +170,13 @@ static void inject_fifo(const uint8_t *bytes, unsigned size)
     for (unsigned i=0; i<size; i+=2) {
         rf[0x5f]=bytes[i] | (i+1<size ? bytes[i+1]<<8 : 0);
         radio_irq=0x1000 | (i ? 0 : 2);
-        vTaskDelay(i ? 3 : 7);
+        vTaskDelay(7);
         CHECK(!radio_irq);
     }
     vTaskDelay(230);
 }
 
-static void verify_packets(void)
+static void __attribute__((noinline)) verify_packets(void)
 {
     tap(KEY_MENU);
     tap(KEY_UP);
@@ -184,9 +184,9 @@ static void verify_packets(void)
     tap(KEY_MENU);
     tap(KEY_DOWN);
     tap(KEY_MENU);
-    CHECK(!strcmp(lines[0],"MDC / APRS"));
+    CHECK(strstr(lines[0],"MDC1200"));
     /* Type a new ID with both numeric and alphabetic modes. */
-    for (int i=0; i<5; ++i) tap(KEY_UP);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     tap(KEY_1);
     tap(KEY_2);
@@ -195,8 +195,7 @@ static void verify_packets(void)
     tap(KEY_3);
     tap(KEY_MENU);
     CHECK(!strcmp(lines[32],"ID 12AD"));
-    for (int i=0; i<5; ++i) tap(KEY_DOWN);
-    tap(KEY_DOWN);
+    tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(rf[0x59]==0x1008 && rf[0x5a]==0x7240);
     static const uint8_t mdc[] = {0xb6,0x21,0xc0,0xc6,0xfa,0x2a,0x4c,0xf9,0xff,0xed,0xeb,0x0c,0xc5,0x33};
@@ -218,10 +217,13 @@ static void verify_packets(void)
         tap(KEY_UP);
         tap(KEY_UP);
         tap(KEY_MENU);
-        tap(KEY_MENU);
+        tap(KEY_DOWN);
         tap(KEY_DOWN);
         tap(KEY_MENU);
-        CHECK(rf[0x5a]==0xfefe);
+        CHECK(strstr(lines[0],"APRS"));
+        if (i) tap(KEY_DOWN);
+        tap(KEY_MENU);
+        CHECK(rf[0x59]==0x1008 && rf[0x5a]==0xfefe && rf[0x2b]==0x0700 && rf[0x70]==0x0000);
         keys=KEY_PTT;
         vTaskDelay(90);
         CHECK(afsk_active && led==BOARD_LED_TX && !(rf[0x30]&4));
@@ -232,7 +234,9 @@ static void verify_packets(void)
         vTaskDelay(80);
         if (!i) {
             inject_fifo(sent_bits.bytes+4,(sent_bits.bits+7)/8-4);
-            CHECK(strstr(lines[49],"POS N0CALL-7"));
+            CHECK(strstr(lines[16],"POS N0CALL-7") && strstr(lines[32],"3112.0N 12130.0E"));
+            tap(KEY_BACK);
+            CHECK(!strstr(lines[16],"POS N0CALL-7"));
         } else {
             static AprsDecoder rx;
             PacketReport report;
@@ -244,7 +248,10 @@ static void verify_packets(void)
             static PacketBits incoming_bits;
             CHECK(aprs_encode(&incoming,&incoming_bits));
             inject_fifo(incoming_bits.bytes+4,(incoming_bits.bits+7)/8-4);
-            CHECK(strstr(lines[49],"MSG TEST-1"));
+            CHECK(strstr(lines[16],"MSG TEST-1") && strstr(lines[32],"On air"));
+            tap(KEY_MENU);
+            CHECK(strstr(lines[0],"MSG TEST-1") && strstr(lines[32],"On air"));
+            tap(KEY_BACK);
             keys=KEY_PTT;
             vTaskDelay(75);
             CHECK(afsk_active);
@@ -253,14 +260,33 @@ static void verify_packets(void)
             CHECK(!afsk_active && !(rf[0x36]&0x80));
         }
     }
-    /* Verify MDC/APRS Call log directly from the FM main menu. */
+    /* Verify Yaesu-style APRS Message list and Call log (Station list + Message list). */
     tap(KEY_MENU);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
-    CHECK(strcmp(lines[0], "菜单4/6") == 0 && strcmp(channel_title, "呼叫记录 (MDC)") == 0);
+    CHECK(strcmp(lines[0], "菜单4/7") == 0 && strcmp(channel_title, "短消息") == 0);
     tap(KEY_MENU);
-    CHECK(strstr(lines[0], "MSG TEST-1"));
+    CHECK(strstr(lines[0], "消息列表") && strstr(lines[16], "TEST-1"));
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "MSG TEST-1") && strstr(lines[32], "On air"));
+    tap(KEY_BACK);
+    tap(KEY_BACK);
+    tap(KEY_DOWN);
+    CHECK(strcmp(lines[0], "菜单5/7") == 0 && strcmp(channel_title, "APRS 列表") == 0);
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "APRS 列表") && strstr(lines[16], "台站列表") && strstr(lines[32], "消息列表"));
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "台站列表") && strstr(lines[16], "TEST-1") && strstr(lines[32], "N0CALL-7"));
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "POS N0CALL-7") && strstr(lines[16], "3112.00N"));
+    tap(KEY_BACK);
+    tap(KEY_BACK);
+    tap(KEY_DOWN);
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "消息列表") && strstr(lines[16], "TEST-1"));
+    tap(KEY_BACK);
     tap(KEY_BACK);
     tap(KEY_BACK);
     supply_voltage=false;
@@ -337,18 +363,23 @@ static void check_ui(void *argument)
     CHECK(resume_writes == 12);
     tap(KEY_DOWN);
     tap_front(FRONT_GREEN);
-    CHECK(!strcmp(lines[0],"MDC / APRS"));
+    CHECK(strstr(lines[0],"MDC / APRS"));
     tap(KEY_DOWN);
     tap(KEY_DOWN);
-    CHECK(strstr(lines[32],"呼号"));
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0],"APRS") && strstr(lines[32],"呼号"));
     tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap(KEY_HASH);
-    CHECK(stock_le16(mode_flash)==0xb005 && rf[0x5a]==0xfefe);
+    CHECK(stock_le16(mode_flash)==0xb005 && rf[0x59]==0x1008 && rf[0x5a]==0xfefe);
+    /* Verify APRS RX-only applies the same 5 ms idle poll throttle as MDC1200. */
+    unsigned aprs_before = detector_reads;
+    vTaskDelay(100);
+    CHECK(detector_reads - aprs_before <= 28 && detector_reads - aprs_before >= 18);
     tap(KEY_UP);
     CHECK(rf[0x5a]==0x7240);
     tap(KEY_DOWN);
-    CHECK(rf[0x5a]==0xfefe);
+    CHECK(rf[0x59]==0x1008 && rf[0x5a]==0xfefe);
     tap(KEY_PTT);
     CHECK(!afsk_active && led!=BOARD_LED_TX);
     tap(KEY_UP);
@@ -395,6 +426,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     for (unsigned i = 0; i < FM_EDIT_POWER; ++i) {
         tap(KEY_DOWN);
@@ -412,6 +444,8 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
+    tap(KEY_DOWN);
+    tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap(KEY_MENU);
@@ -464,10 +498,10 @@ static void check_ui(void *argument)
     CHECK(strcmp(large_frequency, "145.50625") == 0);
 
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "菜单1/6") == 0 && strcmp(channel_title, "联系人") == 0 && analog_route);
+    CHECK(strcmp(lines[0], "菜单1/7") == 0 && strcmp(channel_title, "联系人") == 0 && analog_route);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
-    CHECK(strcmp(lines[0], "菜单3/6") == 0 && strcmp(channel_title, "信道列表") == 0);
+    CHECK(strcmp(lines[0], "菜单3/7") == 0 && strcmp(channel_title, "信道列表") == 0);
     tap(KEY_MENU);
     CHECK(strstr(lines[0], "DMR") && strstr(lines[16], "0004") && strstr(lines[32], "0006"));
     CHECK(strstr(lines[32], "上海BR4AD") && strstr(lines[48], "0007未命名") && analog_route);
@@ -492,9 +526,8 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
-    CHECK(strcmp(channel_title, "编程 (APRS)") == 0);
+    CHECK(strcmp(channel_title, "编程 (模拟)") == 0);
     tap(KEY_MENU);
-    tap(KEY_DOWN);
     tap(KEY_MENU);
     for (unsigned i = 1; i < FM_EDIT_POWER; ++i) tap(KEY_DOWN);
     tap(KEY_MENU);
@@ -638,6 +671,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
+    tap(KEY_DOWN);
     tap(KEY_MENU);
     for (unsigned i = 0; i < 4; ++i) {
         tap(KEY_DOWN);
@@ -653,9 +687,32 @@ static void check_ui(void *argument)
     tap(KEY_BACK);
     tap(KEY_BACK);
 
+    /* Verify switching VFO to DMR and back to FM from the Program menu. */
     tap(KEY_MENU);
     tap(KEY_UP);
-    CHECK(strcmp(lines[0], "菜单6/6") == 0 && strcmp(channel_title, "设置") == 0);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_MENU);
+    vTaskDelay(220);
+    CHECK(strstr(lines[33], "AVFO DMR") && strstr(lines[33], "T1C1") &&
+          radio_read_status().dmr.phase == DMR_LISTENING && hf_frequency_hz == 145506250u);
+    tap(KEY_UP);
+    vTaskDelay(220);
+    CHECK(strcmp(large_frequency, "145.51250") == 0 && hf_frequency_hz == 145512500u);
+    tap(KEY_DOWN);
+    vTaskDelay(220);
+    CHECK(strcmp(large_frequency, "145.50625") == 0 && hf_frequency_hz == 145506250u);
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    tap(KEY_UP);
+    tap(KEY_MENU);
+    tap(KEY_MENU);
+    vTaskDelay(220);
+    CHECK(strstr(lines[33], "AVFO S") && analog_route);
+
+    tap(KEY_MENU);
+    tap(KEY_UP);
+    CHECK(strcmp(lines[0], "菜单7/7") == 0 && strcmp(channel_title, "设置") == 0);
     tap(KEY_MENU);
     CHECK(strcmp(lines[0], "设置1/3") == 0);
     tap(KEY_DOWN);
@@ -691,6 +748,7 @@ static void check_ui(void *argument)
     command("aprs pos 3112.00N/12130.00E-\r", "OK select");
     command("aprs msg TEST-1 Hello world\r", "OK select");
     command("packet\r", "ID=12AB CALL=N0CALL-7 POS=3112.00N/12130.00E- TO=TEST-1");
+    CHECK(strstr(serial_output, "SYNC=") && strstr(serial_output, "DECODED="));
     debugger_attached = true;
     command("swd\r", "SWD=OFF");
     CHECK(!swd_pins);
@@ -717,6 +775,8 @@ static void check_ui(void *argument)
     command("channel show 6\r", "OK SLOT=6 ANALOG RX=");
     command("channel select 99999\r", "ERR slot range");
     command("vfo set 146.520001\r", "ERR frequency");
+    command("vfo dmr\r", "OK VFO DMR");
+    command("vfo fm\r", "OK VFO FM");
     command("vfo set 146.52000\r", "OK VFO updated");
     command("channel store 6\r", "ERR slot occupied");
     command("channel store 1024\r", "OK stock channel saved");
@@ -1302,8 +1362,9 @@ void lcd_invert_rect(unsigned x, unsigned y, unsigned w, unsigned h)
     bool side_badge = x == 1 && w == 9 && (y == 33 || y == 34) && h == 13;
     bool power_badge = x == 84 && w == 7 && y == 1 && h == 13;
     bool call_header = x == 0 && y == 0 && w == 128 && h == 15;
+    bool popup_header = x == 0 && y == 16 && w == 128 && h == 15;
     bool dial_badge = x == 1 && y == 0 && w <= 40 && h == 15;
-    CHECK(side_badge || power_badge || call_header || dial_badge);
+    CHECK(side_badge || power_badge || call_header || popup_header || dial_badge);
 }
 void lcd_highlight(unsigned y) { CHECK(y < 64); }
 

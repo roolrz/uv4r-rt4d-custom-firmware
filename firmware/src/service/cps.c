@@ -60,9 +60,9 @@ static bool write_block(Cps *cps, CpsIo io, const uint8_t *frame)
     }
     /* Only a negotiated browser session may start at an arbitrary sector.
      * Keep the stock sequential protocol and never skip blocks within a sector. */
-    /* Web CPS v2: settings, channels, DMR contacts and RX groups only. */
+    /* Web CPS v3: settings, channels, zones, DMR contacts and RX groups. */
     if (cps->web_session && (!cps->crc_pending ||
-        (command != 0x90 && command != 0x91 && command != 0x94 && command != 0x95))) return false;
+        (command != 0x90 && command != 0x91 && command != 0x93 && command != 0x94 && command != 0x95))) return false;
     if ((block == 0 || (cps->web_session && block % BLOCKS_PER_SECTOR == 0)) &&
         cps->write_next % BLOCKS_PER_SECTOR == 0) {
         cps->write_command = (uint8_t)command;
@@ -97,7 +97,7 @@ static void dispatch(Cps *cps, CpsIo io)
         /* Stock 0x080196A0 acknowledges normal programming entry. */
         if (frame[3] == 0x11 && frame[1] == 'U' && frame[2] == 'V' && cps->connected &&
             cps->write_next % BLOCKS_PER_SECTOR == 0) {
-            uint8_t info[] = {'U','V','4','R',2,io.write_sector != NULL,0};
+            uint8_t info[] = {'U','V','4','R',3,io.write_sector != NULL,0};
             info[6] = sum8(info,6);
             cps->crc_pending = false;
             cps->web_session = io.reply(info,sizeof info);

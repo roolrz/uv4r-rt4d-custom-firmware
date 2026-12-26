@@ -10,6 +10,7 @@ static RadioRequest request;
 static RadioView sides[2];
 /* Mutually exclusive screens. Each clears its state on entry. */
 static union { DmrDirectory directory; Cps cps; } workspace;
+static enum { WS_NONE, WS_CONTACTS, WS_CALL_LOG, WS_CPS } workspace_owner;
 
 void request_dmr_profile(const DmrProfile *profile)
 {
@@ -32,6 +33,8 @@ static void task_ui(void *argument)
     RadioView *view = restore_selection(sides);
     if (view->mode == RADIO_MEMORY_DMR) {
         request_dmr_profile(&view->memory_dmr);
+    } else if (view->mode == RADIO_VFO_DMR) {
+        sync_vfo_dmr(view);
     }
     SmsView sms = {0};
     Screen screen = HOME;
@@ -143,7 +146,7 @@ static void task_ui(void *argument)
                 radio_dmr_phase != DMR_TX_BIAS && radio_dmr_phase != DMR_KEYING && radio_dmr_phase != DMR_TX &&
                 radio_dmr_phase != DMR_UNKEYING) {
                 int digit = key_digit(pressed);
-                bool vfo = view->mode == RADIO_VFO;
+                bool vfo = radio_is_vfo(view->mode);
                 ChannelList list = channel_list(view);
                 if (digits && back) {
                     digits = 0;
@@ -167,6 +170,11 @@ static void task_ui(void *argument)
                     }
                 } else if (digits) {
                     /* Ignore mode and tuning keys while an entry is in progress. */
+                } else if (confirm && packet_popup_active()) {
+                    packet_popup_open_detail(HOME);
+                    screen = PACKETS;
+                } else if (back && packet_popup_active()) {
+                    packet_popup_dismiss();
                 } else if (confirm) {
                     screen = MENU;
                     menu_cursor = 0;
@@ -204,6 +212,10 @@ static void task_ui(void *argument)
                         view->vfo.scan = false;
                         view->vfo.frequency_10hz = fm_step_frequency(view->vfo.frequency_10hz, view->vfo.step, next);
                         view->vfo.tx_10hz = 0;
+                        if (view->mode == RADIO_VFO_DMR) {
+                            sync_vfo_dmr(view);
+                            dmr = (DmrStatus){0};
+                        }
                     } else if (!view->zone_active && channel_pending(view->slot)) {
                         notice = TR(STR_READING_CHANNELS_BUSY);
                     } else if (list.count > 1 || (list.count && list.slots[0] != view->slot)) {
@@ -226,11 +238,15 @@ static void task_ui(void *argument)
                         if (view->mode == RADIO_MEMORY_DMR) {
                             request_dmr_profile(&view->memory_dmr);
                             dmr = (DmrStatus){0};
+                        } else if (view->mode == RADIO_VFO_DMR) {
+                            sync_vfo_dmr(view);
+                            dmr = (DmrStatus){0};
                         }
                     }
                 } else if (pressed & KEY_FUNCTION) {
-                    if (view->mode == RADIO_MEMORY_DMR) {
-                        dmr_editor = (DmrEditor){.editing = true, .value = view->memory_dmr.contact_type != 1u};
+                    if (radio_is_dmr(view->mode)) {
+                        const DmrProfile *prof = active_dmr_profile(view);
+                        dmr_editor = (DmrEditor){.editing = true, .value = prof->contact_type != 1u};
                         dmr_options_return = HOME;
                         screen = DMR_OPTIONS;
                     } else {
@@ -241,7 +257,7 @@ static void task_ui(void *argument)
                     view->memory_scan = false;
                     view->vfo.scan = false;
                     cycle_power(view);
-                    if (view->mode == RADIO_MEMORY_DMR) {
+                    if (radio_is_dmr(view->mode)) {
                         FmPower power = dmr_power(view);
                         dmr = (DmrStatus){0};
                         if (power == FM_POWER_ULTRA_LOW) {
@@ -259,12 +275,12 @@ static void task_ui(void *argument)
                                                                TR(STR_GLOBAL_ULTRA_LOW);
                     }
                 } else if (pressed & KEY_STAR) {
-                    if (vfo) {
-                        view->vfo.scan = !view->vfo.scan;
-                    } else if (view->mode == RADIO_MEMORY_DMR && dmr.phase == DMR_ERROR) {
+                    if (radio_is_dmr(view->mode) && dmr.phase == DMR_ERROR) {
                         retry_dmr();
                         dmr = (DmrStatus){0};
-                    } else if (list.count > 1) {
+                    } else if (view->mode == RADIO_VFO) {
+                        view->vfo.scan = !view->vfo.scan;
+                    } else if (!vfo && list.count > 1) {
                         view->memory_scan = !view->memory_scan;
                         last_tune = now;
                     }
@@ -287,7 +303,11 @@ static void task_ui(void *argument)
                 } else if (confirm) {
                     switch (menu_item_at(view->mode, menu_cursor)) {
                     case MENU_CONTACTS: {
-                        workspace.directory = (DmrDirectory){.calls = false};
+                        if (workspace_owner != WS_CONTACTS) {
+                            workspace.directory = (DmrDirectory){.calls = false};
+                            workspace_owner = WS_CONTACTS;
+                            directory_scan(&workspace.directory);
+                        }
                         screen = DMR_DIRECTORY;
                         break;
                     }
@@ -304,20 +324,33 @@ static void task_ui(void *argument)
                         break;
                     }
                     case MENU_MESSAGES:
-                        if (!messages_pending()) {
-                            sms = (SmsView){0};
-                            load_sms_view(&sms);
+                        if (radio_is_dmr(view->mode)) {
+                            if (!messages_pending()) {
+                                sms = (SmsView){0};
+                                load_sms_view(&sms);
+                            }
+                            screen = SMS;
+                        } else {
+                            packet_inbox_open(MENU);
+                            screen = PACKETS;
                         }
-                        screen = SMS;
                         break;
                     case MENU_CALL_LOG:
-                        if (view->mode == RADIO_MEMORY_DMR) {
-                            workspace.directory = (DmrDirectory){.calls = true};
+                        if (radio_is_dmr(view->mode)) {
                             unsigned saved = stock_le16(stock_state + 6);
-                            workspace.directory.log_head = saved < DMR_LOG_COUNT ? saved : 0;
+                            unsigned head = saved < DMR_LOG_COUNT ? saved : 0;
+                            if (workspace_owner != WS_CALL_LOG || workspace.directory.log_head != head) {
+                                workspace.directory = (DmrDirectory){.calls = true, .log_head = head};
+                                workspace_owner = WS_CALL_LOG;
+                                directory_scan(&workspace.directory);
+                            }
                             screen = DMR_DIRECTORY;
                         } else {
-                            packet_log_open(MENU);
+                            if (packet_active_mode() >= APRS_POSITION) {
+                                packet_aprs_lists_open(MENU);
+                            } else {
+                                packet_log_open(MENU);
+                            }
                             screen = PACKETS;
                         }
                         break;
@@ -351,22 +384,47 @@ static void task_ui(void *argument)
                         } else {
                             screen = DETAILS;
                         }
+                    } else if (view->mode == RADIO_VFO_DMR) {
+                        if (program_cursor == 0u) {
+                            view->mode = RADIO_VFO;
+                            dmr = (DmrStatus){0};
+                            screen = HOME;
+                        } else if (program_cursor == 1u) {
+                            dmr_editor = (DmrEditor){0};
+                            dmr_options_return = PROGRAM;
+                            screen = DMR_OPTIONS;
+                        } else {
+                            screen = DETAILS;
+                        }
                     } else {
-                        bool packet_first = packet_active_mode() != PACKET_OFF;
-                        unsigned packet_idx = packet_first ? 0u : 1u;
-                        unsigned fm_idx = packet_first ? 1u : 0u;
-                        if (program_cursor == fm_idx) {
+                        unsigned idx = program_cursor;
+                        if (view->mode == RADIO_VFO) {
+                            if (idx == 0u) {
+                                view->vfo.scan = false;
+                                view->mode = RADIO_VFO_DMR;
+                                sync_vfo_dmr(view);
+                                dmr = (DmrStatus){0};
+                                screen = HOME;
+                                idx = 99u;
+                            } else {
+                                --idx;
+                            }
+                        }
+                        if (idx == 0u) {
                             fm_editor = (FmEditor){.cursor = view->mode == RADIO_VFO ? 0u : 1u};
                             screen = FM_OPTIONS;
-                        } else if (program_cursor == packet_idx) {
-                            packet_menu_open(PROGRAM);
+                        } else if (idx == 1u) {
+                            packet_section_open(PROGRAM, PACKET_SECTION_MDC);
                             screen = PACKETS;
-                        } else if (program_cursor == 2u) {
+                        } else if (idx == 2u) {
+                            packet_section_open(PROGRAM, PACKET_SECTION_APRS);
+                            screen = PACKETS;
+                        } else if (idx == 3u) {
                             notice = view->mode != RADIO_VFO ? TR(STR_SELECT_VFO_FIRST) :
                                      view->vfo.power == FM_POWER_ULTRA_LOW ? TR(STR_ULTRA_LOW_NOT_SAVED) :
                                      save_working_vfo(view) ? TR(STR_VFO_SAVED) :
                                                               TR(STR_SAVE_FAILED_RETRY);
-                        } else if (program_cursor == 3u) {
+                        } else if (idx == 4u) {
                             if (fm_settings(view)->power == FM_POWER_ULTRA_LOW) {
                                 notice = TR(STR_ULTRA_LOW_NOT_SAVED);
                             } else {
@@ -374,7 +432,7 @@ static void task_ui(void *argument)
                                 digits = 0;
                                 screen = STORE_CHANNEL;
                             }
-                        } else {
+                        } else if (idx == 5u) {
                             screen = DETAILS;
                         }
                     }
@@ -437,7 +495,7 @@ static void task_ui(void *argument)
                 } else if (move && workspace.directory.count) {
                     workspace.directory.cursor = move_selection(workspace.directory.cursor, workspace.directory.count, pressed);
                 } else if (confirm && workspace.directory.count) {
-                    if (view->mode != RADIO_MEMORY_DMR) {
+                    if (!radio_is_dmr(view->mode)) {
                         notice = TR(STR_DMR_MODE_ONLY);
                     } else if (select_directory_target(&workspace.directory, view)) {
                         screen = HOME;
@@ -477,6 +535,7 @@ static void task_ui(void *argument)
                     } else if (tool_cursor == 4) {
                         screen = SERIAL_CONSOLE;
                     } else {
+                        workspace_owner = WS_CPS;
                         memset(&workspace.cps, 0, sizeof workspace.cps);
                         cps_writing = tool_cursor == 5;
                         cps_restart = false;
@@ -623,7 +682,7 @@ static void task_ui(void *argument)
             device_set_backlight(requested_level);
             light_level = requested_level;
         }
-        bool monitoring = screen == HOME && view->mode != RADIO_MEMORY_DMR && (input.held & monitor_keys);
+        bool monitoring = screen == HOME && !radio_is_dmr(view->mode) && (input.held & monitor_keys);
         if (screen == HOME && view->mode == RADIO_VFO && view->vfo.scan && fm.active && fm.valid &&
             !fm.transmitting && fm.frequency_10hz == view->vfo.frequency_10hz) {
             if (fm.carrier) {
@@ -636,7 +695,7 @@ static void task_ui(void *argument)
             }
         }
         if (screen == HOME && view->memory_scan && !monitoring) {
-            bool digital = view->mode == RADIO_MEMORY_DMR;
+            bool digital = radio_is_dmr(view->mode);
             bool busy = digital ? dmr.busy : fm.carrier;
             if (busy) {
                 last_signal = now;
@@ -659,17 +718,22 @@ static void task_ui(void *argument)
         }
         FmSettings *settings = fm_settings(view);
         bool radio_enabled = screen != CPS && screen != SERIAL_CONSOLE;
-        packet_ui_refresh(view, &request.packet);
+        if (packet_ui_refresh(view, &request.packet)) {
+            dirty = true;
+        }
+        if (fm.transmitting) {
+            packet_popup_dismiss();
+        }
         request.fm = *settings;
-        request.fm_enabled = radio_enabled && view->mode != RADIO_MEMORY_DMR;
+        request.fm_enabled = radio_enabled && !radio_is_dmr(view->mode);
         request.monitor = monitoring;
         request.hf_live = screen == SERIAL_CONSOLE && service_ready && console.hf_live &&
-                          view->mode == RADIO_MEMORY_DMR;
-        request.dmr_enabled = request.hf_live || (radio_enabled && view->mode == RADIO_MEMORY_DMR);
+                          radio_is_dmr(view->mode);
+        request.dmr_enabled = request.hf_live || (radio_enabled && radio_is_dmr(view->mode));
         request.ptt_enabled = screen == HOME && digits == 0 && !view->memory_scan && !view->vfo.scan;
         radio_set_request(&request);
 
-        const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(&dmr) : fm_state(settings, &fm);
+        const char *rf = radio_is_dmr(view->mode) ? dmr_state(&dmr) : fm_state(settings, &fm);
         TickType_t refresh = pdMS_TO_TICKS(screen == HOME ? 200 : 500);
         bool live_view = screen == PACKETS || screen == HOME || screen == CHANNELS || screen == INFO || screen == CPS;
         if (dirty || (screen == HOME && rf != last_rf) || (live_view && now - last_draw >= refresh)) {

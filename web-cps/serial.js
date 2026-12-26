@@ -4,11 +4,12 @@ const sum8 = bytes => bytes.reduce((a,b)=>(a+b)&255,0);
 
 // Project sector -> physical NOR sector, write command and relative block.
 function part(i) {
-  check(Number.isInteger(i) && i>=0 && i<70,t('扇区越界','Sector out of range'));
+  check(Number.isInteger(i) && i>=0 && i<102,t('扇区越界','Sector out of range'));
   if (!i) return [2,0x90,0];
   if (i<13) return [i+3,0x91,(i-1)*4];
   if (i<65) return [0x5e+i-13,0x94,(i-13)*4];
-  return [0xc6+i-65,0x95,(i-65)*4];
+  if (i<70) return [0xc6+i-65,0x95,(i-65)*4];
+  return [0x1e+i-70,0x93,(i-70)*4];
 }
 class Radio {
   constructor(port) { this.port=port; }
@@ -24,7 +25,7 @@ class Radio {
     await this.ack(t('CPS 握手','CPS handshake'));
     await this.send([0x34,0x55,0x56,0x11]);
     const info=await this.receive(7,t('版本检查','Version check'));
-    check(same(info.slice(0,4),Uint8Array.of(85,86,52,82)) && [1,2].includes(info[4]) &&
+    check(same(info.slice(0,4),Uint8Array.of(85,86,52,82)) && [1,2,3].includes(info[4]) &&
       info[5]<=1 && sum8(info.slice(0,6))===info[6],t('固件未通过 Web CPS 版本检查','Firmware failed Web CPS version check'));
     this.version=info[4];
     this.writable=info[5]===1;
@@ -115,7 +116,7 @@ class Radio {
   }
   async readAll(report) {
     check(this.ready,t('请连接电台','Please connect to the radio'));
-    const data=new Uint8Array(this.version===2?FULL_SIZE:SIZE);
+    const data=new Uint8Array(this.version===3?ZONE_SIZE:this.version===2?FULL_SIZE:SIZE);
     for (let i=0;i<data.length/SECTOR;i++) {
       report(t('读取数据','Reading data'),i+1,data.length/SECTOR);
       data.set(await this.readSector(i),i*SECTOR);

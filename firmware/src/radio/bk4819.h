@@ -88,6 +88,7 @@
 #define BK_AFSK_TONE1               ((1u << 15) | (64u << 8))
 #define BK_TONE_WORD(hz)            (((hz) * 338311u + 16384u) >> 15)
 #define BK_TX_FLAT                  ((1u << 2) | 1u)
+#define BK_RX_FLAT                  (7u << 8)
 
 /* Detector status and RSSI readback. */
 #define BK_CARRIER                  (1u << 1)

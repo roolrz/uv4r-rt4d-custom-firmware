@@ -8,6 +8,7 @@ typedef enum { IDLE, LISTEN, BURST, VOICE, WAIT_RELEASE } Phase;
 static Phase phase;
 static PacketMode mode;
 static PacketReport last;
+static PacketStats stats;
 /* The half-duplex radio only needs one working buffer. Stop TMR7 before
  * returning this storage to the receive decoder. */
 static union {
@@ -26,6 +27,7 @@ static const uint8_t saved_regs[] = {
 static uint16_t saved[sizeof saved_regs];
 
 const PacketReport *packet_last(void) { return &last; }
+const PacketStats *packet_stats(void) { return &stats; }
 
 static void claim(void)
 {
@@ -52,25 +54,28 @@ static uint16_t interrupts(void)
     return board_bk_read(BK_REG_IRQ_STATUS);
 }
 
-static void fifo_setup(unsigned bytes, uint32_t sync)
+static void fifo_setup(unsigned bytes, uint32_t sync, bool tx)
 {
-    uint16_t demod = mode==MDC_ID ? BK_FSK_RX_1800 : BK_FSK_RX_2400;
-    board_bk_write(BK_REG_TONES,BK_FSK_TONE2);
-    board_bk_write(BK_REG_TONE2_FREQ,BK_TONE_WORD(1200));
-    board_bk_write(BK_REG_FSK_MODE,BK_FSK_TX_1800 | demod | BK_FSK_GAIN | BK_FSK_ENABLE);
-    board_bk_write(BK_REG_SYNC_HIGH,sync >> 16);
-    board_bk_write(BK_REG_SYNC_LOW,sync);
-    board_bk_write(BK_REG_FSK_CRC,BK_FSK_CRC_OFF);
-    board_bk_write(BK_REG_FSK_LENGTH,(bytes-1)<<8);
+    /* Hardware verified on DM-UV4R / BK4819: both MDC1200 (1200/1800 Hz) and
+     * standard Bell 202 APRS (1200/2200 Hz) decode cleanly via FFSK 1200/1800
+     * with flat RX audio (de-emphasis disabled) and Tone2 disabled during RX. */
+    board_bk_write(BK_REG_TX_FILTER, tx ? BK_TX_FLAT : BK_RX_FLAT);
+    board_bk_write(BK_REG_TONES, tx ? BK_FSK_TONE2 : 0u);
+    board_bk_write(BK_REG_TONE2_FREQ, BK_TONE_WORD(1200));
+    board_bk_write(BK_REG_FSK_MODE, BK_FSK_TX_1800 | BK_FSK_RX_1800 | BK_FSK_GAIN | BK_FSK_ENABLE);
+    board_bk_write(BK_REG_SYNC_HIGH, sync >> 16);
+    board_bk_write(BK_REG_SYNC_LOW, sync);
+    board_bk_write(BK_REG_FSK_CRC, BK_FSK_CRC_OFF);
+    board_bk_write(BK_REG_FSK_LENGTH, (bytes-1)<<8);
 }
 
 static void arm(void)
 {
     received = 0;
     synced = false;
-    board_bk_write(BK_REG_FSK_CONTROL,BK_FSK_CLEAR | BK_FSK_SYNC32);
-    board_bk_write(BK_REG_IRQ_STATUS,0);
-    board_bk_write(BK_REG_FSK_CONTROL,BK_FSK_RX | BK_FSK_SYNC32);
+    board_bk_write(BK_REG_FSK_CONTROL, BK_FSK_CLEAR | BK_FSK_SYNC32);
+    board_bk_write(BK_REG_IRQ_STATUS, 0);
+    board_bk_write(BK_REG_FSK_CONTROL, BK_FSK_RX | BK_FSK_SYNC32);
 }
 
 static void listen(PacketMode next, uint32_t hz10)
@@ -79,23 +84,24 @@ static void listen(PacketMode next, uint32_t hz10)
     phase = LISTEN;
     mode = next;
     frequency = hz10;
-    /* Last four differential sync bytes, or four NRZI flags. The BK
-     * correlator also detects the complementary polarity. */
-    if (mode == MDC_ID) fifo_setup(MDC_DATA,0x724099a7u);
-    else fifo_setup(256,0xfefefefeu);
-    board_bk_write(BK_REG_FIFO_THRESHOLD,(64u<<3) | 1u);
-    board_bk_write(BK_REG_IRQ_MASK,BK_IRQ_SYNC | BK_IRQ_FIFO | BK_IRQ_RX_DONE);
+    if (mode == MDC_ID) fifo_setup(MDC_DATA, 0x724099a7u, false);
+    else fifo_setup(256, 0xfefefefeu, false);
+    board_bk_write(BK_REG_FIFO_THRESHOLD, (64u<<3) | 1u);
+    board_bk_write(BK_REG_IRQ_MASK, BK_IRQ_SYNC | BK_IRQ_FIFO | BK_IRQ_RX_DONE);
     arm();
 }
 
 static void receive(const PacketConfig *cfg, uint32_t now)
 {
-    /* MDC delivers one 16-bit word every 13.3 ms. Poll less often while
-     * waiting for sync, then service the FIFO at the normal radio cadence. */
-    if (mode == MDC_ID && !synced && now - last_poll < 5u) return;
+    (void)cfg;
+    /* At 1200 bps, one 16-bit FIFO word arrives every 13.3 ms and the hardware
+     * RX FIFO holds 8 words (106 ms). Always throttle BK4819 polling to 5 ms
+     * so bit-banged SPI reads never starve the UI and keypad tasks. */
+    if (now - last_poll < 5u) return;
     last_poll = now;
     unsigned irq = interrupts();
     if (irq & BK_IRQ_SYNC) {
+        ++stats.syncs;
         synced = true;
         rx_started = now;
         received = 0;
@@ -106,6 +112,7 @@ static void receive(const PacketConfig *cfg, uint32_t now)
         }
     }
     if (synced && (irq & (BK_IRQ_FIFO | BK_IRQ_RX_DONE))) {
+        ++stats.words;
         uint16_t word = board_bk_read(BK_REG_FIFO);
         for (unsigned j=0; j<2; ++j) {
             uint8_t byte = word >> (8*j);
@@ -114,6 +121,7 @@ static void receive(const PacketConfig *cfg, uint32_t now)
                 if (received == MDC_DATA) {
                     uint16_t id;
                     if (mdc_decode(work.mdc,&id)) {
+                        ++stats.decoded;
                         last = (PacketReport){.serial=last.serial+1,.kind=MDC_ID,.id=id};
                     }
                     arm();
@@ -123,10 +131,9 @@ static void receive(const PacketConfig *cfg, uint32_t now)
                 PacketReport report;
                 for (unsigned mask=128; mask; mask>>=1) {
                     if (aprs_receive(&work.decoder,(byte & mask)!=0,&report)) {
-                        if (report.kind!=APRS_MESSAGE || !cfg->call[0] || !strcmp(report.to,cfg->call)) {
-                            report.serial=last.serial+1;
-                            last = report;
-                        }
+                        ++stats.decoded;
+                        report.serial=last.serial+1;
+                        last = report;
                         arm();
                         return;
                     }
@@ -150,7 +157,7 @@ static void transmit(PacketMode next)
         board_afsk_start(work.tx.bytes,work.tx.bits);
         return;
     }
-    fifo_setup(MDC_BYTES,0);
+    fifo_setup(MDC_BYTES, 0, true);
     unsigned control = BK_FSK_SYNC32 | (15u << 4);
     board_bk_write(BK_REG_FSK_CONTROL,control | BK_FSK_CLEAR);
     board_bk_write(BK_REG_FSK_CONTROL,control);

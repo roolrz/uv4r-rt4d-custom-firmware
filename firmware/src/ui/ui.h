@@ -16,7 +16,9 @@ typedef enum {
     MENU_CALL_LOG, MENU_PROGRAM, MENU_SETTINGS, MENU_ITEM_COUNT
 } MenuItem;
 
-typedef enum { RADIO_VFO, RADIO_MEMORY_FM, RADIO_MEMORY_DMR } RadioMode;
+typedef enum { RADIO_VFO, RADIO_VFO_DMR, RADIO_MEMORY_FM, RADIO_MEMORY_DMR } RadioMode;
+static inline bool radio_is_vfo(RadioMode mode) { return mode == RADIO_VFO || mode == RADIO_VFO_DMR; }
+static inline bool radio_is_dmr(RadioMode mode) { return mode == RADIO_VFO_DMR || mode == RADIO_MEMORY_DMR; }
 typedef enum {
     CHANNEL_READY, CHANNEL_EMPTY, CHANNEL_UNSUPPORTED, CHANNEL_UNSUPPORTED_AM,
     CHANNEL_UNSUPPORTED_SSB, CHANNEL_READ_ERROR
@@ -32,8 +34,16 @@ typedef struct {
 } MemoryChannel;
 
 typedef struct {
+    uint32_t contact_id;
+    uint8_t contact_type;
+    uint8_t time_slot;
+    uint8_t color_code;
+} VfoDmr;
+
+typedef struct {
     RadioMode mode;
     FmSettings vfo;
+    VfoDmr vfo_dmr;
     FmSettings memory_fm;
     DmrProfile memory_dmr;
     MemoryChannel channel;
@@ -96,7 +106,14 @@ typedef struct {
     unsigned count;
     unsigned cursor;
     unsigned log_head;
+    unsigned empty_run;
+    unsigned cache_start;
+    bool cache_valid;
     bool calls;
+    union {
+        DmrLogPeer logs[LIST_ROWS];
+        DmrContact contacts[LIST_ROWS];
+    } page;
 } DmrDirectory;
 
 typedef FmEditor DmrEditor;
@@ -139,6 +156,8 @@ ChannelResult step_memory(RadioView *view, bool next, bool scanning);
 FmSettings *fm_settings(RadioView *view);
 const char *fm_power_label(FmPower power);
 FmPower dmr_power(const RadioView *view);
+const DmrProfile *active_dmr_profile(const RadioView *view);
+void sync_vfo_dmr(RadioView *view);
 void power_load(uint8_t *scratch);
 bool follows_user(const RadioView *view);
 FmPower user_power(void);
@@ -169,11 +188,20 @@ typedef struct {
     bool monitoring;
 } HomeViewState;
 
+typedef enum { PACKET_SECTION_ROOT, PACKET_SECTION_MDC, PACKET_SECTION_APRS } PacketSection;
+
 void packet_ui_load(uint8_t *scratch);
 bool append_packet_mode(unsigned offset, const uint8_t entry[4]);
-void packet_ui_refresh(RadioView *, PacketConfig *);
+bool packet_ui_refresh(RadioView *, PacketConfig *);
 void packet_menu_open(Screen from);
+void packet_section_open(Screen from, PacketSection section);
 void packet_log_open(Screen from);
+void packet_aprs_lists_open(Screen from);
+void packet_inbox_open(Screen from);
+bool packet_popup_active(void);
+void packet_popup_dismiss(void);
+void packet_popup_open_detail(Screen from);
+void draw_packet_popup(void);
 PacketMode packet_active_mode(void);
 const char *channel_signal(unsigned slot);
 Screen packet_menu_key(RadioView *, uint32_t, const char **);
@@ -207,7 +235,7 @@ bool directory_scan(DmrDirectory *dir);
 bool select_directory_target(const DmrDirectory *dir, RadioView *view);
 void draw_fm_options(const RadioView *view, const FmEditor *editor);
 void draw_display_options(const DisplaySettings *display, const char *notice);
-void draw_dmr_directory(const DmrDirectory *dir, const char *notice);
+void draw_dmr_directory(DmrDirectory *dir, const char *notice);
 void draw_dmr_options(const RadioView *view, const DmrEditor *editor);
 
 void load_sms_view(SmsView *view);

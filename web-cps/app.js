@@ -15,7 +15,7 @@ const defaults = mode => ({
   ...(mode==='FM'?{rt:'',tt:'',narrow:'1'}:{color:'1',slot:'1',contact:'1',group:'0',id:''})
 });
 function example() {
-  const data=new Uint8Array(FULL_SIZE).fill(255);
+  const data=new Uint8Array(ZONE_SIZE).fill(255);
   view(data).setUint16(12,0xabcd,true);
   update(data,'settings',{dmr:'1234567',light:'3',sql:'4',backlight:'1',lightTime:'3',autoLock:'0',contrast:'8',
     fmMic:'15',fmSpeaker:'55',glitch:'6',dmrSql:'4'});
@@ -30,6 +30,8 @@ function example() {
     ['数字直频','DMR','438.25000'],['备用信道','FM','433.50000']
   ];
   rows.forEach(([name,mode,rx,tx=rx,opts],i)=>update(data,i+1,{...defaults(mode),name,rx,tx,listen:'0',...opts}));
+  putEntry(data,'Z1',{name:'常用中继',members:'1,2,4'});
+  putEntry(data,'Z2',{name:'直频与数据',members:'3,5,6,7,8'});
   return new Project(data,true);
 }
 let project=example(), page='channels', key=1, radio=null, pending=false, busy=false;
@@ -50,7 +52,7 @@ function status() {
   $('#write').disabled=busy || pending || !online || !radio.writable || project.demo ||
     !project.edits.size || !radio.snapshot || !same(radio.snapshot,project.base);
   $('#download').disabled=pending;
-  $('#source').textContent=(project.demo?t('示例项目 · 禁止写入','Sample Project · Write Disabled'):t('DM-UV4R · 本地项目','DM-UV4R · Local Project'))+'　/　Web CPS v'+(project.data.length===FULL_SIZE?'2':t('1 · 通讯录不可用','1 · Directory unavailable'));
+  $('#source').textContent=(project.demo?t('示例项目 · 禁止写入','Sample Project · Write Disabled'):t('DM-UV4R · 本地项目','DM-UV4R · Local Project'))+'　/　Web CPS v'+(hasZones(project.data)?'3':hasDirectory(project.data)?t('2 · 区域不可用','2 · Zones unavailable'):t('1 · 通讯录不可用','1 · Directory unavailable'));
   $('#changes').textContent=(pending?t('表单尚未应用　·　','Unapplied form edits  ·  '):'')+t(project.edits.size+' 项修改　/　'+project.sectors().length+' 个扇区',project.edits.size+' edit(s)  /  '+project.sectors().length+' sector(s)');
 }
 function canLeave() { return !pending || confirm(t('放弃表单内尚未应用的修改？','Discard unapplied changes in the form?')); }
@@ -70,7 +72,7 @@ function table() {
     const number=String(i).padStart(4,'0');
     const signal=c.mdcEnabled==='1'?'MDC':options.aprs[c.aprs]||'';
     if (type && type!==c.mode && !signal.startsWith(type)) continue;
-    const target=c.mode==='DMR' && project.data.length===FULL_SIZE && +c.contact<=limits.C ?
+    const target=c.mode==='DMR' && hasDirectory(project.data) && +c.contact<=limits.C ?
       entry(project.data,'C'+c.contact):null;
     const destination=target && !target.locked ? ['ID ','TG ',t('全呼 ','All ')][target.kind]+target.number:'';
     if (![number,c.name,c.rx,c.tx,signal,target?.name,destination].join(' ').toLowerCase().includes(q)) continue;
@@ -166,7 +168,7 @@ function refreshI18nTables() {
 refreshI18nTables();
 function field(k,value,parent=$('#inputs')) {
   const label=document.createElement('label'), choices=options[k];
-  label.textContent=k==='name' && directoryPage()?(page==='contacts'?t('联系人名称','Contact Name'):t('接收组名称','RX Group Name')):labels[k];
+  label.textContent=k==='name' && directoryPage()?(page==='contacts'?t('联系人名称','Contact Name'):page==='groups'?t('接收组名称','RX Group Name'):t('区域名称','Zone Name')):labels[k];
   label.classList.toggle('wide',['name','position','text','mdc','dmr','id','signal'].includes(k));
   const el=document.createElement(choices?'select':'input');
   if (choices) for (const [v,title] of Object.entries(choices)) el.add(new Option(title,v));
@@ -353,27 +355,28 @@ $('#revert').onclick=()=>{
   notice(t('已撤销上一次信道操作。','Undid last channel operation.'));
 };
 
-const directoryPage=()=>page==='contacts'||page==='groups';
-const directoryType=()=>page==='contacts'?'C':'G';
-const entries=()=>project.data.length===FULL_SIZE?directoryList(project.data,directoryType()):[];
+const directoryPage=()=>page==='contacts'||page==='groups'||page==='zones';
+const directoryType=()=>page==='contacts'?'C':page==='groups'?'G':'Z';
+const directorySupported=()=>page==='zones'?hasZones(project.data):hasDirectory(project.data);
+const entries=()=>directorySupported()?directoryList(project.data,directoryType()):[];
 function directoryTable() {
-  const all=entries(), contacts=page==='contacts', filter=$('#kindFilter'), root=$('#entries');
+  const all=entries(), contacts=page==='contacts', zones=page==='zones', filter=$('#kindFilter'), root=$('#entries');
   const query=$('#find').value.trim().toLowerCase();
   filter.hidden=!contacts;
-  $('#directoryTitle').textContent=(contacts?t('数字联系人','Contacts'):t('接收组','RX Groups'))+' · '+all.length;
-  $('#createEntry').disabled=project.data.length!==FULL_SIZE || all.length>=limits[directoryType()];
+  $('#directoryTitle').textContent=(contacts?t('数字联系人','Contacts'):zones?t('区域','Zones'):t('接收组','RX Groups'))+' · '+all.length;
+  $('#createEntry').disabled=!directorySupported() || all.length>=limits[directoryType()];
   root.replaceChildren();
   const table=document.createElement('table');
   const body=document.createElement('tbody');
   for (const c of all) {
-    if ((filter.value && filter.value!==c.kind) || !entryLabel(c).toLowerCase().includes(query)) continue;
+    if ((contacts && filter.value && filter.value!==c.kind) || !entryLabel(c).toLowerCase().includes(query)) continue;
     const k=directoryType()+c.i, row=body.insertRow();
     row.classList.toggle('selected',key===k);
     row.classList.toggle('modified',project.edits.has(k));
     row.insertCell().textContent='#'+c.i;
     row.insertCell().textContent=c.name||t('未命名','Unnamed');
-    row.insertCell().textContent=c.locked?t('锁定','Locked'):contacts?kinds[c.kind]:t('组呼成员','Members');
-    row.insertCell().textContent=c.locked?'—':contacts?c.number:c.members.split(',').filter(Boolean).length+' / 32';
+    row.insertCell().textContent=c.locked?t('锁定','Locked'):contacts?kinds[c.kind]:zones?t('信道成员','Channels'):t('组呼成员','Members');
+    row.insertCell().textContent=c.locked?'—':contacts?c.number:c.members.split(',').filter(Boolean).length+(zones?' / 250':' / 32');
     row.tabIndex=0;
     row.onclick=()=>{ if (canLeave()) { key=k; render(); } };
     row.onkeydown=e=>{ if (e.key==='Enter') row.click(); };
@@ -394,7 +397,10 @@ $('#createEntry').onclick=()=>{
   $('form').elements.name.focus();
 };
 $('#deleteEntry').onclick=()=>{
-  if (!canLeave() || !confirm(t('删除「'+entry(project.data,key).name+'」？已引用的项目需要先解除关联。','Delete "'+entry(project.data,key).name+'"? Unlink referenced items first.'))) return;
+  const confirmMsg=page==='zones'
+    ? t('删除区域「'+entry(project.data,key).name+'」？信道本身不会被删除。','Delete zone "'+entry(project.data,key).name+'"? Channels themselves are not deleted.')
+    : t('删除「'+entry(project.data,key).name+'」？已引用的项目需要先解除关联。','Delete "'+entry(project.data,key).name+'"? Unlink referenced items first.');
+  if (!canLeave() || !confirm(confirmMsg)) return;
   const old=project.changes.get(key);
   try {
     project.save(key,{deleted:true});
@@ -408,21 +414,24 @@ $('#deleteEntry').onclick=()=>{
   }
 };
 function directoryEditor() {
-  const contacts=page==='contacts', supported=project.data.length===FULL_SIZE;
+  const contacts=page==='contacts', zones=page==='zones', supported=directorySupported();
   const c=supported?entry(project.data,key):null;
   $('#editor').classList.remove('profile');
   $('#inputs').replaceChildren();
   $('#error').textContent='';
   $('#undo').disabled=!project.changes.has(key);
-  $('#title').textContent=(contacts?t('联系人 ','Contact #'):t('接收组 ','RX Group #'))+key.slice(1);
+  $('#title').textContent=(contacts?t('联系人 ','Contact #'):zones?t('区域 ','Zone #'):t('接收组 ','RX Group #'))+key.slice(1);
   $('#save').hidden=!supported||!!c?.locked;
   if ($('#save').hidden) {
-    $('#hint').textContent=supported?t('未知格式，已锁定。','Unknown format; locked.'):t('请安装支持通讯录的 Web CPS v2 固件后重新读取电台。','Install Web CPS v2 firmware and re-read the radio to edit directory.');
+    $('#hint').textContent=supported?t('未知格式，已锁定。','Unknown format; locked.'):
+      zones?t('请安装支持区域管理的 Web CPS v3 固件后重新读取电台。','Install Web CPS v3 firmware and re-read the radio to edit zones.'):
+      t('请安装支持通讯录的 Web CPS v2+ 固件后重新读取电台。','Install Web CPS v2+ firmware and re-read the radio to edit directory.');
     return;
   }
   $('#deleteEntry').hidden=!c;
+  $('#deleteEntry').disabled=false;
   field('name',c?.name||'');
-  if (c) {
+  if (c && !zones) {
     const refs=directoryReferences(project.data,key);
     const caption=document.createElement('small');
     caption.className='wide';
@@ -446,11 +455,35 @@ function directoryEditor() {
   const search=document.createElement('input'), box=document.createElement('div');
   search.className=box.className='wide';
   search.type='search';
-  search.placeholder=t('搜索组呼名称或 TG 号','Search group name or TG');
+  search.placeholder=zones?t('搜索信道编号、名称或频率','Search channel slot, name, or frequency'):t('搜索组呼名称或 TG 号','Search group name or TG');
   search.oninput=e=>{ e.stopPropagation(); for (const row of box.children)
     row.hidden=!row.textContent.toLowerCase().includes(search.value.trim().toLowerCase()); };
   box.id='members';
   $('#inputs').append(search,box);
+  if (zones) {
+    const available=new Map();
+    for (let i=1;i<=CAPACITY;i++) {
+      const ch=channel(record(project.data,i));
+      if (ch) available.set(i,ch);
+    }
+    const order=[...new Set([...selected,...available.keys()])];
+    for (const i of order) {
+      const label=document.createElement('label'), cb=document.createElement('input');
+      cb.type='checkbox'; cb.value=i; cb.checked=selected.has(i);
+      const ch=available.get(i);
+      const text=ch?String(i).padStart(4,'0')+' '+(ch.name||t('未命名','Unnamed'))+' · '+(ch.mode==='锁定'?t('锁定','Locked'):ch.mode)+(ch.rx?' '+ch.rx:''):
+        String(i).padStart(4,'0')+t(' 空信道，请取消勾选',' Empty channel, please uncheck');
+      label.append(cb,text);
+      box.append(label);
+    }
+    function count() {
+      const n=box.querySelectorAll('input:checked').length;
+      $('#hint').textContent=t('已选 '+n+' / 250 个信道。区域名称最多 16 字节（8 个汉字）。','Selected '+n+' / 250 channels. Zone name max 16 bytes (8 Chinese chars).');
+    }
+    box.onchange=count;
+    count();
+    return;
+  }
   const available=new Map(directoryList(project.data,'C').filter(c=>c.kind==='1').map(c=>[c.i,c]));
   for (const i of new Set([...selected,...available.keys()])) {
     const label=document.createElement('label'), cb=document.createElement('input');
@@ -544,7 +577,7 @@ function editor(draft=null,drafts={}) {
       $('#inputs').append(note);
     }
     for (const k of Object.keys(data)) {
-      if (['contact','group'].includes(k) && project.data.length===FULL_SIZE) directoryChoice(k,data[k]);
+      if (['contact','group'].includes(k) && hasDirectory(project.data)) directoryChoice(k,data[k]);
       else if (!['mode','aprs','mdcEnabled'].includes(k)) field(k,data[k]);
       if (k==='listen' && 'mdcEnabled' in data) signalEditor(data);
     }
@@ -609,7 +642,7 @@ $('form').onsubmit=e=>{
   e.preventDefault();
   try {
     const p={...(key==='packet'?fields(project.data,key):{}),...Object.fromEntries(new FormData(e.target))};
-    if (page==='groups') p.members=[...$('#members').querySelectorAll('input:checked')].map(el=>el.value).join(',');
+    if (page==='groups' || page==='zones') p.members=[...$('#members').querySelectorAll('input:checked')].map(el=>el.value).join(',');
     const coords=$('.coords');
     if (coords && (coords.children[0].value || coords.children[1].value))
       p.position=convertedPosition(coords,p.position);
@@ -735,11 +768,12 @@ $('#write').onclick=()=>{
     const old=isDirectory(k)?entry(project.base,k):fields(project.base,k);
     if (v.deleted) { lines.push(t('删除 ','Delete ')+(typeof k==='number'?t('信道 '+k,'Ch '+k):k)+' · '+(old?.name||t('未命名','Unnamed'))); continue; }
     if (project.origins.has(k)) lines.push(t('信道 ','Ch ')+k+' ← '+(project.origins.get(k)||t('新建','New')));
-    if (isDirectory(k)) lines.push((k[0]==='C'?t('数字联系人 ','Contact #'):t('接收组 ','RX Group #'))+k.slice(1));
+    if (isDirectory(k)) lines.push((k[0]==='C'?t('数字联系人 ','Contact #'):k[0]==='Z'?t('区域 ','Zone #'):t('接收组 ','RX Group #'))+k.slice(1));
     else lines.push(typeof k==='number'?t('信道 ','Ch ')+k+' · '+v.mode:k==='packet'?'MDC / APRS':t('设备设置','Device Settings'));
     for (const [f,x] of Object.entries(v)) if (old?.[f]!==x) {
       const fmt=y=>options[f]?.[y]??(y||'—');
-      lines.push('  '+(f==='name' && isDirectory(k)?t('名称','Name'):labels[f])+'  '+fmt(old?.[f])+' → '+fmt(x));
+      const fieldLabel=f==='name' && isDirectory(k)?t('名称','Name'):f==='members' && k[0]==='Z'?t('信道成员','Channels'):labels[f];
+      lines.push('  '+fieldLabel+'  '+fmt(old?.[f])+' → '+fmt(x));
     }
   }
   $('pre').textContent=lines.join('\n');

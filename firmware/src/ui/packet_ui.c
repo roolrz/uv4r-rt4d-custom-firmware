@@ -10,6 +10,30 @@ static bool selected, modes_ok, path_ok, selected_rx_only;
 static const char *blocked;
 static PacketConfig config;
 
+enum { APRS_STATION_MAX = 6, APRS_MESSAGE_MAX = 3 };
+
+typedef struct {
+    uint8_t kind;
+    char from[10];
+    char text[APRS_TEXT + 1];
+} AprsStation;
+
+typedef struct {
+    char from[10];
+    char to[10];
+    char text[APRS_TEXT + 1];
+} AprsMessage;
+
+static AprsStation stations[APRS_STATION_MAX];
+static AprsMessage messages[APRS_MESSAGE_MAX];
+static uint8_t station_count, message_count;
+static uint32_t last_serial;
+static uint16_t mdc_last_id;
+static bool mdc_seen;
+static TickType_t received_at;
+static bool fresh;
+static bool popup_active, popup_is_msg;
+
 void packet_ui_load(uint8_t *bytes)
 {
     modes_ok = read_stock(MODES_ADDRESS,bytes,MODES_SIZE) && packet_modes_decode(&channels,bytes);
@@ -24,9 +48,6 @@ void packet_ui_load(uint8_t *bytes)
     path_ok = read_stock(PATH_ADDRESS,bytes,PATH_SIZE) && packet_path_decode(&config,bytes);
 }
 
-static PacketReport latest, inbox;
-static TickType_t received_at;
-static bool fresh;
 static unsigned cursor, page;
 static RadioMode selected_mode;
 static uint32_t selected_rx, selected_tx;
@@ -36,6 +57,26 @@ static const char *const names[] = {"OFF","MDC1200","APRS POS","APRS MSG","APRS 
 enum {
     LAST_RX = APRS_LISTEN+1, INBOX, EDIT_ID, EDIT_CALL, EDIT_POS, EDIT_TARGET, EDIT_TEXT, ITEMS
 };
+
+typedef enum {
+    PKT_VIEW_MENU,
+    PKT_VIEW_APRS_LISTS,
+    PKT_VIEW_STATIONS,
+    PKT_VIEW_MESSAGES,
+    PKT_VIEW_DETAIL
+} PacketView;
+
+typedef enum {
+    DETAIL_MDC,
+    DETAIL_STATION,
+    DETAIL_MESSAGE
+} DetailKind;
+
+static PacketView view_mode, detail_return;
+static DetailKind detail_kind;
+static uint8_t list_cursor, aprs_list_cursor, detail_index;
+static bool list_return_to_aprs;
+
 static struct {
     char value[APRS_TEXT+1];
     bool active, alpha, south, west;
@@ -166,7 +207,7 @@ static const char *requirements(const RadioView *view, PacketMode mode)
 static const char *select_mode(RadioView *view, PacketMode mode)
 {
     FmSettings *fm = fm_settings(view);
-    if (mode != PACKET_OFF && (view->mode == RADIO_MEMORY_DMR || view->memory_scan || fm->scan))
+    if (mode != PACKET_OFF && (radio_is_dmr(view->mode) || view->memory_scan || fm->scan))
         return TR(STR_SELECT_FM);
     const char *reason=requirements(view,mode);
     if (reason) return reason;
@@ -182,7 +223,45 @@ static const char *select_mode(RadioView *view, PacketMode mode)
     return NULL;
 }
 
-void packet_ui_refresh(RadioView *view, PacketConfig *next)
+static void record_aprs_packet(const PacketReport *r)
+{
+    /* Upsert station list (most recently heard first, dedup by callsign like Yaesu). */
+    unsigned pos = station_count;
+    for (unsigned i = 0; i < station_count; ++i) {
+        if (!strcmp(stations[i].from, r->from)) {
+            pos = i;
+            break;
+        }
+    }
+    if (pos == station_count) {
+        if (station_count < APRS_STATION_MAX) {
+            ++station_count;
+        } else {
+            pos = APRS_STATION_MAX - 1u;
+        }
+    }
+    for (unsigned i = pos; i > 0; --i) {
+        stations[i] = stations[i - 1u];
+    }
+    stations[0] = (AprsStation){.kind = (uint8_t)r->kind};
+    strncpy(stations[0].from, r->from, sizeof stations[0].from - 1u);
+    strncpy(stations[0].text, r->text, sizeof stations[0].text - 1u);
+
+    if (r->kind == APRS_MESSAGE) {
+        if (message_count < APRS_MESSAGE_MAX) {
+            ++message_count;
+        }
+        for (unsigned i = message_count - 1u; i > 0; --i) {
+            messages[i] = messages[i - 1u];
+        }
+        messages[0] = (AprsMessage){0};
+        strncpy(messages[0].from, r->from, sizeof messages[0].from - 1u);
+        strncpy(messages[0].to, r->to, sizeof messages[0].to - 1u);
+        strncpy(messages[0].text, r->text, sizeof messages[0].text - 1u);
+    }
+}
+
+bool packet_ui_refresh(RadioView *view, PacketConfig *next)
 {
     FmSettings *fm = fm_settings(view);
     if (view->memory_scan || fm->scan) {
@@ -198,28 +277,144 @@ void packet_ui_refresh(RadioView *view, PacketConfig *next)
             blocked=reason;
         }
         fresh = false;
+        popup_active = false;
     }
     *next = config;
-    uint32_t previous=latest.serial;
-    radio_read_packet(&latest);
-    if (latest.serial!=previous) {
-        if (latest.kind==APRS_MESSAGE) inbox=latest;
-        received_at=xTaskGetTickCount();
-        fresh=true;
+    PacketReport incoming;
+    radio_read_packet(&incoming);
+    bool arrived = false;
+    if (incoming.serial != last_serial) {
+        last_serial = incoming.serial;
+        received_at = xTaskGetTickCount();
+        fresh = true;
+        arrived = true;
+        if (incoming.kind == MDC_ID) {
+            mdc_last_id = incoming.id;
+            mdc_seen = true;
+        } else if (incoming.kind != PACKET_OFF) {
+            record_aprs_packet(&incoming);
+            popup_active = true;
+            popup_is_msg = incoming.kind == APRS_MESSAGE;
+        }
     }
-    if (config.mode==PACKET_OFF || xTaskGetTickCount()-received_at>pdMS_TO_TICKS(10000)) fresh=false;
+    if (config.mode==PACKET_OFF || xTaskGetTickCount()-received_at>pdMS_TO_TICKS(10000)) {
+        fresh = false;
+        popup_active = false;
+    }
+    return arrived;
 }
 
-static void describe(Line *l, const PacketReport *r)
+static const char *aprs_tag(uint8_t kind)
 {
-    if (r->kind==MDC_ID) {
-        line_text(l,"MDC ");
-        line_hex(l,r->id>>8);
-        line_hex(l,r->id);
-    } else if (r->kind!=PACKET_OFF) {
-        line_text(l,r->kind==APRS_MESSAGE ? "MSG " : "POS ");
-        line_text(l,r->from);
-    } else line_text(l,"--");
+    return kind == APRS_MESSAGE ? "MSG" : kind == APRS_POSITION ? "POS" : "PKT";
+}
+
+bool packet_popup_active(void)
+{
+    if (!popup_active || config.mode < APRS_POSITION) return false;
+    return popup_is_msg ? message_count > 0 : station_count > 0;
+}
+
+void packet_popup_dismiss(void)
+{
+    popup_active = false;
+}
+
+static Screen previous_screen;
+static bool entered_via_root;
+static PacketSection active_section;
+static unsigned section_cursor;
+
+void packet_popup_open_detail(Screen from)
+{
+    previous_screen = from;
+    editor.active = false;
+    popup_active = false;
+    view_mode = PKT_VIEW_DETAIL;
+    detail_return = PKT_VIEW_MENU;
+    detail_kind = popup_is_msg ? DETAIL_MESSAGE : DETAIL_STATION;
+    detail_index = 0;
+    page = 1;
+}
+
+static void copy_clip(char dst[17], const char *src, unsigned max_chars)
+{
+    unsigned n = 0;
+    while (n < max_chars && n < 16u && src[n]) {
+        dst[n] = src[n];
+        ++n;
+    }
+    dst[n] = '\0';
+}
+
+/* Format DDMM.mm[NS]?DDDMM.mm[EW] into 16-char "DDMM.mN DDDMM.mE" for pop-up. */
+static bool compact_coord(const char *src, char out[17])
+{
+    if (strlen(src) < 18u || src[4] != '.' || src[14] != '.') return false;
+    if (src[7] != 'N' && src[7] != 'S') return false;
+    if (src[17] != 'E' && src[17] != 'W') return false;
+    memcpy(out, src, 6u);
+    out[6] = src[7];
+    out[7] = ' ';
+    memcpy(out + 8u, src + 9u, 7u);
+    out[15] = src[17];
+    out[16] = '\0';
+    return true;
+}
+
+void draw_packet_popup(void)
+{
+    if (!packet_popup_active()) return;
+    Line hdr = {0};
+    char line1[17] = {0}, line2[17] = {0};
+    if (popup_is_msg) {
+        const AprsMessage *m = &messages[0];
+        line_text(&hdr, "MSG ");
+        line_text(&hdr, m->from);
+        lcd_text(2, 16, hdr.text);
+        if (config.call[0] && !strcmp(m->to, config.call)) {
+            lcd_right_text(126, 16, "->ME");
+        } else {
+            lcd_right_text(126, 16, "APRS");
+        }
+        lcd_invert_rect(0, 16, 128, 15);
+        copy_clip(line1, m->text, 16u);
+        lcd_text(2, 32, line1);
+        if (strlen(m->text) > 16u) {
+            copy_clip(line2, m->text + 16u, 16u);
+            lcd_text(2, 48, line2);
+        } else {
+            lcd_text(2, 48, TR(STR_POPUP_HINT));
+        }
+        return;
+    }
+    const AprsStation *s = &stations[0];
+    line_text(&hdr, aprs_tag(s->kind));
+    line_char(&hdr, ' ');
+    line_text(&hdr, s->from);
+    lcd_text(2, 16, hdr.text);
+    lcd_right_text(126, 16, "APRS");
+    lcd_invert_rect(0, 16, 128, 15);
+    if (s->kind == APRS_POSITION && compact_coord(s->text, line1)) {
+        lcd_text(2, 32, line1);
+        const char *comment = strlen(s->text) > 19u ? s->text + 19u : "";
+        while (*comment == ' ') ++comment;
+        if (*comment) {
+            copy_clip(line2, comment, 16u);
+            lcd_text(2, 48, line2);
+        } else {
+            lcd_text(2, 48, TR(STR_POPUP_HINT));
+        }
+    } else {
+        copy_clip(line1, s->text, 16u);
+        lcd_text(2, 32, line1);
+        if (strlen(s->text) > 16u) {
+            copy_clip(line2, s->text + 16u, 16u);
+            lcd_text(2, 48, line2);
+        } else {
+            lcd_text(2, 48, TR(STR_POPUP_HINT));
+        }
+    }
 }
 
 bool draw_packet_banner(unsigned y)
@@ -233,15 +428,17 @@ bool draw_packet_banner(unsigned y)
     line_text(&l,names[config.mode]);
     if (config.mode==MDC_ID) {
         if (!config.id) line_text(&l," RX");
-        if (fresh && latest.kind==MDC_ID) {
+        if (fresh && mdc_seen) {
             line_text(&l," <");
-            line_hex(&l,latest.id>>8);
-            line_hex(&l,latest.id);
+            line_hex(&l,mdc_last_id>>8);
+            line_hex(&l,mdc_last_id);
         }
-    } else if (fresh && (latest.kind==APRS_POSITION || latest.kind==APRS_MESSAGE)) {
+    } else if (fresh && station_count) {
         l = (Line){0};
-        describe(&l,&latest);
-        line_text(&l,config.mode==APRS_POSITION ? " P" : config.mode==APRS_MESSAGE ? " M" : " R");
+        line_text(&l, aprs_tag(stations[0].kind));
+        line_char(&l, ' ');
+        line_text(&l, stations[0].from);
+        line_text(&l, config.mode==APRS_POSITION ? " P" : config.mode==APRS_MESSAGE ? " M" : " R");
     }
     if (!fresh && config.mode==APRS_MESSAGE) {
         l=(Line){0};
@@ -260,8 +457,29 @@ const char *channel_signal(unsigned slot)
     return tags[packet_mode(&channels,&mdc_channels,slot)];
 }
 
-static Screen previous_screen;
-static bool log_only;
+static const uint8_t mdc_items[] = {MDC_ID, EDIT_ID, LAST_RX};
+static const uint8_t aprs_items[] = {
+    APRS_POSITION, APRS_MESSAGE, APRS_LISTEN, LAST_RX, INBOX,
+    EDIT_CALL, EDIT_POS, EDIT_TARGET, EDIT_TEXT
+};
+
+static unsigned section_count(PacketSection section)
+{
+    return section == PACKET_SECTION_ROOT ? 3u :
+           section == PACKET_SECTION_MDC ? (unsigned)(sizeof mdc_items / sizeof mdc_items[0]) :
+                                           (unsigned)(sizeof aprs_items / sizeof aprs_items[0]);
+}
+
+static unsigned section_item(PacketSection section, unsigned index)
+{
+    if (section == PACKET_SECTION_MDC) {
+        return mdc_items[index < sizeof mdc_items ? index : 0];
+    }
+    if (section == PACKET_SECTION_APRS) {
+        return aprs_items[index < sizeof aprs_items ? index : 0];
+    }
+    return PACKET_OFF;
+}
 
 PacketMode packet_active_mode(void)
 {
@@ -270,75 +488,290 @@ PacketMode packet_active_mode(void)
 
 void packet_menu_open(Screen from)
 {
-    previous_screen=from;
-    editor.active=false;
-    log_only=false;
-    cursor=config.mode;
-    page=0;
+    previous_screen = from;
+    editor.active = false;
+    view_mode = PKT_VIEW_MENU;
+    entered_via_root = false;
+    active_section = PACKET_SECTION_ROOT;
+    section_cursor = config.mode == MDC_ID ? 1u : config.mode == PACKET_OFF ? 0u : 2u;
+    cursor = PACKET_OFF;
+    page = 0;
+}
+
+void packet_section_open(Screen from, PacketSection section)
+{
+    previous_screen = from;
+    editor.active = false;
+    view_mode = PKT_VIEW_MENU;
+    entered_via_root = false;
+    active_section = section;
+    section_cursor = 0;
+    if (section == PACKET_SECTION_APRS && config.mode >= APRS_POSITION && config.mode <= APRS_LISTEN) {
+        section_cursor = (unsigned)(config.mode - APRS_POSITION);
+    }
+    cursor = section_item(section, section_cursor);
+    page = 0;
+}
+
+void packet_aprs_lists_open(Screen from)
+{
+    previous_screen = from;
+    editor.active = false;
+    view_mode = PKT_VIEW_APRS_LISTS;
+    aprs_list_cursor = 0;
+    list_return_to_aprs = true;
 }
 
 void packet_log_open(Screen from)
 {
-    previous_screen=from;
-    editor.active=false;
-    log_only=true;
-    cursor=latest.serial ? LAST_RX : inbox.serial ? INBOX : LAST_RX;
-    page=1;
+    previous_screen = from;
+    editor.active = false;
+    view_mode = PKT_VIEW_DETAIL;
+    detail_return = PKT_VIEW_MENU;
+    detail_kind = mdc_seen || !station_count ? DETAIL_MDC : DETAIL_STATION;
+    detail_index = 0;
+    page = 1;
+}
+
+void packet_inbox_open(Screen from)
+{
+    previous_screen = from;
+    editor.active = false;
+    view_mode = PKT_VIEW_MESSAGES;
+    list_cursor = 0;
+    list_return_to_aprs = false;
+}
+
+static Screen save_channel_mode(RadioView *view, PacketMode mode, const char **notice)
+{
+    if (view->mode!=RADIO_MEMORY_FM || view->memory_scan)
+        *notice=TR(STR_SELECT_FM_CHANNEL);
+    else if (!modes_ok || (channels.next>=MODES_SIZE && packet_mode(&channels,&mdc_channels,view->slot)!=mode))
+        *notice=TR(STR_CHECK_CPS_DATA);
+    else if (requirements(view,mode)) *notice=requirements(view,mode);
+    else {
+        if (packet_mode(&channels,&mdc_channels,view->slot)!=mode) {
+            uint8_t entry[4];
+            packet_mode_record(entry,view->slot,mode);
+            if (!append_packet_mode(channels.next,entry)) {
+                *notice=TR(STR_SAVE_FAILED);
+                return PACKETS;
+            }
+            packet_mode_set(&channels,view->slot,mode);
+            channels.next+=4;
+        }
+        select_mode(view,mode);
+        *notice=TR(STR_CHANNEL_MODE_SAVED);
+        return HOME;
+    }
+    return PACKETS;
+}
+
+static const char *detail_text(void)
+{
+    if (detail_kind == DETAIL_STATION && detail_index < station_count) {
+        return stations[detail_index].text;
+    }
+    if (detail_kind == DETAIL_MESSAGE && detail_index < message_count) {
+        return messages[detail_index].text;
+    }
+    return "";
 }
 
 Screen packet_menu_key(RadioView *view, uint32_t key, const char **notice)
 {
-    if (editor.active) edit_key(key,notice);
-    else if (page) {
+    if (editor.active) {
+        edit_key(key, notice);
+        return PACKETS;
+    }
+    if (view_mode == PKT_VIEW_APRS_LISTS) {
+        if (key & KEY_BACK) return previous_screen;
+        if (key & (KEY_UP | KEY_DOWN)) aprs_list_cursor = move_selection(aprs_list_cursor, 2u, key);
+        else if (key & KEY_MENU) {
+            list_cursor = 0;
+            list_return_to_aprs = true;
+            view_mode = aprs_list_cursor == 0u ? PKT_VIEW_STATIONS : PKT_VIEW_MESSAGES;
+        }
+        return PACKETS;
+    }
+    if (view_mode == PKT_VIEW_STATIONS || view_mode == PKT_VIEW_MESSAGES) {
+        unsigned count = view_mode == PKT_VIEW_STATIONS ? station_count : message_count;
         if (key & KEY_BACK) {
-            if (log_only) return previous_screen;
-            page=0;
+            if (list_return_to_aprs) {
+                view_mode = PKT_VIEW_APRS_LISTS;
+                return PACKETS;
+            }
+            if (detail_return == PKT_VIEW_MENU && cursor == LAST_RX) {
+                view_mode = PKT_VIEW_MENU;
+                return PACKETS;
+            }
+            if (detail_return == PKT_VIEW_MENU && cursor == INBOX) {
+                view_mode = PKT_VIEW_MENU;
+                return PACKETS;
+            }
+            return previous_screen;
+        }
+        if (count && (key & (KEY_UP | KEY_DOWN))) {
+            list_cursor = (uint8_t)move_selection(list_cursor, count, key);
+        } else if (count && (key & KEY_MENU)) {
+            detail_return = view_mode;
+            detail_kind = view_mode == PKT_VIEW_STATIONS ? DETAIL_STATION : DETAIL_MESSAGE;
+            detail_index = list_cursor;
+            page = 1;
+            view_mode = PKT_VIEW_DETAIL;
+        }
+        return PACKETS;
+    }
+    if (view_mode == PKT_VIEW_DETAIL) {
+        if (key & (KEY_BACK | KEY_MENU)) {
+            if (detail_return == PKT_VIEW_STATIONS || detail_return == PKT_VIEW_MESSAGES) {
+                view_mode = detail_return;
+                return PACKETS;
+            }
+            if (detail_return == PKT_VIEW_MENU && active_section == PACKET_SECTION_MDC && cursor == LAST_RX) {
+                view_mode = PKT_VIEW_MENU;
+                return PACKETS;
+            }
+            return previous_screen;
+        }
+        if (key & (KEY_UP | KEY_DOWN)) {
+            if (strlen(detail_text()) > 48u) {
+                page = 3u - page;
+            }
+        }
+        return PACKETS;
+    }
+    if (active_section == PACKET_SECTION_ROOT) {
+        if (key & KEY_BACK) return previous_screen;
+        if (key & (KEY_UP|KEY_DOWN)) section_cursor = move_selection(section_cursor, 3u, key);
+        else if ((key & KEY_HASH) && section_cursor == 0u) {
+            return save_channel_mode(view, PACKET_OFF, notice);
         } else if (key & KEY_MENU) {
-            if (log_only) {
-                cursor = cursor == LAST_RX ? INBOX : LAST_RX;
-                page = 1;
+            if (section_cursor == 0u) {
+                *notice = select_mode(view, PACKET_OFF);
+                if (!*notice) return HOME;
             } else {
-                page = 0;
-            }
-        } else if (key & (KEY_UP|KEY_DOWN)) {
-            if (strlen(cursor==INBOX ? inbox.text : latest.text)>48)
-                page=3-page;
-            else if (log_only)
-                cursor = cursor == LAST_RX ? INBOX : LAST_RX;
-        }
-    } else if ((key & KEY_HASH) && cursor<=APRS_LISTEN) {
-        PacketMode mode=(PacketMode)cursor;
-        if (view->mode!=RADIO_MEMORY_FM || view->memory_scan)
-            *notice=TR(STR_SELECT_FM_CHANNEL);
-        else if (!modes_ok || (channels.next>=MODES_SIZE && packet_mode(&channels,&mdc_channels,view->slot)!=cursor))
-            *notice=TR(STR_CHECK_CPS_DATA);
-        else if (requirements(view,mode)) *notice=requirements(view,mode);
-        else {
-            if (packet_mode(&channels,&mdc_channels,view->slot)!=mode) {
-                uint8_t entry[4];
-                packet_mode_record(entry,view->slot,mode);
-                if (!append_packet_mode(channels.next,entry)) {
-                    *notice=TR(STR_SAVE_FAILED);
-                    return PACKETS;
+                active_section = section_cursor == 1u ? PACKET_SECTION_MDC : PACKET_SECTION_APRS;
+                entered_via_root = true;
+                section_cursor = 0;
+                if (active_section == PACKET_SECTION_APRS &&
+                    config.mode >= APRS_POSITION && config.mode <= APRS_LISTEN) {
+                    section_cursor = (unsigned)(config.mode - APRS_POSITION);
                 }
-                packet_mode_set(&channels,view->slot,mode);
-                channels.next+=4;
+                cursor = section_item(active_section, section_cursor);
             }
-            select_mode(view,mode);
-            *notice=TR(STR_CHANNEL_MODE_SAVED);
-            return HOME;
         }
-    } else if (key & KEY_BACK) return previous_screen;
-    else if (key & (KEY_UP|KEY_DOWN)) cursor=move_selection(cursor,ITEMS,key);
-    else if (key & KEY_MENU) {
-        if (cursor==LAST_RX || cursor==INBOX) page=1;
-        else if (cursor>=EDIT_ID) begin_edit();
-        else {
-            *notice=select_mode(view,(PacketMode)cursor);
+        return PACKETS;
+    }
+    unsigned item = section_item(active_section, section_cursor);
+    cursor = item;
+    if ((key & KEY_HASH) && item <= APRS_LISTEN) {
+        return save_channel_mode(view, (PacketMode)item, notice);
+    } else if (key & KEY_BACK) {
+        if (entered_via_root) {
+            section_cursor = active_section == PACKET_SECTION_MDC ? 1u : 2u;
+            active_section = PACKET_SECTION_ROOT;
+            entered_via_root = false;
+            return PACKETS;
+        }
+        return previous_screen;
+    } else if (key & (KEY_UP|KEY_DOWN)) {
+        section_cursor = move_selection(section_cursor, section_count(active_section), key);
+        cursor = section_item(active_section, section_cursor);
+    } else if (key & KEY_MENU) {
+        if (item == LAST_RX) {
+            if (active_section == PACKET_SECTION_APRS) {
+                list_cursor = 0;
+                list_return_to_aprs = false;
+                detail_return = PKT_VIEW_MENU;
+                view_mode = PKT_VIEW_STATIONS;
+            } else {
+                detail_return = PKT_VIEW_MENU;
+                detail_kind = DETAIL_MDC;
+                page = 1;
+                view_mode = PKT_VIEW_DETAIL;
+            }
+        } else if (item == INBOX) {
+            list_cursor = 0;
+            list_return_to_aprs = false;
+            detail_return = PKT_VIEW_MENU;
+            view_mode = PKT_VIEW_MESSAGES;
+        } else if (item >= EDIT_ID) {
+            begin_edit();
+        } else {
+            *notice = select_mode(view, (PacketMode)item);
             if (!*notice) return HOME;
         }
     }
     return PACKETS;
+}
+
+static void draw_detail(void)
+{
+    Line l = {0};
+    if (detail_kind == DETAIL_MDC) {
+        draw_header_bar(TR(STR_LAST_RX), 1u, 1u);
+        if (!mdc_seen) {
+            lcd_text(2, 16, TR(STR_NO_PACKETS));
+        } else {
+            line_text(&l, "MDC ");
+            line_hex(&l, mdc_last_id >> 8);
+            line_hex(&l, mdc_last_id);
+            draw_line(16, &l);
+        }
+        lcd_text(2, 48, TR(STR_BACK_TO_EXIT));
+        return;
+    }
+    const char *text = detail_text();
+    unsigned total = strlen(text);
+    unsigned pages = total > 48u ? 2u : 1u;
+    if (page > pages) page = 1u;
+    if (detail_kind == DETAIL_STATION) {
+        if (detail_index >= station_count) {
+            draw_header_bar(TR(STR_STATION_LIST), 1u, 1u);
+            lcd_text(2, 16, TR(STR_NO_PACKETS));
+            lcd_text(2, 48, TR(STR_BACK_TO_EXIT));
+            return;
+        }
+        const AprsStation *s = &stations[detail_index];
+        line_text(&l, aprs_tag(s->kind));
+        line_char(&l, ' ');
+        line_text(&l, s->from);
+        draw_header_bar(l.text, page, pages);
+    } else {
+        if (detail_index >= message_count) {
+            draw_header_bar(TR(STR_MESSAGE_LIST), 1u, 1u);
+            lcd_text(2, 16, TR(STR_NO_PACKETS));
+            lcd_text(2, 48, TR(STR_BACK_TO_EXIT));
+            return;
+        }
+        const AprsMessage *m = &messages[detail_index];
+        line_text(&l, "MSG ");
+        line_text(&l, m->from);
+        draw_header_bar(l.text, page, pages);
+        if (page == 1u && m->to[0] && total <= 32u) {
+            l.length = 0; l.text[0] = '\0';
+            line_text(&l, ">");
+            line_text(&l, m->to);
+            draw_line(16, &l);
+            char row[17];
+            copy_clip(row, text, 16u);
+            lcd_text(2, 32, row);
+            if (total > 16u) {
+                copy_clip(row, text + 16u, 16u);
+                lcd_text(2, 48, row);
+            }
+            return;
+        }
+    }
+    unsigned start = (page - 1u) * 48u;
+    for (unsigned r = 0; r < 3u; ++r) {
+        unsigned off = start + r * 16u;
+        if (off >= total) break;
+        char row[17];
+        copy_clip(row, text + off, 16u);
+        lcd_text(2, 16u + r * 16u, row);
+    }
 }
 
 void draw_packets(const RadioView *view, const char *notice)
@@ -348,59 +781,147 @@ void draw_packets(const RadioView *view, const char *notice)
         draw_edit(notice);
         return;
     }
-    const PacketReport *report=cursor==INBOX ? &inbox : &latest;
-    if (page) {
-        if (!report->serial) {
-            draw_header_bar(cursor==INBOX ? TR(STR_LAST_MSG) : TR(STR_LAST_RX), 1u, 1u);
-            lcd_text(2,16,TR(STR_NO_PACKETS));
-            lcd_text(2,48,TR(STR_BACK_TO_EXIT));
-            return;
+    if (view_mode == PKT_VIEW_APRS_LISTS) {
+        draw_header_bar(TR(STR_CALL_LOG_APRS), 1u, 1u);
+        const char *const labels[2] = {TR(STR_STATION_LIST), TR(STR_MESSAGE_LIST)};
+        const uint8_t counts[2] = {station_count, message_count};
+        for (unsigned i = 0; i < 2u; ++i) {
+            unsigned y = 16u + i * 16u;
+            lcd_text(4, y, labels[i]);
+            l.length = 0; l.text[0] = '\0';
+            line_number(&l, counts[i]);
+            lcd_right_text(124, y, l.text);
+            if (i == aprs_list_cursor) lcd_highlight(y);
         }
-        if (strlen(report->text)<=48) page=1;
-        describe(&l,report);
-        draw_header_bar(l.text, 1u, 1u);
-        l.length=0;
-        l.text[0]='\0';
-        unsigned start=(page-1)*48;
-        for (unsigned i=0; i<48 && i+start<strlen(report->text); ++i) {
-            line_char(&l,report->text[start+i]);
-            if (i%16==15) draw_line(16+i/16*16,&l);
-        }
-        if (l.length) draw_line(16+((strlen(report->text)-start)/16)*16,&l);
+        lcd_text(2, 48, TR(STR_UP_DN_MENU_OK));
         return;
     }
-    lcd_text(2,0,notice ? notice : "MDC / APRS");
-    lcd_rect(0,15,128,1);
+    if (view_mode == PKT_VIEW_STATIONS) {
+        unsigned pages = station_count ? (station_count + LIST_ROWS - 1u) / LIST_ROWS : 1u;
+        draw_header_bar(TR(STR_STATION_LIST), list_cursor / LIST_ROWS + 1u, pages);
+        if (!station_count) {
+            lcd_text(2, 16, TR(STR_NO_PACKETS));
+            lcd_text(2, 48, TR(STR_BACK_TO_EXIT));
+            return;
+        }
+        unsigned start = (list_cursor / LIST_ROWS) * LIST_ROWS;
+        for (unsigned i = 0; i < LIST_ROWS && start + i < station_count; ++i) {
+            unsigned idx = start + i;
+            unsigned y = 16u * (i + 1u);
+            l.length = 0; l.text[0] = '\0';
+            line_number(&l, idx + 1u);
+            line_char(&l, ' ');
+            line_text(&l, stations[idx].from);
+            draw_line(y, &l);
+            lcd_right_text(124, y, aprs_tag(stations[idx].kind));
+            if (idx == list_cursor) lcd_highlight(y);
+        }
+        return;
+    }
+    if (view_mode == PKT_VIEW_MESSAGES) {
+        unsigned pages = message_count ? (message_count + LIST_ROWS - 1u) / LIST_ROWS : 1u;
+        draw_header_bar(TR(STR_MESSAGE_LIST), list_cursor / LIST_ROWS + 1u, pages);
+        if (!message_count) {
+            lcd_text(2, 16, TR(STR_NO_PACKETS));
+            lcd_text(2, 48, TR(STR_BACK_TO_EXIT));
+            return;
+        }
+        unsigned start = (list_cursor / LIST_ROWS) * LIST_ROWS;
+        for (unsigned i = 0; i < LIST_ROWS && start + i < message_count; ++i) {
+            unsigned idx = start + i;
+            unsigned y = 16u * (i + 1u);
+            l.length = 0; l.text[0] = '\0';
+            line_number(&l, idx + 1u);
+            line_char(&l, ' ');
+            line_text(&l, messages[idx].from);
+            line_char(&l, ' ');
+            for (unsigned k = 0; k < 6u && messages[idx].text[k] && l.length < 16u; ++k) {
+                line_char(&l, messages[idx].text[k]);
+            }
+            draw_line(y, &l);
+            if (idx == list_cursor) lcd_highlight(y);
+        }
+        return;
+    }
+    if (view_mode == PKT_VIEW_DETAIL) {
+        draw_detail();
+        return;
+    }
+    if (active_section == PACKET_SECTION_ROOT) {
+        draw_header_bar(notice ? notice : "MDC / APRS", section_cursor + 1u, 3u);
+        const char *const root_labels[] = {TR(STR_VOICE), "MDC1200", "APRS"};
+        lcd_text(2, 16, root_labels[section_cursor]);
+        lcd_highlight(16);
+        if (section_cursor == 0u) {
+            line_text(&l, TR(STR_PTT_VOICE));
+        } else if (section_cursor == 1u) {
+            if (config.id) {
+                line_text(&l, "ID ");
+                line_hex(&l, config.id >> 8);
+                line_hex(&l, config.id);
+            } else {
+                line_text(&l, TR(STR_PACKET_RX_ONLY));
+            }
+        } else {
+            line_text(&l, config.call[0] ? config.call : names[config.mode >= APRS_POSITION ? config.mode : APRS_LISTEN]);
+        }
+        draw_line(32, &l);
+        lcd_text(2, 48, section_cursor == 0u
+            ? (view->mode == RADIO_MEMORY_FM ? TR(STR_OK_TEMP_HASH_SAVE) : TR(STR_OK_TEMPORARY))
+            : TR(STR_UP_DN_MENU_OK));
+        return;
+    }
+    unsigned item = section_item(active_section, section_cursor);
+    cursor = item;
+    const char *title = active_section == PACKET_SECTION_MDC ? "MDC1200" : "APRS";
+    draw_header_bar(notice ? notice : title, section_cursor + 1u, section_count(active_section));
     const char *const labels[] = {TR(STR_VOICE),"MDC1200",TR(STR_APRS_POSITION),
         TR(STR_APRS_MESSAGE),TR(STR_APRS_RX_ONLY),
-        TR(STR_LAST_RX),TR(STR_LAST_MSG),"MDC ID",
+        active_section == PACKET_SECTION_APRS ? TR(STR_STATION_LIST) : TR(STR_LAST_RX),
+        TR(STR_MESSAGE_LIST),"MDC ID",
         TR(STR_MY_CALL),TR(STR_POSITION),TR(STR_TO_CALL),TR(STR_MESSAGE)};
-    lcd_text(2,16,labels[cursor]);
+    lcd_text(2,16,labels[item]);
     lcd_highlight(16);
-    const char *reason=cursor<=APRS_LISTEN ? requirements(view,(PacketMode)cursor) : NULL;
-    if (cursor<=APRS_LISTEN && view->mode==RADIO_MEMORY_DMR) line_text(&l,TR(STR_SELECT_FM));
+    const char *reason=item<=APRS_LISTEN ? requirements(view,(PacketMode)item) : NULL;
+    if (item<=APRS_LISTEN && radio_is_dmr(view->mode)) line_text(&l,TR(STR_SELECT_FM));
     else if (reason) line_text(&l,reason);
-    else if (cursor==APRS_MESSAGE) line_text(&l,config.target);
-    else if (cursor==APRS_LISTEN) line_text(&l,TR(STR_PACKET_RX_ONLY));
-    else if (cursor==PACKET_OFF) line_text(&l,TR(STR_PTT_VOICE));
-    else if (cursor==MDC_ID || cursor==EDIT_ID) {
+    else if (item==APRS_MESSAGE) line_text(&l,config.target);
+    else if (item==APRS_LISTEN) line_text(&l,TR(STR_PACKET_RX_ONLY));
+    else if (item==PACKET_OFF) line_text(&l,TR(STR_PTT_VOICE));
+    else if (item==MDC_ID || item==EDIT_ID) {
         if (config.id) {
             line_text(&l,"ID ");
             line_hex(&l,config.id>>8);
             line_hex(&l,config.id);
         } else line_text(&l,TR(STR_PACKET_RX_ONLY));
-    } else if (cursor==LAST_RX || cursor==INBOX) describe(&l,report);
-    else if (cursor==EDIT_TEXT) {
+    } else if (item==LAST_RX) {
+        if (active_section == PACKET_SECTION_APRS) {
+            if (station_count) {
+                line_text(&l, aprs_tag(stations[0].kind));
+                line_char(&l, ' ');
+                line_text(&l, stations[0].from);
+            } else line_text(&l, "--");
+        } else if (mdc_seen) {
+            line_text(&l, "MDC ");
+            line_hex(&l, mdc_last_id >> 8);
+            line_hex(&l, mdc_last_id);
+        } else line_text(&l, "--");
+    } else if (item==INBOX) {
+        if (message_count) {
+            line_text(&l, "MSG ");
+            line_text(&l, messages[0].from);
+        } else line_text(&l, "--");
+    } else if (item==EDIT_TEXT) {
         for (unsigned i=0; i<16 && config.text[i]; ++i) line_char(&l,config.text[i]);
-    } else if (cursor==EDIT_POS && config.position[0]) {
+    } else if (item==EDIT_POS && config.position[0]) {
         for (unsigned i=0; i<8; ++i) line_char(&l,config.position[i]);
-    } else if (cursor==EDIT_TARGET) line_text(&l,config.target);
-    else if (cursor!=PACKET_OFF) line_text(&l,config.call);
+    } else if (item==EDIT_TARGET) line_text(&l,config.target);
+    else if (item!=PACKET_OFF) line_text(&l,config.call);
     draw_line(32,&l);
-    if (cursor<=APRS_LISTEN)
+    if (item<=APRS_LISTEN)
         lcd_text(2,48,view->mode==RADIO_MEMORY_FM ? TR(STR_OK_TEMP_HASH_SAVE) :
                                                  TR(STR_OK_TEMPORARY));
-    else if (cursor==EDIT_POS && config.position[0]) lcd_text(2,48,config.position+9);
+    else if (item==EDIT_POS && config.position[0]) lcd_text(2,48,config.position+9);
     else lcd_text(2,48,TR(STR_UP_DN_MENU_OK));
 }
 
@@ -436,11 +957,34 @@ bool packet_command(char *line)
         line_text(&out,"\r\n");
         console_write(out.text);
         out=(Line){0};
-        describe(&out,&latest);
-        line_char(&out,' ');
-        line_text(&out,latest.to);
-        line_char(&out,' ');
-        line_text(&out,latest.text);
+        if (station_count) {
+            line_text(&out, aprs_tag(stations[0].kind));
+            line_char(&out, ' ');
+            line_text(&out, stations[0].from);
+            line_char(&out, ' ');
+            line_text(&out, stations[0].text);
+        } else if (mdc_seen) {
+            line_text(&out, "MDC ");
+            line_hex(&out, mdc_last_id >> 8);
+            line_hex(&out, mdc_last_id);
+        } else {
+            line_text(&out, "--");
+        }
+        line_text(&out,"\r\n");
+        console_write(out.text);
+        PacketStats st;
+        radio_read_packet_stats(&st);
+        out=(Line){0};
+        line_text(&out,"STATIONS=");
+        line_number(&out,station_count);
+        line_text(&out," MSGS=");
+        line_number(&out,message_count);
+        line_text(&out," SYNC=");
+        line_number(&out,st.syncs);
+        line_text(&out," WORDS=");
+        line_number(&out,st.words);
+        line_text(&out," DECODED=");
+        line_number(&out,st.decoded);
         line_text(&out,"\r\n");
         console_write(out.text);
         return true;

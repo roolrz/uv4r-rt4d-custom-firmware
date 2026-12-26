@@ -32,7 +32,7 @@ static bool write_reply(const uint8_t *bytes, size_t size)
 
 static bool write_sector(uint32_t address, const uint8_t data[CPS_SECTOR_SIZE])
 {
-    assert((address == 0x4000 || address == 0xf000 || address == 0x5e000 || address == 0xc6000) && cps_writable_sector(address));
+    assert((address == 0x4000 || address == 0xf000 || address == 0x1e000 || address == 0x5e000 || address == 0xc6000) && cps_writable_sector(address));
     for (unsigned i = 0; i < CPS_SECTOR_SIZE; ++i) {
         assert(data[i] == i / CPS_BLOCK_SIZE + 1u + (address == 0xf000 ? 44u : 0u));
     }
@@ -119,7 +119,7 @@ int main(void)
     send_block(&cps,0x91,44);
     assert(reply[0]==0x4a);
     send(&cps,web,sizeof web,701);
-    assert(reply_size==7 && !memcmp(reply,"UV4R",4) && reply[4]==2 && reply[5]==1);
+    assert(reply_size==7 && !memcmp(reply,"UV4R",4) && reply[4]==3 && reply[5]==1);
     const uint8_t stats[] = {0x34,'U','V',0x13,0xf2};
     cps.overrun = 0x1234;
     send(&cps,stats,sizeof stats,702);
@@ -145,16 +145,19 @@ int main(void)
     assert(reply[0]==0x4a);
     for (unsigned b=45; b<48; ++b) send_block(&cps,0x91,b);
     assert(reply[0]==6 && sector_calls==3);
-    for (unsigned part=0; part<2; ++part) {
-        uint8_t cmd=0x94+part;
-        unsigned sector=part ? 0xc6 : 0x5e;
+    static const struct { uint8_t cmd; unsigned sector; unsigned limit; } parts[] = {
+        {0x93, 0x1e, 128}, {0x94, 0x5e, 208}, {0x95, 0xc6, 20}
+    };
+    for (unsigned part=0; part<sizeof parts / sizeof parts[0]; ++part) {
+        uint8_t cmd=parts[part].cmd;
+        unsigned sector=parts[part].sector;
         uint8_t image[CPS_SECTOR_SIZE];
         for (unsigned i=0;i<sizeof image;++i) image[i]=1+i/CPS_BLOCK_SIZE;
         uint16_t sum16=packet_crc(image,sizeof image,0xffffu^sector);
         uint8_t arm[]={0x34,sum16>>8,sum16,0x12,0};
         for (unsigned i=0;i<4;++i) arm[4]+=arm[i];
         send(&cps,arm,sizeof arm,706);
-        send_block(&cps,cmd,part ? 20 : 208);
+        send_block(&cps,cmd,parts[part].limit);
         assert(reply[0]==0x4a);
         for (unsigned i=0;i<4;++i) send_block(&cps,cmd,i);
         assert(reply[0]==6 && sector_calls==4+part);

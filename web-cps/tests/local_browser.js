@@ -9,9 +9,9 @@ async function localBrowserTest() {
   check(select.value==='/dev/cu.test-B' && !$('#read').disabled,'retain selection on refresh');
   await $('#read').onclick();
   check(radio?.ready && !radio.writable && !project.demo && select.hidden,'local read');
-  check(project.data.length===FULL_SIZE && radio.version===2,'directory read');
+  check(project.data.length===ZONE_SIZE && radio.version===3,'zone directory read');
   await $('#close').onclick();
   check(!radio && !select.hidden,'allow reselection');
 }
-localBrowserTest().then(()=>document.body.textContent='PASS Web CPS · local serial selector and 280 blocks')
+localBrowserTest().then(()=>document.body.textContent='PASS Web CPS · local serial selector and 408 blocks')
   .catch(e=>document.body.textContent='FAIL '+e.stack+' '+$('#notice').textContent);

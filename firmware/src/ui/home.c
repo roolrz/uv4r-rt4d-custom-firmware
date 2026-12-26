@@ -159,7 +159,7 @@ static void draw_s_meter(unsigned bars)
 static bool read_signal_dbm(const RadioView *view, const FmSettings *settings,
                             const HomeViewState *state, int *out_dbm)
 {
-    if (view->mode == RADIO_MEMORY_DMR) {
+    if (radio_is_dmr(view->mode)) {
         if (state->dmr->phase == DMR_LISTENING && state->dmr->quality_valid) {
             unsigned quality = state->dmr->quality;
             int dbm = -141 + (int)(quality > 21u ? (quality - 21u) * 2u : 0u);
@@ -209,7 +209,7 @@ static const char *power_letter(FmPower power)
 
 static void draw_header(const RadioView *view, const FmSettings *settings, const HomeViewState *state)
 {
-    bool digital = view->mode == RADIO_MEMORY_DMR;
+    bool digital = radio_is_dmr(view->mode);
     draw_signal(view, settings, state);
     FmPower power = digital ? dmr_power(view) : settings->power;
     lcd_text(POWER_X, 0, power_letter(power));
@@ -219,7 +219,7 @@ static void draw_header(const RadioView *view, const FmSettings *settings, const
     if (state->locked) {
         draw_icon(LOCK_ICON_X, 4, ICON_LOCK);
     }
-    if (view->mode == RADIO_VFO ? view->vfo.scan : view->memory_scan) {
+    if (radio_is_vfo(view->mode) ? view->vfo.scan : view->memory_scan) {
         draw_icon(SCAN_ICON_X, 4, ICON_SCAN);
     }
     draw_battery(device_read_battery());
@@ -236,18 +236,36 @@ static void draw_side_badge(unsigned y, unsigned side)
 static void draw_frequency(const RadioView *view, const FmSettings *settings, const FmStatus *fm)
 {
     Line line = {0};
-    uint32_t frequency = fm->transmitting && fm->frequency_10hz == settings->frequency_10hz &&
+    bool digital = view->mode == RADIO_VFO_DMR;
+    uint32_t frequency = !digital && fm->transmitting && fm->frequency_10hz == settings->frequency_10hz &&
                          settings->tx_10hz ? settings->tx_10hz : settings->frequency_10hz;
     line_frequency(&line, frequency);
     lcd_frequency(4, 16, line.text);
     draw_side_badge(33, view->side);
     line = (Line){0};
-    line_text(&line, "VFO S");
-    line_number(&line, settings->squelch);
-    lcd_text(12, 33, line.text);
-    line = (Line){0};
-    line_step(&line, settings->step);
-    lcd_right_text(126, 33, line.text);
+    if (digital) {
+        const DmrProfile *profile = active_dmr_profile(view);
+        line_text(&line, "VFO DMR");
+        lcd_text(12, 33, line.text);
+        line = (Line){0};
+        line_char(&line, 'T');
+        line_number(&line, profile->channel.time_slot);
+        if (profile->channel.color_code < 10u) {
+            line_char(&line, 'C');
+            line_number(&line, profile->channel.color_code);
+        } else {
+            line_char(&line, '/');
+            line_number(&line, profile->channel.color_code);
+        }
+        lcd_right_text(126, 33, line.text);
+    } else {
+        line_text(&line, "VFO S");
+        line_number(&line, settings->squelch);
+        lcd_text(12, 33, line.text);
+        line = (Line){0};
+        line_step(&line, settings->step);
+        lcd_right_text(126, 33, line.text);
+    }
 }
 
 static void format_zone_slot(Line *line, const RadioView *view)
@@ -310,10 +328,11 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
     draw_header(view, settings, state);
     Line line = {0};
     if (digital) {
+        const DmrProfile *profile = active_dmr_profile(view);
         bool incoming = status == HOME_RECEIVE;
         bool failed = status == HOME_REPEATER_FAILED;
         char id[DMR_ID_TEXT_SIZE];
-        dmr_id_text(id, incoming ? state->dmr->call.source : view->memory_dmr.contact_id);
+        dmr_id_text(id, incoming ? state->dmr->call.source : profile->contact_id);
         lcd_frequency(8, 16, id);
 
         draw_icon(2, 37, incoming ? ICON_RX : failed ? ICON_WARNING :
@@ -323,11 +342,11 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
                          status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
         if (!incoming && !failed) {
             line_char(&line, ' ');
-            line_text(&line, view->memory_dmr.contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
+            line_text(&line, profile->contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
         }
         lcd_text(13, 33, line.text);
 
-        unsigned ts = incoming && state->dmr->rx_slot ? state->dmr->rx_slot : view->channel.stock.time_slot;
+        unsigned ts = incoming && state->dmr->rx_slot ? state->dmr->rx_slot : profile->channel.time_slot;
         if (ts) {
             lcd_right_text(126, 33, ts == 1u ? "T1" : "T2");
         }
@@ -382,15 +401,21 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
 
 void draw_home(const RadioView *view, const HomeViewState *state)
 {
-    bool vfo = view->mode == RADIO_VFO;
-    bool digital = view->mode == RADIO_MEMORY_DMR;
+    bool vfo = radio_is_vfo(view->mode);
+    bool digital = radio_is_dmr(view->mode);
     const FmSettings *settings = vfo || digital ? &view->vfo : &view->memory_fm;
-    HomeStatus status = digital ? dmr_home_status(&view->memory_dmr, state->dmr) :
+    HomeStatus status = digital ? dmr_home_status(active_dmr_profile(view), state->dmr) :
                                   fm_home_status(settings, state->fm, state->monitoring);
 
     bool active_call = !*state->entry && !state->notice &&
                        (status == HOME_RECEIVE || status == HOME_TRANSMIT ||
                         (digital && (status == HOME_KEYING || status == HOME_REPEATER_FAILED)));
+    if (!digital && !*state->entry && !state->notice && !state->fm->transmitting &&
+        !state->fm->tx_blocked && packet_popup_active()) {
+        draw_header(view, settings, state);
+        draw_packet_popup();
+        return;
+    }
     if (active_call) {
         draw_call_screen(view, settings, state, status, digital);
         return;

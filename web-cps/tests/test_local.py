@@ -26,7 +26,7 @@ class MockLink:
     def send(self, part, deadline):
         self.request.extend(part)
         cmd = self.request[0]
-        if cmd in (0x90, 0x91, 0x94, 0x95) and len(self.request) < 1028:
+        if cmd in (0x90, 0x91, 0x93, 0x94, 0x95) and len(self.request) < 1028:
             return
         data = bytes(self.request)
         self.request.clear()
@@ -41,7 +41,7 @@ class MockLink:
                 block[12:14] = b'\xcd\xab'
             self.output.extend(frame(data[:3] + block))
         else:
-            if cmd in (0x90, 0x91, 0x94, 0x95):
+            if cmd in (0x90, 0x91, 0x93, 0x94, 0x95):
                 self.writes += 1
             self.output.append(6)
 
@@ -107,6 +107,20 @@ class TransportTest(unittest.TestCase):
         self.send(frame(bytes([52,0,0,18])))
         with self.assertRaises(ValueError):
             self.send(frame(bytes([0x95,0,20])+bytes(1024)))
+
+    def test_zones(self):
+        self.link.version = 3
+        self.connect()
+        self.read_all()
+        for i in (*range(120,248), *range(376,584), *range(792,812)):
+            self.assertEqual(len(self.send(frame(bytes([82,i>>8,i&255])))),1028)
+        self.send(frame(bytes([52,0,0,18])))
+        for i in range(124,128):
+            self.assertEqual(self.send(frame(bytes([0x93,0,i])+bytes(1024))), b'\x06')
+        self.assertEqual(self.link.writes,4)
+        self.send(frame(bytes([52,0,0,18])))
+        with self.assertRaises(ValueError):
+            self.send(frame(bytes([0x93,0,128])+bytes(1024)))
 
     def test_sector_sequence(self):
         self.connect()

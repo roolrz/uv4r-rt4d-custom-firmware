@@ -70,6 +70,13 @@ void radio_read_packet(PacketReport *report)
     taskEXIT_CRITICAL();
 }
 
+void radio_read_packet_stats(PacketStats *out)
+{
+    taskENTER_CRITICAL();
+    *out = *packet_stats();
+    taskEXIT_CRITICAL();
+}
+
 static void task_radio(void *argument)
 {
     (void)argument;
