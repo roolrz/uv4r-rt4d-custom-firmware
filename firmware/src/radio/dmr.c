@@ -169,7 +169,13 @@ enum {
     STEP_DONE
 };
 
-enum { DMR_ULTRA_LOW_PA_BIAS = 6, BIAS_REPLY_MS = 100 };
+enum {
+    DMR_ULTRA_LOW_PA_BIAS = 6,
+    BIAS_REPLY_MS = 100,
+    BIAS_WAKE_RETRY_MS = 30,
+    KEY_WAKE_RETRY_MS = 150,
+    UNKEY_TIMEOUT_MS = 1000
+};
 
 static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
 {
@@ -357,6 +363,8 @@ static void key_transmitter(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *prof
     modem->receiving_call = false;
     dmr->started = now;
     dmr->tx_started = now;
+    dmr->wake_seen = false;
+    dmr->wake_retried = false;
     dmr->status.phase = DMR_KEYING;
 }
 
@@ -494,8 +502,22 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         sync_receive(dmr, modem, now);
         if (dmr->status.phase == DMR_TX_BIAS) {
-            if (modem->pending && elapsed < BIAS_REPLY_MS) {
-                break;
+            if (events.woke) {
+                dmr->wake_seen = true;
+            }
+            if (modem->pending) {
+                if (dmr->wake_seen && !dmr->wake_retried && elapsed >= BIAS_WAKE_RETRY_MS) {
+                    if (!set_runtime_bias(modem, profile)) {
+                        fail(dmr, modem, now);
+                        break;
+                    }
+                    dmr->started = now;
+                    dmr->wake_retried = true;
+                    break;
+                }
+                if (elapsed < BIAS_REPLY_MS) {
+                    break;
+                }
             }
             if (modem->pending || modem->reply_status != HF_STATUS_OK) {
                 fail(dmr, modem, now);
@@ -515,6 +537,8 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             } else if (profile->ultra_low) {
                 if (set_runtime_bias(modem, profile)) {
                     dmr->started = now;
+                    dmr->wake_seen = false;
+                    dmr->wake_retried = false;
                     dmr->status.phase = DMR_TX_BIAS;
                 } else {
                     fail(dmr, modem, now);
@@ -541,10 +565,20 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     case DMR_KEYING:
+        if (events.woke) {
+            dmr->wake_seen = true;
+        }
         if (!ptt || !enabled || !tx_allowed || events.abort_tx || elapsed >= 1000u) {
             unkey(dmr, modem, profile, now);
         } else if (events.tx_started) {
             dmr->status.phase = DMR_TX;
+        } else if (dmr->wake_seen && !dmr->wake_retried && elapsed >= KEY_WAKE_RETRY_MS) {
+            if (!ptt_command(modem, profile, true)) {
+                fail(dmr, modem, now);
+            } else {
+                dmr->started = now;
+                dmr->wake_retried = true;
+            }
         }
         break;
     case DMR_TX:
@@ -555,7 +589,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     case DMR_UNKEYING:
-        if (elapsed >= 200u) {
+        if (elapsed >= UNKEY_TIMEOUT_MS) {
             ++modem->stats.timeouts;
             fail(dmr, modem, now);
         }

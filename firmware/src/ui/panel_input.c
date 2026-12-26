@@ -63,9 +63,9 @@ PanelActions panel_actions(PanelKeys *keys, const PanelInput *input, bool home, 
     if (held != keys->repeat_key) {
         keys->repeat_key = held;
         keys->repeat_at = input->at;
-    } else if (held && !(held & (held - 1u)) && input->at - keys->repeat_at >= pdMS_TO_TICKS(420)) {
+    } else if (held && !(held & (held - 1u)) && input->at - keys->repeat_at >= pdMS_TO_TICKS(350)) {
         actions.pressed |= held;
-        keys->repeat_at = input->at - pdMS_TO_TICKS(260);
+        keys->repeat_at = input->at - pdMS_TO_TICKS(250);
         actions.repeated = true;
     }
     return actions;

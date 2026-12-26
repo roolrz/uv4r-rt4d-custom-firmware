@@ -123,6 +123,18 @@ int main(void)
     receive_at(&modem, 0x59, 0, (uint8_t[]){1}, 1, false, 4256);
     assert(modem.call.state == 0x6f && !modem.channel_busy);
 
+    uint8_t sleep_frame[HF6853_FRAME_OVERHEAD];
+    assert(hf6853_make_frame(sleep_frame, sizeof sleep_frame, HF_CMD_STOP_RX, HF_DIR_SLEEP, 0, NULL, 0) == sizeof sleep_frame);
+    for (size_t i = 0; i < sizeof sleep_frame; ++i) {
+        hf6853_receive(&modem, sleep_frame[i], 4260);
+    }
+    assert(modem.asleep && !modem.events.woke);
+    assert(hf6853_make_frame(sleep_frame, sizeof sleep_frame, HF_CMD_STOP_RX, HF_DIR_WAKE, 0, NULL, 0) == sizeof sleep_frame);
+    for (size_t i = 0; i < sizeof sleep_frame; ++i) {
+        hf6853_receive(&modem, sleep_frame[i], 4262);
+    }
+    assert(!modem.asleep && modem.events.woke);
+
     sent = 0;
     break_write = true;
     hf6853_start(&modem, (Hf6853Io){power, write_frame}, 0);

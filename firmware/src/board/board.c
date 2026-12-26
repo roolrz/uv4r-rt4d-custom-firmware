@@ -471,21 +471,33 @@ void board_lcd_reset(bool asserted)
     pin_write(lcd_reset, !asserted);
 }
 
+static void lcd_delay(void)
+{
+    /* ~200 ns half-period (~2.5 MHz SCLK), well within ST7565/UC1701 limits. */
+    uint32_t start = DWT->CYCCNT;
+    uint32_t cycles = system_core_clock / 5000000u;
+    if (!cycles) {
+        cycles = 1u;
+    }
+    while ((uint32_t)(DWT->CYCCNT - start) < cycles) {
+    }
+}
+
 void board_lcd_write(bool data, const uint8_t *bytes, size_t size)
 {
     pin_write(lcd_dc, data);
     for (size_t i = 0; i < size; ++i) {
         pin_write(lcd_select, false);
-        board_delay_us(1);
+        lcd_delay();
         for (uint8_t bit = 0x80; bit; bit >>= 1) {
             pin_write(lcd_clock, false);
             pin_write(lcd_data, bytes[i] & bit);
-            board_delay_us(1);
+            lcd_delay();
             pin_write(lcd_clock, true);
-            board_delay_us(1);
+            lcd_delay();
         }
         pin_write(lcd_select, true);
-        board_delay_us(1);
+        lcd_delay();
     }
 }
 

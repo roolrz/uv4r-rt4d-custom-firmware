@@ -68,6 +68,8 @@ typedef struct {
     bool ptt_latched;
     bool config_retried;
     bool fm_released;
+    bool wake_seen;
+    bool wake_retried;
 } DmrRadio;
 
 typedef enum { DMR_PROFILE_READY, DMR_PROFILE_UNSUPPORTED, DMR_PROFILE_READ_ERROR } DmrProfileResult;

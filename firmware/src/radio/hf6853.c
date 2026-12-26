@@ -184,6 +184,14 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
     if (modem->phase != HF6853_LISTEN) {
         return;
     }
+    if (command == HF_CMD_STOP_RX && length == 0 && status == HF_STATUS_OK) {
+        if (frame[HF_DIRECTION] == HF_DIR_SLEEP) {
+            modem->asleep = true;
+        } else if (frame[HF_DIRECTION] == HF_DIR_WAKE) {
+            modem->asleep = false;
+            modem->events.woke = true;
+        }
+    }
 
     /* FM100B 0x3557c uses the empty ACK builder for slot configuration.
      * Its ten-byte slot report can arrive while that ACK is outstanding. */
@@ -257,6 +265,7 @@ void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
     modem->channel_busy = false;
     modem->receiving_call = false;
     modem->quality_valid = false;
+    modem->asleep = false;
     modem->rx_slot = 0;
     modem->stats.startup_sent = false;
     modem->call = (Hf6853Call){0};

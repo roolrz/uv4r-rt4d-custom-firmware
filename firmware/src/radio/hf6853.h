@@ -45,6 +45,7 @@ typedef struct {
     bool abort_tx;
     bool repeater_failed;
     bool uart_loss;
+    bool woke;
 } Hf6853Events;
 
 typedef struct {
@@ -64,6 +65,7 @@ typedef struct {
     bool channel_busy;
     bool receiving_call;
     bool quality_valid;
+    bool asleep;
     uint8_t quality;
     uint8_t rx_slot;
     Hf6853Call call;

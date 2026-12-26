@@ -16,6 +16,8 @@ enum {
 
 #define HF_DIRECTION_HOST          1u
 #define HF_DIRECTION_MODULE        0u
+#define HF_DIR_SLEEP               0x3eu
+#define HF_DIR_WAKE                0x3fu
 #define HF_REQUEST                 0x01u
 #define HF_PTT_RELEASE             0xffu
 #define HF_STATUS_OK               0x00u

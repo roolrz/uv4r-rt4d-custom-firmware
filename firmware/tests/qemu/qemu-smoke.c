@@ -45,15 +45,21 @@ static bool mock_write(const uint8_t *bytes, size_t size)
     return true;
 }
 
-static void modem_event(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_t *payload, size_t length)
+static void modem_raw_event(Hf6853 *modem, uint8_t command, uint8_t direction, uint8_t status,
+                            const uint8_t *payload, size_t length)
 {
     uint8_t bytes[32];
-    uint8_t direction = command == HF6853_RUNTIME_PA_BIAS ? 0 : 1;
     size_t size = hf6853_make_frame(bytes, sizeof bytes, command, direction, status, payload, length);
     configASSERT(size != 0);
     for (unsigned i = 0; i < size; ++i) {
         hf6853_receive(modem, bytes[i], xTaskGetTickCount());
     }
+}
+
+static void modem_event(Hf6853 *modem, uint8_t command, uint8_t status, const uint8_t *payload, size_t length)
+{
+    uint8_t direction = command == HF6853_RUNTIME_PA_BIAS ? 0 : 1;
+    modem_raw_event(modem, command, direction, status, payload, length);
 }
 
 bool board_ptt_pressed(void)
@@ -425,11 +431,13 @@ static void verify_dmr(void)
     dmr.status.phase = DMR_UNKEYING;
     dmr.started = now;
     modem_power = true;
-    dmr_tick(&dmr, &modem, &profile, now + 200, DMR_SELECTED, false, true);
+    dmr_tick(&dmr, &modem, &profile, now + 999, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_UNKEYING && modem.phase == HF6853_LISTEN && modem_power);
+    dmr_tick(&dmr, &modem, &profile, now + 1000, DMR_SELECTED, false, true);
     configASSERT(dmr.status.phase == DMR_ERROR && modem.phase == HF6853_POWER_OFF && !modem_power);
 
     dmr = (DmrRadio){0};
-    now += 300;
+    now += 1100;
     dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, false, true);
     dmr_tick(&dmr, &modem, &profile, now + 8999, DMR_SELECTED, false, true);
     configASSERT(dmr.status.phase == DMR_STARTING);
@@ -535,6 +543,36 @@ static void verify_dmr_runtime_bias(void)
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
     dmr_tick(&dmr, &modem, &profile, now + 100, DMR_SELECTED, true, true);
     configASSERT(dmr.status.phase == DMR_ERROR && sent_frame[1] == bias_command && modem.phase == HF6853_POWER_OFF);
+
+    /* Waking from HF6853 15 s idle sleep emits 3E/3F and can drop the first B8 or 06 frame. */
+    modem.phase = HF6853_LISTEN;
+    dmr = (DmrRadio){.status.phase = DMR_LISTENING};
+    modem_raw_event(&modem, HF_CMD_STOP_RX, HF_DIR_SLEEP, 0, NULL, 0);
+    configASSERT(modem.asleep);
+    now += 200;
+    dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX_BIAS && sent_frame[1] == bias_command);
+    sent_frame[1] = 0;
+    modem_raw_event(&modem, HF_CMD_STOP_RX, HF_DIR_WAKE, 0, NULL, 0);
+    configASSERT(!modem.asleep && modem.events.woke);
+    dmr_tick(&dmr, &modem, &profile, now + 2, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX_BIAS && sent_frame[1] == 0);
+    dmr_tick(&dmr, &modem, &profile, now + 30, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX_BIAS && sent_frame[1] == bias_command && dmr.wake_retried);
+    modem_event(&modem, bias_command, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, now + 45, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING && sent_frame[1] == 0x06);
+
+    /* Same single wake-retry safeguard for normal-power DMR_KEYING if 06 is swallowed on wake. */
+    sent_frame[1] = 0;
+    modem_raw_event(&modem, HF_CMD_STOP_RX, HF_DIR_WAKE, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, now + 47, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING && sent_frame[1] == 0);
+    dmr_tick(&dmr, &modem, &profile, now + 195, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING && sent_frame[1] == 0x06 && dmr.wake_retried);
+    modem_event(&modem, 6, 0x61, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, now + 265, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_TX);
     ptt = false;
 }
 
