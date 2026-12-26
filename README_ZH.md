@@ -39,7 +39,7 @@
 - `docs/flash-layout.md` 与 `LICENSE`。
 
 操作流程：
-1. 在桌面 Chrome / Edge 打开 `web-cps/index.html`（若需本机 Python 串口代理，运行 `python3 web-cps/local.py`，macOS 可直接双击 `web-cps/reconnect.command`）。
+1. 在桌面 Chrome / Edge 打开 `web-cps/index.html`；**macOS + PL2303 编程线用户请直接双击 `web-cps/reconnect.command` 或运行 `python3 web-cps/local.py`**（Chrome Web Serial 在 macOS 上调用 `IOSSIOSPEED` 会导致内置 PL2303 驱动波特率错乱假死，`local.py` 使用标准 POSIX `termios` 且自动恢复 PL2303）。
 2. 切换到**「固件与备份」**页，仔细阅读免责声明与备份内容说明。
 3. 按三步向导操作：
    - **步骤 1（刷写 Dumper）**：关机 → 按住 PTT 开机 → 绿灯亮起后松开 PTT → 点击刷写配套 Dumper。

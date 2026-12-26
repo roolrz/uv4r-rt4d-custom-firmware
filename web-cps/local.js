@@ -44,7 +44,7 @@ class LocalPttFlasher {
   }
   async flash(payload, report) {
     check(payload.length===PTT_APP_SIZE,t('PTT 镜像必须为 246 KiB','PTT image must be exactly 246 KiB'));
-    report(t('PTT 握手（本机串口）','PTT handshake (local serial)'),1,3);
+    report(t('PTT 握手（本机串口，异常时自动重连 PL2303）','PTT handshake (local serial, auto-recovers PL2303)'),1,3);
     await this.post('ptt-open');
     try {
       report(t('正在擦除应用区 0x08002800–0x0803FFFF（最多约 45 秒）','Erasing application Flash 0x08002800–0x0803FFFF (up to 45 s)'),0,PTT_BLOCK_COUNT);

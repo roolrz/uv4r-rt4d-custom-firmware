@@ -298,14 +298,20 @@ class RawWebSerial {
     this.pending = null;
   }
   async open() {
+    this.buf = new Uint8Array(0);
+    this.pending = null;
     await this.port.open({baudRate: 115200, bufferSize: 8192});
     this.reader = this.port.readable.getReader();
     this.writer = this.port.writable.getWriter();
   }
   async close() {
+    this.buf = new Uint8Array(0);
+    this.pending = null;
     await this.reader?.cancel().catch(() => {});
     this.reader?.releaseLock();
     this.writer?.releaseLock();
+    this.reader = null;
+    this.writer = null;
     await this.port.close().catch(() => {});
   }
   async readChunk(timeoutMs) {
@@ -368,11 +374,35 @@ class RawWebSerial {
   }
 }
 
+function isPl2303Port(port) {
+  try {
+    const info = port?.getInfo?.();
+    return info?.usbVendorId === 0x067b && info?.usbProductId === 0x2303;
+  } catch { return false; }
+}
+
+function isMacOs() {
+  return /mac/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
+}
+
+function pl2303WebSerialHint(port) {
+  if (!isPl2303Port(port)) return '';
+  if (isMacOs()) {
+    return t(
+      '（检测到 macOS + PL2303 串口芯片：Chrome Web Serial 在 macOS 上通过 IOSSIOSPEED 设置波特率，会直接导致 macOS 内置 PL2303 驱动波特率错乱并假死，无法通过浏览器直连。请直接改用发布包内的本机串口代理：双击 web-cps/reconnect.command 或终端运行 python3 web-cps/local.py，使用标准 POSIX termios 且自动恢复 PL2303）',
+      ' (macOS + PL2303 detected: Chrome Web Serial uses IOSSIOSPEED on macOS, which corrupts baud rate and wedges macOS\'s built-in PL2303 driver. Direct browser Web Serial will not work with this adapter on macOS — use the bundled local serial bridge instead: double-click web-cps/reconnect.command or run "python3 web-cps/local.py")'
+    );
+  }
+  return t(
+    '（检测到 PL2303 串口：若持续无响应，请拔插 USB 编程线重试，或改用本机串口代理 python3 web-cps/local.py）',
+    ' (PL2303 detected: if it stays unresponsive, replug the USB cable or run python3 web-cps/local.py)'
+  );
+}
+
 class PttFlasher {
   constructor(port) { this.io = new RawWebSerial(port); }
-  async flash(payload, report) {
-    check(payload.length === PTT_APP_SIZE, t('PTT 镜像必须为 246 KiB', 'PTT image must be exactly 246 KiB'));
-    await this.io.open();
+  async handshakeOnce(report) {
+    let sawAck = false;
     try {
       await delay(50);
       const idle = await this.io.drain(80);
@@ -389,7 +419,7 @@ class PttFlasher {
           'Active serial traffic before handshake. Ensure radio is in PTT upgrade mode (hold PTT at power-on, release when green LED lights).'
         ));
       }
-      let acks = 0, restarts = 0, sawAck = false;
+      let acks = 0, restarts = 0;
       while (acks < 3) {
         report(t('PTT 握手', 'PTT handshake'), acks + 1, 3);
         this.io.buf = new Uint8Array(0);
@@ -412,6 +442,35 @@ class PttFlasher {
           ));
         }
       }
+    } catch (err) {
+      err.retryableBeforeAck = !sawAck;
+      throw err;
+    }
+  }
+  async flash(payload, report) {
+    check(payload.length === PTT_APP_SIZE, t('PTT 镜像必须为 246 KiB', 'PTT image must be exactly 246 KiB'));
+    let opened = false;
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await this.io.open();
+        opened = true;
+        try {
+          await this.handshakeOnce(report);
+          break;
+        } catch (err) {
+          if (attempt === 0 && err.retryableBeforeAck) {
+            await this.io.close();
+            opened = false;
+            report(t('PTT 握手无响应，重新打开串口重试一次…', 'No PTT handshake reply; reopening port once…'), 1, 3);
+            await delay(300);
+            continue;
+          }
+          if (err.retryableBeforeAck) {
+            throw Error(err.message + pl2303WebSerialHint(this.io.port));
+          }
+          throw err;
+        }
+      }
       report(t('正在擦除应用区 0x08002800–0x0803FFFF（最多约 45 秒）', 'Erasing application Flash 0x08002800–0x0803FFFF (up to 45 s)'), 0, PTT_BLOCK_COUNT);
       await this.io.write(PTT_ERASE_APP);
       const eraseReply = (await this.io.readExact(1, 45000, t('擦除应用区', 'Application erase')))[0];
@@ -426,7 +485,7 @@ class PttFlasher {
         report(t('写入应用块', 'Writing block'), i + 1, PTT_BLOCK_COUNT);
       }
     } finally {
-      await this.io.close();
+      if (opened) await this.io.close();
     }
   }
 }
@@ -503,7 +562,10 @@ class DumperClient {
         const body = await this.io.readExact(length + 4, 2500, t('读取 Dumper 数据块', 'Read Dumper payload'));
         return parseDumperReply(header, body, region, offset, size);
       } catch (err) {
-        if (attempt === 2) throw Error(t('区域 ' + region + ' 偏移 0x' + offset.toString(16) + '：', 'Region ' + region + ' at 0x' + offset.toString(16) + ': ') + err.message);
+        if (attempt === 2) {
+          const hint = region === 0 ? pl2303WebSerialHint(this.io.port) : '';
+          throw Error(t('区域 ' + region + ' 偏移 0x' + offset.toString(16) + '：', 'Region ' + region + ' at 0x' + offset.toString(16) + ': ') + err.message + hint);
+        }
         await delay(150);
       }
     }
@@ -598,7 +660,10 @@ async function acquireMaintenanceClient(kind) {
   check(!radio?.ready, t('请先点击右上角「断开」退出常规写频连接，再进入刷写或 Dumper 模式。', 'Click Disconnect at top-right before starting PTT flash or Dumper mode.'));
   if (localPort) {
     const path = $('#adapter').value;
-    check(path, t('请先在右上角选择串口', 'Select a serial port at top-right first'));
+    if (!path) {
+      $('#maintPort')?.focus();
+      throw Error(t('请先选择电台串口（上方下拉框或右上角串口列表）', 'Select your radio serial port first (dropdown above or top-right)'));
+    }
     return kind === 'ptt' ? new LocalPttFlasher(path) : new LocalDumperClient(path);
   }
   check(navigator.serial, t('此环境无法使用 Web Serial，请用桌面 Chrome 或 Edge，或运行 python3 web-cps/local.py。', 'Web Serial is unavailable here. Use desktop Chrome/Edge or run python3 web-cps/local.py.'));
@@ -677,9 +742,16 @@ function renderMaintenance() {
   const activeFirmware = maintState.customFirmware || (hasBundle ? bundle.firmware : null);
   const portBlocked = localPort && !$('#adapter').value;
   const cpsOnline = !!radio?.ready;
-  const canFlash = maintState.acked && !maintState.running && !cpsOnline && !portBlocked;
-  const canDump = !maintState.running && !cpsOnline && !portBlocked;
+  const canFlash = maintState.acked && !maintState.running && !cpsOnline;
+  const canDump = !maintState.running && !cpsOnline;
   const en = LANG === 'en';
+  const localPortBar = localPort ? `
+        <div class="${portBlocked ? 'maint-alert' : 'artifact-meta'} maint-port-bar">
+          <strong>${en ? 'Local serial port:' : '本机串口：'}</strong>
+          <select id="maintPort" ${maintState.running || cpsOnline ? 'disabled' : ''}></select>
+          <button id="maintRefreshPorts" type="button" ${maintState.running || cpsOnline ? 'disabled' : ''}>${en ? 'Refresh Ports' : '刷新串口'}</button>
+          ${portBlocked ? `<span>${en ? 'Select your radio serial port before running Steps 1–3.' : '请先选择电台串口后再执行步骤 1–3。'}</span>` : ''}
+        </div>` : '';
 
   root.innerHTML = en ? `
     <div class="tools">
@@ -706,6 +778,8 @@ function renderMaintenance() {
         </div>
         <label class="ack-check"><input type="checkbox" id="maintAck" ${maintState.acked ? 'checked' : ''} ${maintState.running ? 'disabled' : ''}>
           <span>I have read the disclaimer, protection boundaries, and backup contents, and accept the risks of flashing (required to unlock flash buttons)</span></label>
+        ${localPortBar}
+        ${!localPort ? '<p class="maint-alert"><strong>macOS + PL2303 users:</strong> Chrome Web Serial on macOS is incompatible with macOS\'s built-in PL2303 driver (<code>IOSSIOSPEED</code> corrupts baud rate and wedges the adapter). Do not open <code>index.html</code> directly — double-click <code>web-cps/reconnect.command</code> or run <code>python3 web-cps/local.py</code> instead (CH340/CP2102/FT232 or Windows/Linux work with Web Serial directly).</p>' : ''}
         ${cpsOnline ? '<p class="maint-alert">Normal CPS session is still connected. Click Disconnect at top-right before flashing or running Dumper.</p>' : ''}
         ${bundle && bundle.error ? '<p class="maint-alert">Bundled release verification failed: ' + bundle.error + '</p>' : ''}
       </div>
@@ -808,6 +882,8 @@ function renderMaintenance() {
         </div>
         <label class="ack-check"><input type="checkbox" id="maintAck" ${maintState.acked ? 'checked' : ''} ${maintState.running ? 'disabled' : ''}>
           <span>我已阅读上述免责声明、保护区说明与备份内容，了解刷机风险（勾选后解锁刷写操作）</span></label>
+        ${localPortBar}
+        ${!localPort ? '<p class="maint-alert"><strong>macOS + PL2303 用户必看：</strong>Chrome Web Serial 在 macOS 上通过 <code>IOSSIOSPEED</code> 设置波特率，与 macOS 内置 PL2303 驱动不兼容（会直接导致波特率错乱并假死）。请勿直接浏览器打开 <code>index.html</code>，直接双击 <code>web-cps/reconnect.command</code> 或运行 <code>python3 web-cps/local.py</code> 使用本机串口代理（更换 CH340/CP2102/FT232 或在 Windows/Linux 下可直接浏览器直连）。</p>' : ''}
         ${cpsOnline ? '<p class="maint-alert">当前仍处于常规写频连接状态，请先点击右上角「断开」，再执行刷写或 Dumper 备份。</p>' : ''}
         ${bundle && bundle.error ? '<p class="maint-alert">内置发布包校验失败：' + bundle.error + '</p>' : ''}
       </div>
@@ -888,6 +964,17 @@ function renderMaintenance() {
     </div>`;
 
   $('#maintAck').onchange = e => { maintState.acked = e.target.checked; renderMaintenance(); };
+  if (localPort) {
+    const adapter = $('#adapter');
+    const mp = $('#maintPort');
+    if (mp && adapter) {
+      mp.replaceChildren(...[...adapter.options].map(o => new Option(o.text, o.value, false, o.value === adapter.value)));
+      mp.value = adapter.value;
+      mp.onchange = () => { adapter.value = mp.value; status(); renderMaintenance(); };
+    }
+    const mr = $('#maintRefreshPorts');
+    if (mr) mr.onclick = () => { if (typeof refreshPorts === 'function') refreshPorts(); };
+  }
   $('#maintCancel').onclick = () => { maintState.cancelFlag = true; notice(t('正在停止当前读取…', 'Cancelling current backup read…')); };
   for (const cb of root.querySelectorAll('input[data-region]')) {
     cb.onchange = () => {

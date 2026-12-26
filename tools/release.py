@@ -148,8 +148,9 @@ def main() -> None:
         )
         (cps_dst / "index.html").write_text(html, encoding="utf-8")
 
-    # Minimal Python helpers required by web-cps/local.py so the release archive is standalone
+    # Minimal Python helpers required by web-cps/local.py (plus console.py for hf trace diagnostics)
     for rel in (
+        "firmware/tools/console.py",
         "firmware/tools/cps_check.py",
         "firmware/tools/flash.py",
         "firmware/tools/pl2303_macos.c",
@@ -160,8 +161,11 @@ def main() -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
 
-    # 3. Copy documentation & MITNC-1.0 license
-    for rel in ("LICENSE", "README.md", "README_ZH.md", "docs/flash-layout.md"):
+    # 3. Copy documentation, UI preview images & MITNC-1.0 license
+    for rel in (
+        "LICENSE", "README.md", "README_ZH.md", "docs/flash-layout.md",
+        "docs/images/ui-preview-en.png", "docs/images/ui-preview-zh.png",
+    ):
         dst = stage / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)

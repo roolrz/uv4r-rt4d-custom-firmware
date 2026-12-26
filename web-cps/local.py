@@ -192,7 +192,22 @@ class Cable:
                     raise ValueError('不支持的 Dumper 请求')
                 if zlib.crc32(payload[:12]) != DUMPER_WORD.unpack_from(payload, 12)[0]:
                     raise ValueError('Dumper 请求 CRC-32 错误')
-                return self.link.request(region, offset, size)
+                try:
+                    return self.link.request(region, offset, size)
+                except (TimeoutError, OSError, ValueError):
+                    if region != 0 or not mac_serial_paths(self.port):
+                        raise
+                    stream, self.stream = self.stream, None
+                    self.link = None
+                    if stream:
+                        stream.__exit__(None, None, None)
+                    print('Dumper 握手超时，重连编程线一次', flush=True)
+                    reconnect_pl2303(self.port, print)
+                    time.sleep(.5)
+                    stream = open_serial(self.port)
+                    link = stream.__enter__()
+                    self.stream, self.link = stream, link
+                    return self.link.request(region, offset, size)
             raise ValueError('不支持的 Dumper 操作')
         except Exception:
             self.close()
@@ -323,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
         min_size = 4 if action == 'frame' else 0
         if not size.isdigit() or not min_size <= int(size) <= max_size:
             return self.send_error(400)
-        self.connection.settimeout(50 if action in ('ptt-open', 'ptt-erase') else 10)
+        self.connection.settimeout(50 if action in ('ptt-open', 'ptt-erase') else 30 if action == 'dumper-req' else 10)
         data = self.rfile.read(int(size))
         if len(data) != int(size):
             return self.send_error(400)

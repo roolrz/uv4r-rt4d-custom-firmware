@@ -39,7 +39,7 @@ Each GitHub Release provides a version-matched archive (`dmuv4r-<version>.zip`) 
 - `docs/flash-layout.md` & `LICENSE`.
 
 Quick start:
-1. Open `web-cps/index.html` in desktop Chrome/Edge (or run `python3 web-cps/local.py` / double-click `web-cps/reconnect.command` on macOS for the local Python serial bridge).
+1. Open `web-cps/index.html` in desktop Chrome/Edge — **or on macOS with a PL2303 cable, double-click `web-cps/reconnect.command` / run `python3 web-cps/local.py`** (required because Chrome Web Serial's `IOSSIOSPEED` ioctl wedges macOS's built-in PL2303 driver; `local.py` uses standard POSIX `termios` and auto-recovers PL2303).
 2. Switch to the **固件与备份 (Firmware & Backup)** tab and read the disclaimer.
 3. Follow the guided 3-step workflow:
    - **Step 1 (Flash Dumper)**: Power off → hold PTT and power on → release PTT when green LED lights → flash the bundled Dumper.
