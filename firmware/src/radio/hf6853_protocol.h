@@ -58,7 +58,8 @@ enum {
 #define HF_CALL_RESET                      0x6du
 #define HF_CALL_TX_END_ALT                 0x6eu
 #define HF_CALL_RX_END                     0x6fu
-#define HF_CALL_STATE_75                   0x75u
+/* Stock 0x0801E07E / FM100B 0x132e: repeater CSBK activation in progress. */
+#define HF_CALL_REPEATER_WAKING            0x75u
 
 /* Channel request. Reserved bytes are sent as zero. */
 #define HF_CHANNEL_SIZE            20u

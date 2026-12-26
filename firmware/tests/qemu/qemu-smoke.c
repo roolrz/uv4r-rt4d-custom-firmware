@@ -408,6 +408,13 @@ static void verify_dmr(void)
     configASSERT(!dmr_audio && dmr.status.phase == DMR_KEYING);
     configASSERT(!dmr.status.quality_valid && !dmr.status.rx_slot);
     configASSERT(sent_size == sizeof key && memcmp(sent_frame, key, sent_size) == 0);
+    /* Split-frequency repeater/hotspot reports 0x75 while CSBK Downlink Activate runs. */
+    modem_event(&modem, 6, HF_CALL_REPEATER_WAKING, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, now + 4, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING);
+    dmr_tick(&dmr, &modem, &profile, now + 1500, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING);
+    now += 1500;
     modem_event(&modem, 6, 0x61, NULL, 0);
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
     configASSERT(dmr.status.phase == DMR_TX);
@@ -490,6 +497,35 @@ static void verify_dmr_bursts(void)
     configASSERT(modem.phase == HF6853_POWER_OFF && !dmr_audio);
     dmr_tick(&dmr, &modem, &profile, 39, DMR_SELECTED, true, true);
     configASSERT(dmr.status.phase == DMR_STARTING && sent_frame[1] == 0x62);
+
+    /* Repeater wake-up failure (0x6C) during keying reloads the channel without
+     * power-cycling HF6853 and holds repeater_failed until PTT is released. */
+    modem = (Hf6853){.io = {mock_power, mock_write}, .phase = HF6853_LISTEN, .stats.startup_sent = true};
+    dmr = (DmrRadio){.status.phase = DMR_KEYING};
+    ptt = true;
+    modem_event(&modem, 6, HF_CALL_REPEATER_WAKING, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 50, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_KEYING && !dmr.status.repeater_failed);
+    modem_event(&modem, 6, HF_CALL_REPEATER_FAILED, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, 51, DMR_SELECTED, true, true);
+    configASSERT(modem.phase == HF6853_LISTEN && dmr.status.phase == DMR_RETUNING &&
+                 dmr.status.repeater_failed && dmr.ptt_latched);
+    dmr_tick(&dmr, &modem, &profile, 52, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_CONFIGURING && dmr.status.repeater_failed && sent_frame[1] == 0x3e);
+    uint32_t reload_now = 52;
+    for (unsigned step = 0; step < 13; ++step) {
+        if (modem.pending && sent_frame[1] != 0x3e) {
+            modem_event(&modem, sent_frame[1], 0, NULL, 0);
+        }
+        reload_now += 20;
+        dmr_tick(&dmr, &modem, &profile, reload_now, DMR_SELECTED, true, true);
+    }
+    configASSERT(dmr.status.phase == DMR_LISTENING && dmr.status.repeater_failed && dmr.ptt_latched);
+    dmr_tick(&dmr, &modem, &profile, reload_now + 10, DMR_SELECTED, true, true);
+    configASSERT(dmr.status.phase == DMR_LISTENING && dmr.status.repeater_failed);
+    ptt = false;
+    dmr_tick(&dmr, &modem, &profile, reload_now + 20, DMR_SELECTED, false, true);
+    configASSERT(dmr.status.phase == DMR_LISTENING && !dmr.status.repeater_failed && !dmr.ptt_latched);
 }
 
 static void verify_dmr_runtime_bias(void)

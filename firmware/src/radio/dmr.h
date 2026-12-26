@@ -57,6 +57,7 @@ typedef struct {
     bool quality_valid;
     bool busy;
     bool ptt_blocked;
+    bool repeater_failed;
 } DmrStatus;
 
 typedef struct {

@@ -35,8 +35,8 @@ static void draw_icon(unsigned x, unsigned y, HomeIcon icon)
 
 typedef enum {
     HOME_STANDBY, HOME_RECEIVE, HOME_TRANSMIT, HOME_BUSY, HOME_TUNING, HOME_DMR_START,
-    HOME_KEYING, HOME_SWITCHING, HOME_DMR_ERROR, HOME_RF_ERROR, HOME_TX_BLOCKED,
-    HOME_RX_ONLY, HOME_MONITOR, HOME_SQL_OPEN, HOME_TONE_MUTED
+    HOME_KEYING, HOME_REPEATER_FAILED, HOME_SWITCHING, HOME_DMR_ERROR, HOME_RF_ERROR,
+    HOME_TX_BLOCKED, HOME_RX_ONLY, HOME_MONITOR, HOME_SQL_OPEN, HOME_TONE_MUTED
 } HomeStatus;
 
 static void draw_status(HomeStatus status)
@@ -45,21 +45,22 @@ static void draw_status(HomeStatus status)
         HomeIcon icon;
         UiStr text;
     } labels[] = {
-        [HOME_STANDBY]    = {ICON_NONE,    STR_STATUS_STANDBY},
-        [HOME_RECEIVE]    = {ICON_RX,      STR_STATUS_RX},
-        [HOME_TRANSMIT]   = {ICON_TX,      STR_STATUS_TX},
-        [HOME_BUSY]       = {ICON_BUSY,    STR_STATUS_BUSY},
-        [HOME_TUNING]     = {ICON_WAIT,    STR_STATUS_TUNING},
-        [HOME_DMR_START]  = {ICON_WAIT,    STR_STATUS_STARTING_DMR},
-        [HOME_KEYING]     = {ICON_WAIT,    STR_STATUS_KEYING},
-        [HOME_SWITCHING]  = {ICON_WAIT,    STR_STATUS_SWITCHING},
-        [HOME_DMR_ERROR]  = {ICON_WARNING, STR_STATUS_RETRY_DMR},
-        [HOME_RF_ERROR]   = {ICON_WARNING, STR_STATUS_RF_ERROR},
-        [HOME_TX_BLOCKED] = {ICON_BLOCKED, STR_STATUS_TX_BLOCKED},
-        [HOME_RX_ONLY]    = {ICON_BLOCKED, STR_STATUS_RX_ONLY},
-        [HOME_MONITOR]    = {ICON_SPEAKER, STR_STATUS_MONITOR},
-        [HOME_SQL_OPEN]   = {ICON_SPEAKER, STR_STATUS_OPEN_SQUELCH},
-        [HOME_TONE_MUTED] = {ICON_NONE,    STR_STATUS_TONE_MUTED}
+        [HOME_STANDBY]         = {ICON_NONE,    STR_STATUS_STANDBY},
+        [HOME_RECEIVE]         = {ICON_RX,      STR_STATUS_RX},
+        [HOME_TRANSMIT]        = {ICON_TX,      STR_STATUS_TX},
+        [HOME_BUSY]            = {ICON_BUSY,    STR_STATUS_BUSY},
+        [HOME_TUNING]          = {ICON_WAIT,    STR_STATUS_TUNING},
+        [HOME_DMR_START]       = {ICON_WAIT,    STR_STATUS_STARTING_DMR},
+        [HOME_KEYING]          = {ICON_WAIT,    STR_STATUS_KEYING},
+        [HOME_REPEATER_FAILED] = {ICON_WARNING, STR_STATUS_REPEATER_FAILED},
+        [HOME_SWITCHING]       = {ICON_WAIT,    STR_STATUS_SWITCHING},
+        [HOME_DMR_ERROR]       = {ICON_WARNING, STR_STATUS_RETRY_DMR},
+        [HOME_RF_ERROR]        = {ICON_WARNING, STR_STATUS_RF_ERROR},
+        [HOME_TX_BLOCKED]      = {ICON_BLOCKED, STR_STATUS_TX_BLOCKED},
+        [HOME_RX_ONLY]         = {ICON_BLOCKED, STR_STATUS_RX_ONLY},
+        [HOME_MONITOR]         = {ICON_SPEAKER, STR_STATUS_MONITOR},
+        [HOME_SQL_OPEN]        = {ICON_SPEAKER, STR_STATUS_OPEN_SQUELCH},
+        [HOME_TONE_MUTED]      = {ICON_NONE,    STR_STATUS_TONE_MUTED}
     };
     if (labels[status].icon != ICON_NONE) {
         draw_icon(STATUS_ICON_X, 53, labels[status].icon);
@@ -71,6 +72,9 @@ static void draw_status(HomeStatus status)
 
 static HomeStatus dmr_home_status(const DmrProfile *profile, const DmrStatus *dmr)
 {
+    if (dmr->repeater_failed) {
+        return HOME_REPEATER_FAILED;
+    }
     if (dmr->ptt_blocked) {
         return HOME_TX_BLOCKED;
     }
@@ -307,14 +311,17 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
     Line line = {0};
     if (digital) {
         bool incoming = status == HOME_RECEIVE;
+        bool failed = status == HOME_REPEATER_FAILED;
         char id[DMR_ID_TEXT_SIZE];
         dmr_id_text(id, incoming ? state->dmr->call.source : view->memory_dmr.contact_id);
         lcd_frequency(8, 16, id);
 
-        draw_icon(2, 37, incoming ? ICON_RX : status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
+        draw_icon(2, 37, incoming ? ICON_RX : failed ? ICON_WARNING :
+                         status == HOME_TRANSMIT ? ICON_TX : ICON_WAIT);
         line_text(&line, incoming ? TR(STR_CALL_INCOMING) :
+                         failed ? TR(STR_STATUS_REPEATER_FAILED) :
                          status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
-        if (!incoming) {
+        if (!incoming && !failed) {
             line_char(&line, ' ');
             line_text(&line, view->memory_dmr.contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
         }
@@ -383,7 +390,7 @@ void draw_home(const RadioView *view, const HomeViewState *state)
 
     bool active_call = !*state->entry && !state->notice &&
                        (status == HOME_RECEIVE || status == HOME_TRANSMIT ||
-                        (digital && status == HOME_KEYING));
+                        (digital && (status == HOME_KEYING || status == HOME_REPEATER_FAILED)));
     if (active_call) {
         draw_call_screen(view, settings, state, status, digital);
         return;

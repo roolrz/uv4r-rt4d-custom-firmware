@@ -26,6 +26,9 @@ const char *dmr_state(const DmrStatus *status)
         [DMR_LEAVING] = "LEAVING",
         [DMR_ERROR] = "HF6853 ERROR"
     };
+    if (status->repeater_failed) {
+        return "RPT FAILED";
+    }
     if (status->ptt_blocked) {
         return "TX BLOCKED";
     }

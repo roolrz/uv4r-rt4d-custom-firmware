@@ -98,8 +98,8 @@ static void report_call(Hf6853 *modem, uint8_t event)
     case HF_CALL_TX_END_ALT:
         modem->events.tx_finished = true;
         break;
-    case HF_CALL_STATE_75:
-        modem->events.abort_tx = true;
+    case HF_CALL_REPEATER_WAKING:
+        /* Repeater CSBK wake-up is in progress; keep keying until 0x61 or 0x6C. */
         break;
     default:
         return;

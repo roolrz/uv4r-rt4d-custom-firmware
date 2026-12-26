@@ -26,6 +26,7 @@
 [STR_STATUS_SWITCHING]         = "切换中",
 [STR_STATUS_RETRY_DMR]         = "按星键重试",
 [STR_STATUS_RF_ERROR]          = "射频异常",
+[STR_STATUS_REPEATER_FAILED]   = "中继唤醒失败",
 [STR_STATUS_TX_BLOCKED]        = "禁止发射",
 [STR_STATUS_RX_ONLY]           = "仅接收",
 [STR_STATUS_MONITOR]           = "监听",

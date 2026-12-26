@@ -2,9 +2,7 @@
 """Connect to the DM-UV4R application console at 115200 8N1."""
 
 import argparse
-import os
 from pathlib import Path
-import select
 import sys
 from time import monotonic, sleep
 
@@ -17,16 +15,17 @@ PROMPT = b"> "
 BYE = b"OK bye\r\n"
 
 
-def receive(fd, ends, deadline, waiting_for_console=False):
+def receive(reader, ends, deadline, waiting_for_console=False):
     data = bytearray()
     while True:
         remaining = deadline - monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+        if remaining <= 0:
             raise TimeoutError("open Tools > Serial console on the radio" if waiting_for_console else
                                "timed out waiting for a console reply")
-        block = os.read(fd, 512)
+        block = reader.read_available(remaining)
         if not block:
-            raise OSError("serial link closed")
+            raise TimeoutError("open Tools > Serial console on the radio" if waiting_for_console else
+                               "timed out waiting for a console reply")
         data.extend(block)
         if waiting_for_console:
             if BANNER in data:
@@ -46,7 +45,7 @@ def request(reader, command):
         raise ValueError("use one printable ASCII command of up to 99 characters")
     deadline = monotonic() + 5
     reader.send(encoded + b"\r", deadline)
-    return receive(reader.rx, (PROMPT, BYE), deadline)
+    return receive(reader, (PROMPT, BYE), deadline)
 
 
 def execute(reader, command):
@@ -95,10 +94,10 @@ def main():
             reader.flush()
             # Cancel an incomplete command before reconnecting.
             reader.send(bytes([21]), monotonic() + 2)
-            receive(reader.rx, (PROMPT,), monotonic() + 2)
+            receive(reader, (PROMPT,), monotonic() + 2)
         else:
             print("Waiting for Tools > Serial console on the radio", file=sys.stderr, flush=True)
-            receive(reader.rx, (BANNER,), monotonic() + 45, waiting_for_console=True)
+            receive(reader, (BANNER,), monotonic() + 45, waiting_for_console=True)
         if args.command:
             for command in args.command:
                 done, error = execute(reader, command)

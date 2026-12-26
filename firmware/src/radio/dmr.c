@@ -174,6 +174,7 @@ enum {
     BIAS_REPLY_MS = 100,
     BIAS_WAKE_RETRY_MS = 30,
     KEY_WAKE_RETRY_MS = 150,
+    KEY_TIMEOUT_MS = 3000,
     UNKEY_TIMEOUT_MS = 1000
 };
 
@@ -396,11 +397,25 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
     Hf6853Events events = modem->events;
     modem->events = (Hf6853Events){0};
     bool tx_active = dmr->status.phase >= DMR_KEYING && dmr->status.phase <= DMR_UNKEYING;
+    if (!enabled || (!ptt && !board_ptt_pressed())) {
+        dmr->status.repeater_failed = false;
+    }
+    if (events.repeater_failed && dmr->status.phase == DMR_KEYING) {
+        /* Stock 0x0801E04C reloads the channel after a repeater wake-up failure
+         * instead of power-cycling HF6853. Hold the UI prompt until PTT release. */
+        bool held = enabled && (ptt || board_ptt_pressed());
+        deselect(dmr, modem, enabled ? DMR_RESELECT : selection, now);
+        dmr->status.repeater_failed = held;
+        dmr->ptt_latched = held;
+        return;
+    }
     if (events.repeater_failed && (tx_active || dmr->status.phase == DMR_TX_BIAS)) {
         /* During TX or a pending bias change, power down before retrying. */
+        bool held = enabled && (ptt || board_ptt_pressed());
         board_dmr_speaker(false);
         hf6853_recover(modem, now);
-        dmr->status = (DmrStatus){.phase = DMR_IDLE};
+        dmr->status = (DmrStatus){.phase = DMR_IDLE, .repeater_failed = held};
+        dmr->ptt_latched = held;
         return;
     }
     if (enabled && dmr->status.phase == DMR_LISTENING && (events.repeater_failed || events.uart_loss)) {
@@ -462,10 +477,11 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             deselect(dmr, modem, selection, now);
         } else if (!settle && !optional && modem->pending && !dmr->config_retried) {
             /* A lost response can leave the module partly configured. Reboot and replay once. */
+            bool failed = dmr->status.repeater_failed;
             hf6853_recover(modem, now);
             dmr->config_retried = true;
             dmr->started = now;
-            dmr->status = (DmrStatus){.phase = DMR_STARTING};
+            dmr->status = (DmrStatus){.phase = DMR_STARTING, .repeater_failed = failed};
         } else if (!settle && !optional && (modem->pending || modem->reply_status != HF_STATUS_OK)) {
             fail(dmr, modem, now);
         } else if (++dmr->step == (profile->ultra_low && profile->tx_permitted ? STEP_DONE : STEP_BIAS)) {
@@ -568,7 +584,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         if (events.woke) {
             dmr->wake_seen = true;
         }
-        if (!ptt || !enabled || !tx_allowed || events.abort_tx || elapsed >= 1000u) {
+        if (!ptt || !enabled || !tx_allowed || events.abort_tx || elapsed >= KEY_TIMEOUT_MS) {
             unkey(dmr, modem, profile, now);
         } else if (events.tx_started) {
             dmr->status.phase = DMR_TX;

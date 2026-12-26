@@ -10,7 +10,12 @@ from pathlib import Path
 import select
 import struct
 import sys
-import termios
+try:
+    import termios
+    TERMIOS_ERROR = termios.error
+except ImportError:  # Windows
+    termios = None
+    TERMIOS_ERROR = OSError
 import time
 import zlib
 
@@ -160,8 +165,60 @@ def backup(reader, output, resume):
     return 0 if all("error" not in result for result in results.values()) else 1
 
 
+class PySerialReader(Reader):
+    """Windows fallback backed by pyserial when POSIX termios is unavailable."""
+
+    def __init__(self, ser):
+        super().__init__(None, None, ser.reset_input_buffer)
+        self._ser = ser
+
+    def read_available(self, timeout):
+        self._ser.timeout = max(0.0, timeout)
+        data = self._ser.read(4096 if self._ser.in_waiting else 1)
+        if data and self._ser.in_waiting:
+            data += self._ser.read(min(4096 - len(data), self._ser.in_waiting))
+        return bytes(data)
+
+    def read_exact(self, size, deadline):
+        result = bytearray()
+        while len(result) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timeout waiting for dumper")
+            self._ser.timeout = remaining
+            block = self._ser.read(size - len(result))
+            if not block:
+                raise TimeoutError("timeout waiting for dumper")
+            result.extend(block)
+        return bytes(result)
+
+    def send(self, packet, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("timeout sending serial request")
+        self._ser.write_timeout = remaining
+        try:
+            written = self._ser.write(packet)
+            self._ser.flush()
+        except OSError as error:
+            if type(error).__name__ == "SerialTimeoutException":
+                raise TimeoutError("timeout sending serial request") from error
+            raise
+        if written != len(packet):
+            raise TimeoutError("timeout sending serial request")
+
+
 @contextmanager
 def open_serial(port):
+    if termios is None:
+        try:
+            import serial as pyserial
+        except ImportError as exc:
+            raise OSError("Windows serial access requires pyserial (run: pip install pyserial)") from exc
+        with pyserial.Serial(port, 115200, bytesize=8, parity="N", stopbits=1, timeout=0) as ser:
+            ser.reset_input_buffer()
+            yield PySerialReader(ser)
+        return
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         original = termios.tcgetattr(fd)
@@ -314,7 +371,7 @@ def main():
             return 0
         merge(args.raw, args.stock, args.dumper, args.output, args.method)
         return 0
-    except (OSError, ValueError, termios.error) as error:
+    except (OSError, ValueError, TERMIOS_ERROR) as error:
         parser.exit(1, f"{error}\n")
 
 

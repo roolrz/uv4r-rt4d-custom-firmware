@@ -566,8 +566,9 @@ void board_speaker_mute(bool muted)
 
 void board_route_analog(void)
 {
+    /* RT4DDLT01 U504/U505 & stock 0x0801D6FC: PB10=0, PF8=0 routes BK4819 AF OUT to amp. */
     pin_write(digital_route, false);
-    pin_write(digital_audio, true);
+    pin_write(digital_audio, false);
 }
 
 void board_dmr_speaker(bool enabled)

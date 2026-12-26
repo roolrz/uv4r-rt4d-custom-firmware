@@ -669,9 +669,10 @@ static void task_ui(void *argument)
         request.ptt_enabled = screen == HOME && digits == 0 && !view->memory_scan && !view->vfo.scan;
         radio_set_request(&request);
 
+        const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(&dmr) : fm_state(settings, &fm);
         TickType_t refresh = pdMS_TO_TICKS(screen == HOME ? 200 : 500);
         bool live_view = screen == PACKETS || screen == HOME || screen == CHANNELS || screen == INFO || screen == CPS;
-        if (dirty || (live_view && now - last_draw >= refresh)) {
+        if (dirty || (screen == HOME && rf != last_rf) || (live_view && now - last_draw >= refresh)) {
             lcd_begin();
             switch (screen) {
             case HOME:
@@ -717,7 +718,6 @@ static void task_ui(void *argument)
             notice = TR(STR_RESUME_SAVE_FAILED);
             dirty = true;
         }
-        const char *rf = view->mode == RADIO_MEMORY_DMR ? dmr_state(&dmr) : fm_state(settings, &fm);
         if (radio_enabled && (input.pressed || input.ambiguous_event || rf != last_rf || now - last_log >= pdMS_TO_TICKS(1000))) {
             write_radio_status(view, settings, &fm, rf, screen, input.pressed | input.ambiguous_event);
             last_rf = rf;

@@ -134,6 +134,9 @@ int main(void)
         hf6853_receive(&modem, sleep_frame[i], 4262);
     }
     assert(!modem.asleep && modem.events.woke);
+    modem.events = (Hf6853Events){0};
+    receive_at(&modem, 6, HF_CALL_REPEATER_WAKING, NULL, 0, false, 4265);
+    assert(modem.call.state == HF_CALL_REPEATER_WAKING && !modem.events.abort_tx);
 
     sent = 0;
     break_write = true;
