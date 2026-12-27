@@ -445,6 +445,7 @@ static unsigned directory_storage_index(const DmrDirectory *dir, unsigned offset
 
 bool directory_scan(DmrDirectory *dir)
 {
+    enum { DMR_LOG_DISPLAY_MAX = 30 };
     unsigned limit = dir->calls ? DMR_LOG_COUNT : DMR_CONTACT_COUNT;
     if (dir->scanned >= limit) {
         return false;
@@ -458,11 +459,24 @@ bool directory_scan(DmrDirectory *dir)
         bool valid = dir->calls ? dmr_read_log_peer(read_stock, index, &peer) :
                                    dmr_read_contact(read_stock, index, &contact);
         if (valid) {
+            dir->empty_run = 0;
+            if (dir->calls) {
+                /* Collapse consecutive duplicate call log peers (e.g. repeated
+                 * stock talkgroup entries) and cap display to the newest 30. */
+                if (dir->count > 0 && peer.incoming == dir->last_peer.incoming &&
+                    peer.type == dir->last_peer.type && peer.id == dir->last_peer.id) {
+                    continue;
+                }
+                dir->last_peer = peer;
+            }
             dir->usable[offset / 8u] |= (uint8_t)(1u << (offset % 8u));
             ++dir->count;
-            dir->empty_run = 0;
             dir->cache_valid = false;
             changed = true;
+            if (dir->calls && dir->count >= DMR_LOG_DISPLAY_MAX) {
+                dir->scanned = limit;
+                break;
+            }
         } else if (dir->calls && dir->count > 0) {
             if (++dir->empty_run >= 4u) {
                 /* Call log entries are written contiguously before log_head;

@@ -618,7 +618,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     CHECK(strcmp(lines[0], "菜单5/7") == 0 && strcmp(channel_title, "呼叫记录 (DMR)") == 0);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "通话记录") == 0 && strstr(lines[16], "00046001"));
+    CHECK(strcmp(lines[0], "通话记录") == 0 && strstr(lines[16], "00046001") && !*lines[32]);
     tap(KEY_BACK);
     tap(KEY_UP);
     CHECK(strcmp(lines[0], "菜单4/7") == 0 && strcmp(channel_title, "短消息") == 0);
@@ -1216,7 +1216,7 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
         CHECK(size == 21);
         memcpy(bytes, (const uint8_t[21]){1,0x91}, size);
         memcpy(bytes + 5, "中继测试", sizeof "中继测试");
-    } else if (address == 0x126000) {
+    } else if (address == 0x126000 || address == 0x126020) {
         CHECK(size == 32);
         memcpy(bytes, (const uint8_t[32]){1, 1, 0x34, 0x12, 0, 0, 0x01, 0x60, 0x04}, size);
     } else if (address == SMS_PRESET_BASE) {

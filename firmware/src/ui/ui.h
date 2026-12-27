@@ -110,6 +110,7 @@ typedef struct {
     unsigned cache_start;
     bool cache_valid;
     bool calls;
+    DmrLogPeer last_peer;
     union {
         DmrLogPeer logs[LIST_ROWS];
         DmrContact contacts[LIST_ROWS];
