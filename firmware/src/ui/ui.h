@@ -4,6 +4,7 @@
 #include "app_tasks.h"
 #include "console.h"
 #include "cps.h"
+#include "hf_trace.h"
 #include "i18n.h"
 #include "lcd.h"
 #include "sms.h"
@@ -126,6 +127,9 @@ typedef struct {
     unsigned length;
 } Line;
 
+uint8_t *ui_sector_buffer(void);
+HfTraceFrame *ui_trace_frame(void);
+void vfo_store_clear_pending(void);
 RadioConfig configure_stock(void);
 const uint8_t *ui_stock_settings(void);
 const uint8_t *ui_stock_state(void);

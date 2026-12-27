@@ -56,10 +56,12 @@ static void seed(uint32_t base, unsigned slot, SmsFolder folder, uint8_t body)
     record[SMS_BODY_OFFSET] = body;
 }
 
+static uint8_t sms_sector[SMS_SECTOR_SIZE];
+
 static void reset(SmsStore *store, uint32_t limit)
 {
     memset(nor, 0xff, sizeof nor);
-    *store = (SmsStore){.io = {read_nor, program_page, erase_sector}};
+    *store = (SmsStore){.io = {read_nor, program_page, erase_sector}, .preset_sector = sms_sector};
     programs = erases = fail_program = last_read = last_erase = 0;
     commit_before_failure = false;
     program_limit = limit;

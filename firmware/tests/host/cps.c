@@ -69,7 +69,8 @@ int main(void)
     static const uint8_t bad_read[] = {0x52, 0, 0x11, 0x63};
     static const uint8_t bad_checksum[] = {0x52, 0, 0x10, 0};
     static const uint8_t write[CPS_BLOCK_FRAME] = {0x90, [CPS_BLOCK_FRAME - 1] = 0x90};
-    Cps cps = {0};
+    static uint8_t cps_sector[CPS_SECTOR_SIZE];
+    Cps cps = {.sector = cps_sector};
     send(&cps, hello, sizeof hello, 0);
     assert(cps.connected && reply_size == 1 && reply[0] == 0x06);
     send(&cps, read, sizeof read, 10);

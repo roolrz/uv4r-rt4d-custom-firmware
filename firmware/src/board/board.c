@@ -14,8 +14,6 @@ typedef struct {
 
 /* Pin assignments cross-checked against the stock GPIO calls and RT-4D pin map. */
 #define PIN(port, index) { GPIO##port, GPIO_PINS_##index }
-static const Pin lcd_clock = PIN(B, 3);
-static const Pin lcd_data = PIN(B, 5);
 static const Pin lcd_select = PIN(A, 15);
 static const Pin lcd_dc = PIN(B, 4);
 static const Pin lcd_reset = PIN(F, 6);
@@ -136,6 +134,31 @@ static void init_battery(void)
     adc_ready = true;
 }
 
+static void init_lcd_spi(void)
+{
+    output(lcd_select, true);
+    output(lcd_dc, false);
+    output(lcd_reset, true);
+    spi_i2s_reset(SPI1);
+    const Pin pins = {GPIOB, GPIO_PINS_3 | GPIO_PINS_5};
+    gpio_pin_mux_config(GPIOB, GPIO_PINS_SOURCE3, GPIO_MUX_5);
+    gpio_pin_mux_config(GPIOB, GPIO_PINS_SOURCE5, GPIO_MUX_5);
+    pin_mode(pins, GPIO_MODE_MUX, GPIO_PULL_NONE, GPIO_OUTPUT_PUSH_PULL);
+    spi_init_type init;
+    spi_default_para_init(&init);
+    init.transmission_mode = SPI_TRANSMIT_HALF_DUPLEX_TX;
+    init.master_slave_mode = SPI_MODE_MASTER;
+    init.mclk_freq_division = SPI_MCLK_DIV_2;
+    init.first_bit_transmission = SPI_FIRST_BIT_MSB;
+    init.frame_bit_num = SPI_FRAME_8BIT;
+    init.clock_polarity = SPI_CLOCK_POLARITY_HIGH;
+    init.clock_phase = SPI_CLOCK_PHASE_2EDGE;
+    init.cs_mode_selection = SPI_CS_SOFTWARE_MODE;
+    spi_init(SPI1, &init);
+    spi_software_cs_internal_level_set(SPI1, SPI_SWCS_INTERNAL_LEVEL_HIGHT);
+    spi_enable(SPI1, TRUE);
+}
+
 static void init_flash(void)
 {
     output(flash_select, true);
@@ -171,16 +194,13 @@ void board_init(void)
     crm_periph_clock_enable(CRM_GPIOB_PERIPH_CLOCK, TRUE);
     crm_periph_clock_enable(CRM_GPIOF_PERIPH_CLOCK, TRUE);
     crm_periph_clock_enable(CRM_ADC1_PERIPH_CLOCK, TRUE);
+    crm_periph_clock_enable(CRM_SPI1_PERIPH_CLOCK, TRUE);
     crm_periph_clock_enable(CRM_SPI2_PERIPH_CLOCK, TRUE);
     crm_periph_clock_enable(CRM_USART3_PERIPH_CLOCK, TRUE);
     crm_periph_clock_enable(CRM_TMR9_PERIPH_CLOCK, TRUE);
 
     board_swd_enable(true);
-    output(lcd_clock, true);
-    output(lcd_data, false);
-    output(lcd_select, true);
-    output(lcd_dc, false);
-    output(lcd_reset, true);
+    init_lcd_spi();
     output(digital_power, false);
     output(digital_route, true);
     output(digital_audio, false);
@@ -471,34 +491,31 @@ void board_lcd_reset(bool asserted)
     pin_write(lcd_reset, !asserted);
 }
 
-static void lcd_delay(void)
+static inline void delay_cycles(uint32_t cycles)
 {
-    /* ~200 ns half-period (~2.5 MHz SCLK), well within ST7565/UC1701 limits. */
-    uint32_t start = DWT->CYCCNT;
-    uint32_t cycles = system_core_clock / 5000000u;
     if (!cycles) {
-        cycles = 1u;
+        return;
     }
+    uint32_t start = DWT->CYCCNT;
     while ((uint32_t)(DWT->CYCCNT - start) < cycles) {
     }
 }
 
 void board_lcd_write(bool data, const uint8_t *bytes, size_t size)
 {
-    pin_write(lcd_dc, data);
-    for (size_t i = 0; i < size; ++i) {
-        pin_write(lcd_select, false);
-        lcd_delay();
-        for (uint8_t bit = 0x80; bit; bit >>= 1) {
-            pin_write(lcd_clock, false);
-            pin_write(lcd_data, bytes[i] & bit);
-            lcd_delay();
-            pin_write(lcd_clock, true);
-            lcd_delay();
-        }
-        pin_write(lcd_select, true);
-        lcd_delay();
+    if (!size) {
+        return;
     }
+    pin_write(lcd_dc, data);
+    GPIOA->clr = lcd_select.mask;
+    for (size_t i = 0; i < size; ++i) {
+        while (!(SPI1->sts & SPI_I2S_TDBE_FLAG)) {
+        }
+        SPI1->dt = bytes[i];
+    }
+    while (!(SPI1->sts & SPI_I2S_TDBE_FLAG) || (SPI1->sts & SPI_I2S_BF_FLAG)) {
+    }
+    GPIOA->scr = lcd_select.mask;
 }
 
 void board_backlight(uint8_t level)
@@ -509,14 +526,25 @@ void board_backlight(uint8_t level)
     TMR9->c2dt_bit.c2dt = (TMR9->pr_bit.pr + 1u) * compare / 256u;
 }
 
-static void bk_byte(uint8_t byte)
+static inline void bk_data_mode(bool out)
+{
+    enum { SHIFT = 2 * GPIO_PINS_SOURCE7 };
+    uint32_t mode = out ? GPIO_MODE_OUTPUT : GPIO_MODE_INPUT;
+    GPIOB->cfgr = (GPIOB->cfgr & ~(3u << SHIFT)) | (mode << SHIFT);
+}
+
+static void bk_byte(uint8_t byte, uint32_t half_cycles)
 {
     for (uint8_t bit = 0x80; bit; bit >>= 1) {
-        pin_write(bk_clock, false);
-        pin_write(bk_data, byte & bit);
-        board_delay_us(2);
-        pin_write(bk_clock, true);
-        board_delay_us(2);
+        GPIOB->clr = bk_clock.mask;
+        if (byte & bit) {
+            GPIOB->scr = bk_data.mask;
+        } else {
+            GPIOB->clr = bk_data.mask;
+        }
+        delay_cycles(half_cycles);
+        GPIOB->scr = bk_clock.mask;
+        delay_cycles(half_cycles);
     }
 }
 
@@ -529,32 +557,33 @@ void board_bk_bus_enable(void)
 
 void board_bk_write(uint8_t reg, uint16_t value)
 {
-    pin_write(bk_select, false);
-    bk_byte(reg);
-    bk_byte((uint8_t)(value >> 8));
-    bk_byte((uint8_t)value);
-    pin_write(bk_select, true);
+    uint32_t half = (system_core_clock / 1000000u) * 2u;
+    GPIOB->clr = bk_select.mask;
+    bk_byte(reg, half);
+    bk_byte((uint8_t)(value >> 8), half);
+    bk_byte((uint8_t)value, half);
+    GPIOB->scr = bk_select.mask;
 }
 
 uint16_t board_bk_read(uint8_t reg)
 {
-    pin_write(bk_clock, false);
-    pin_write(bk_select, false);
-    bk_byte(reg | BK_READ_FLAG);
-    pin_mode(bk_data, GPIO_MODE_INPUT, GPIO_PULL_NONE, GPIO_OUTPUT_PUSH_PULL);
-    pin_write(bk_clock, false);
-    board_delay_us(2);
+    uint32_t half = (system_core_clock / 1000000u) * 2u;
+    GPIOB->clr = bk_clock.mask | bk_select.mask;
+    bk_byte((uint8_t)(reg | BK_READ_FLAG), half);
+    bk_data_mode(false);
+    GPIOB->clr = bk_clock.mask;
+    delay_cycles(half);
     uint16_t value = 0;
     for (unsigned i = 0; i < 16; ++i) {
-        pin_write(bk_clock, true);
-        value = (uint16_t)((value << 1) | pin_high(bk_data));
-        board_delay_us(2);
-        pin_write(bk_clock, false);
-        board_delay_us(2);
+        GPIOB->scr = bk_clock.mask;
+        __NOP();
+        value = (uint16_t)((value << 1) | ((GPIOB->idt & bk_data.mask) != 0));
+        delay_cycles(half);
+        GPIOB->clr = bk_clock.mask;
+        delay_cycles(half);
     }
-    pin_write(bk_select, true);
-    pin_write(bk_clock, true);
-    output(bk_data, true);
+    GPIOB->scr = bk_select.mask | bk_clock.mask | bk_data.mask;
+    bk_data_mode(true);
     return value;
 }
 

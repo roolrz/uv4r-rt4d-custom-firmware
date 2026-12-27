@@ -96,7 +96,7 @@ static void receive(const PacketConfig *cfg, uint32_t now)
     (void)cfg;
     /* At 1200 bps, one 16-bit FIFO word arrives every 13.3 ms and the hardware
      * RX FIFO holds 8 words (106 ms). Always throttle BK4819 polling to 5 ms
-     * so bit-banged SPI reads never starve the UI and keypad tasks. */
+     * so high-priority SPI reads do not preempt LCD refreshes at 8 MHz HICK. */
     if (now - last_poll < 5u) return;
     last_poll = now;
     unsigned irq = interrupts();

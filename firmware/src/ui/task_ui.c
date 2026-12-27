@@ -8,9 +8,23 @@ static StaticTask_t task_data;
 static StackType_t stack[896];
 static RadioRequest request;
 static RadioView sides[2];
+/* Single 4 KiB NOR sector scratch buffer shared by mutually exclusive UI task
+ * writers (CPS, VFO save, SMS preset delete, and boot-time store loaders). */
+static uint8_t ui_sector[NOR_SECTOR_SIZE];
 /* Mutually exclusive screens. Each clears its state on entry. */
-static union { DmrDirectory directory; Cps cps; } workspace;
+static union { DmrDirectory directory; Cps cps; HfTraceFrame trace_frame; } workspace;
 static enum { WS_NONE, WS_CONTACTS, WS_CALL_LOG, WS_CPS } workspace_owner;
+
+uint8_t *ui_sector_buffer(void)
+{
+    return ui_sector;
+}
+
+HfTraceFrame *ui_trace_frame(void)
+{
+    workspace_owner = WS_NONE;
+    return &workspace.trace_frame;
+}
 
 void request_dmr_profile(const DmrProfile *profile)
 {
@@ -28,8 +42,8 @@ static void task_ui(void *argument)
     (void)argument;
     const uint8_t *stock_settings = ui_stock_settings();
     const uint8_t *stock_state = ui_stock_state();
-    power_load(workspace.cps.sector);
-    packet_ui_load(workspace.cps.sector);
+    power_load(ui_sector);
+    packet_ui_load(ui_sector);
     RadioView *view = restore_selection(sides);
     if (view->mode == RADIO_MEMORY_DMR) {
         request_dmr_profile(&view->memory_dmr);
@@ -535,8 +549,10 @@ static void task_ui(void *argument)
                     } else if (tool_cursor == 4) {
                         screen = SERIAL_CONSOLE;
                     } else {
+                        vfo_store_clear_pending();
                         workspace_owner = WS_CPS;
                         memset(&workspace.cps, 0, sizeof workspace.cps);
+                        workspace.cps.sector = ui_sector;
                         cps_writing = tool_cursor == 5;
                         cps_restart = false;
                         screen = CPS;

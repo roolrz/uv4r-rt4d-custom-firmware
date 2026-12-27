@@ -6,8 +6,11 @@ bool vfo_store_save(VfoStore *store, const uint8_t records[2][STOCK_RECORD_SIZE]
                     const uint8_t state[STOCK_STATE_SIZE])
 {
     enum { VFO_BYTES = 2 * STOCK_RECORD_SIZE };
+    if (!store->sector) {
+        return false;
+    }
     if (!store->pending) {
-        if (!store->read(STOCK_VFO_BASE, store->sector, sizeof store->sector)) {
+        if (!store->read(STOCK_VFO_BASE, store->sector, VFO_NOR_SECTOR)) {
             return false;
         }
         if (memcmp(store->sector, records, VFO_BYTES) == 0 &&

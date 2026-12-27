@@ -11,7 +11,7 @@ typedef struct {
     bool (*read)(uint32_t address, uint8_t *out, size_t size);
     bool (*program)(uint32_t address, const uint8_t *data, size_t size);
     bool (*erase)(uint32_t address);
-    uint8_t sector[VFO_NOR_SECTOR];
+    uint8_t *sector;
     bool pending;
 } VfoStore;
 

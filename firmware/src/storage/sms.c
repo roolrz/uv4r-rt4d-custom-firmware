@@ -115,6 +115,9 @@ SmsResult sms_save_draft(SmsStore *store, const uint8_t record[SMS_RECORD_SIZE])
 
 SmsResult sms_delete_preset(SmsStore *store, unsigned slot)
 {
+    if (!store->preset_sector) {
+        return SMS_IO_ERROR;
+    }
     if (store->preset_pending) {
         if (slot != store->preset_slot) {
             return SMS_IO_ERROR;
@@ -128,7 +131,7 @@ SmsResult sms_delete_preset(SmsStore *store, unsigned slot)
         if (slot >= count) {
             return SMS_EMPTY;
         }
-        if (!store->io.read(SMS_PRESET_BASE, store->preset_sector, sizeof store->preset_sector)) {
+        if (!store->io.read(SMS_PRESET_BASE, store->preset_sector, SMS_SECTOR_SIZE)) {
             return SMS_IO_ERROR;
         }
         size_t offset = slot * SMS_RECORD_SIZE;
@@ -141,7 +144,7 @@ SmsResult sms_delete_preset(SmsStore *store, unsigned slot)
     if (!store->io.erase(SMS_PRESET_BASE)) {
         return SMS_IO_ERROR;
     }
-    for (size_t offset = 0; offset < sizeof store->preset_sector; offset += SMS_RECORD_SIZE) {
+    for (size_t offset = 0; offset < SMS_SECTOR_SIZE; offset += SMS_RECORD_SIZE) {
         uint32_t address = SMS_PRESET_BASE + offset;
         const uint8_t *page = store->preset_sector + offset;
         if (write_record(store, address, page) != RECORD_WRITTEN) {

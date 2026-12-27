@@ -32,7 +32,7 @@ typedef struct {
     SmsIo io;
     bool preset_pending;
     unsigned preset_slot;
-    uint8_t preset_sector[SMS_SECTOR_SIZE];
+    uint8_t *preset_sector;
     bool draft_pending;
     uint32_t draft_address;
     uint8_t draft_record[SMS_RECORD_SIZE];

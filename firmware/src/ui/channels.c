@@ -329,6 +329,11 @@ bool save_new_fm_channel(unsigned slot, const FmSettings *fm)
     return stock_save_new_channel(slot, record, read_stock, program_channel_nor);
 }
 
+void vfo_store_clear_pending(void)
+{
+    vfo_store.pending = false;
+}
+
 bool save_working_vfo(const RadioView *view)
 {
     const FmSettings *fm = &view->vfo;
@@ -745,7 +750,12 @@ RadioConfig configure_stock(void)
         scan_zone = STOCK_ZONE_COUNT;
     }
     messages_init((SmsIo){read_stock, program_sms_nor, erase_sms_nor});
-    vfo_store = (VfoStore){.read = read_stock, .program = program_vfo_nor, .erase = erase_vfo_nor};
+    vfo_store = (VfoStore){
+        .read = read_stock,
+        .program = program_vfo_nor,
+        .erase = erase_vfo_nor,
+        .sector = ui_sector_buffer()
+    };
     return (RadioConfig){&fm_calibration, stock_settings, stock_settings_valid};
 }
 

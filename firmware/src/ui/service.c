@@ -191,19 +191,19 @@ static void console_channel_error(ChannelResult result)
 
 static void hf_trace_dump(void)
 {
-    static HfTraceFrame frame;
+    HfTraceFrame *frame = ui_trace_frame();
     /* Bound each reply even if the modem streams continuously. */
-    for (unsigned i = 0; i < 8 && hf_trace_read(&frame); ++i) {
+    for (unsigned i = 0; i < 8 && hf_trace_read(frame); ++i) {
         Line line = {0};
         line_text(&line, "HF ");
-        line_number(&line, frame.ms);
-        line_text(&line, frame.outgoing ? " TX " : " RX ");
-        for (unsigned j = 0; j < frame.size; ++j) {
+        line_number(&line, frame->ms);
+        line_text(&line, frame->outgoing ? " TX " : " RX ");
+        for (unsigned j = 0; j < frame->size; ++j) {
             if (line.length + 4 >= sizeof line.text) {
                 console_write(line.text);
                 line.length = 0;
             }
-            line_hex(&line, frame.bytes[j]);
+            line_hex(&line, frame->bytes[j]);
         }
         line_text(&line, "\r\n");
         console_write(line.text);

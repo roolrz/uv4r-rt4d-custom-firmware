@@ -7,7 +7,7 @@
 /* Pack variable-length frames so a full boot and channel setup fit easily.
  * Only the highest-priority radio task writes. Readers mask preemption
  * during the copy, never while formatting or sending serial output. */
-enum { CAPACITY = 4096 };
+enum { CAPACITY = 2048 };
 
 typedef struct {
     uint32_t ms;

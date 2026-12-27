@@ -39,7 +39,9 @@ static bool erase_vfo_test(uint32_t address)
 
 static void test_vfo_save(void)
 {
-    VfoStore store = {.read = read_vfo_test, .program = program_vfo_test, .erase = erase_vfo_test};
+    static uint8_t vfo_sector[VFO_NOR_SECTOR];
+    VfoStore store = {.read = read_vfo_test, .program = program_vfo_test, .erase = erase_vfo_test,
+                      .sector = vfo_sector};
     uint8_t working[2][STOCK_RECORD_SIZE] = {0};
     uint8_t state[STOCK_STATE_SIZE] = {[1] = 1, [5] = 10};
     const StockChannel changes = {.rx_10hz = 14550625, .tx_10hz = 14510000, .tx_limit_ms = 60000,

@@ -30,7 +30,7 @@ typedef struct {
     uint32_t errors;
     uint8_t write_command;
     uint16_t write_next;
-    uint8_t sector[CPS_SECTOR_SIZE];
+    uint8_t *sector;
 } Cps;
 
 bool cps_writable_sector(uint32_t address);

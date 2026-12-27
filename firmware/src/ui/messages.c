@@ -5,6 +5,7 @@ static SmsStore sms_store;
 void messages_init(SmsIo io)
 {
     sms_store.io = io;
+    sms_store.preset_sector = ui_sector_buffer();
 }
 
 bool messages_pending(void)
@@ -34,6 +35,7 @@ bool handle_sms_key(SmsView *view, uint32_t pressed)
             view->confirm_delete = false;
             return !sms_store.preset_pending;
         } else if (pressed & KEY_MENU) {
+            vfo_store_clear_pending();
             view->notice = sms_delete_preset(&sms_store, view->slot) == SMS_OK ?
                            TR(STR_SMS_PRESET_DELETED) : TR(STR_SMS_FLASH_WRITE_ERR);
             view->confirm_delete = false;

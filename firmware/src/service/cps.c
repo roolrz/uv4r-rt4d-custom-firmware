@@ -50,7 +50,7 @@ static bool write_block(Cps *cps, CpsIo io, const uint8_t *frame)
 {
     unsigned command = frame[0];
     unsigned block = ((unsigned)frame[1] << 8) | frame[2];
-    if (!io.write_sector || !cps->connected || command < 0x90u ||
+    if (!io.write_sector || !cps->sector || !cps->connected || command < 0x90u ||
         command - 0x90u >= sizeof codeplug_parts / sizeof codeplug_parts[0]) {
         return false;
     }
