@@ -985,7 +985,7 @@ static void check_ui(void *argument)
     vTaskDelay(55);
     CHECK(home_icons[LOCK_ICON][0] == 0 && strstr(lines[49], "回呼") && strstr(lines[49], "A/B") && strcmp(channel_title, "菜单") == 0);
 
-    /* The analog handoff still works when the module doesn't acknowledge 0x42. */
+    /* The analog handoff still works when the first 0x42 response is lost. */
     unsigned boots_before_switch = power_ons;
     unsigned leaves_before_switch = leave_commands;
     drop_leave_ack = true;
@@ -996,7 +996,7 @@ static void check_ui(void *argument)
     tap_front(FRONT_RED);
     vTaskDelay(220);
     CHECK(strstr(lines[32], "BZ1/0004") && strstr(lines[32], "DMR") && !analog_route && strstr(lines[49], "呼叫A/B"));
-    CHECK(power_ons == boots_before_switch && leave_commands == leaves_before_switch + 1u);
+    CHECK(power_ons == boots_before_switch && leave_commands == leaves_before_switch + 2u);
     verify_dmr_call();
 
     /* A/B between digital profiles keeps the module up and disposes of the old call. */
@@ -1315,6 +1315,7 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     if (bytes[1] == 0x42) {
         ++leave_commands;
         if (drop_leave_ack) {
+            drop_leave_ack = false;
             return true;
         }
     }

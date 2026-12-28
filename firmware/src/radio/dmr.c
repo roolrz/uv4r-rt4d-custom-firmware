@@ -295,6 +295,20 @@ static void fail(DmrRadio *dmr, Hf6853 *modem, uint32_t now)
     dmr->status = (DmrStatus){.phase = DMR_ERROR};
 }
 
+enum { LEAVE_WAKE, LEAVE_WAIT_ACK, LEAVE_RETRY, LEAVE_SETTLE };
+enum { LEAVE_WAKE_MS = 20, LEAVE_ACK_MS = 20, LEAVE_SETTLE_MS = 20 };
+
+static void send_leave(DmrRadio *dmr, Hf6853 *modem, uint32_t now, bool retry)
+{
+    if (!hf6853_command(modem, HF_CMD_LEAVE_DMR, HF_REQUEST,
+                        (uint8_t[]){0xff}, 1, HF_ZERO_SUM)) {
+        fail(dmr, modem, now);
+        return;
+    }
+    dmr->step = retry ? LEAVE_RETRY : LEAVE_WAIT_ACK;
+    dmr->started = now;
+}
+
 static void deselect(DmrRadio *dmr, Hf6853 *modem, DmrSelection selection, uint32_t now)
 {
     board_dmr_speaker(false);
@@ -303,13 +317,16 @@ static void deselect(DmrRadio *dmr, Hf6853 *modem, DmrSelection selection, uint3
         dmr->status.phase = DMR_RETUNING;
         return;
     }
-    /* Stock 0x0801AEF2 sends both raw frames before waiting for 0x42. */
-    if (!stop_receive(modem) || !hf6853_command(modem, HF_CMD_LEAVE_DMR, HF_REQUEST,
-                                               (uint8_t[]){0xff}, 1, HF_ZERO_SUM)) {
+    /* STOP_RX may only wake the sleeping modem. In a VFO trace the
+     * wake indication arrived at +3 ms and the +1 ms LEAVE was lost.
+     * Use the same STOP_RX guard as channel configuration, even if
+     * the sleep notification was missed. */
+    dmr->fm_released = false;
+    if (!stop_receive(modem)) {
         fail(dmr, modem, now);
         return;
     }
-    dmr->step = 0;
+    dmr->step = LEAVE_WAKE;
     dmr->started = now;
     dmr->status.phase = DMR_LEAVING;
 }
@@ -611,14 +628,26 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         break;
     case DMR_LEAVING:
-        if (dmr->step == 0 && ((!modem->pending && modem->reply_status == HF_STATUS_OK) || elapsed >= 20u)) {
-            /* Stock waits up to 20 ms for 0x42, then settles for another 20 ms. */
-            modem->pending = false;
+        if (dmr->step == LEAVE_WAKE) {
+            if (elapsed >= LEAVE_WAKE_MS) send_leave(dmr, modem, now, false);
+        } else if (dmr->step == LEAVE_SETTLE) {
+            if (elapsed >= LEAVE_SETTLE_MS) {
+                dmr->fm_released = modem->phase == HF6853_LISTEN;
+                dmr->status = (DmrStatus){0};
+            }
+        } else if (!modem->pending && modem->expected_reply == HF_CMD_LEAVE_DMR &&
+                   modem->reply_status == HF_STATUS_OK) {
+            dmr->step = LEAVE_SETTLE;
             dmr->started = now;
-            dmr->step = 1;
-        } else if (dmr->step == 1 && elapsed >= 20u) {
-            dmr->fm_released = modem->phase == HF6853_LISTEN;
-            dmr->status = (DmrStatus){0};
+        } else if (!modem->pending || elapsed >= LEAVE_ACK_MS) {
+            if (modem->pending) ++modem->stats.timeouts;
+            if (dmr->step == LEAVE_WAIT_ACK) {
+                send_leave(dmr, modem, now, true);
+            } else {
+                /* No confirmed handoff. Use the existing powered-off FM
+                 * path before allowing the MCU to drive the BK4819 bus. */
+                fail(dmr, modem, now);
+            }
         }
         break;
     case DMR_ERROR:

@@ -354,15 +354,23 @@ static void verify_dmr(void)
     Hf6853 modem = {.io = {mock_power, mock_write}, .phase = HF6853_LISTEN, .stats.startup_sent = true};
     DmrRadio dmr = {0};
     uint32_t now = xTaskGetTickCount();
-    /* FM cold start with a responsive baseband but missing leave ACK. */
+    /* Captured VFO handoff: the sleeping modem wakes 3 ms after STOP_RX.
+     * A LEAVE_DMR sent at +1 ms is lost and must not grant bus ownership. */
     stop_count = leave_count = 0;
+    modem_raw_event(&modem, HF_CMD_STOP_RX, HF_DIR_SLEEP, 0, NULL, 0);
     configASSERT(!dmr_prepare_fm(&dmr, &modem, now));
-    configASSERT(stop_count == 1 && leave_count == 1 && dmr.status.phase == DMR_LEAVING);
-    configASSERT(sent_size == sizeof leave && memcmp(sent_frame, leave, sent_size) == 0);
-    for (unsigned ms = 1; ms <= 40; ++ms) {
+    configASSERT(stop_count == 1 && leave_count == 0 && dmr.status.phase == DMR_LEAVING);
+    for (unsigned ms = 1; ms <= 20; ++ms) {
+        if (ms == 3) modem_raw_event(&modem, HF_CMD_STOP_RX, HF_DIR_WAKE, 0, NULL, 0);
         dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
-        configASSERT(dmr_prepare_fm(&dmr, &modem, now) == (ms == 40));
+        configASSERT(leave_count == (ms == 20));
+        configASSERT(!dmr_prepare_fm(&dmr, &modem, now));
     }
+    configASSERT(sent_size == sizeof leave && memcmp(sent_frame, leave, sent_size) == 0);
+    modem_raw_event(&modem, HF_CMD_LEAVE_DMR, HF_DIRECTION_MODULE, 0, NULL, 0);
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
+    now += 20;
+    dmr_tick(&dmr, &modem, &profile, now, DMR_OFF, false, true);
     configASSERT(dmr_prepare_fm(&dmr, &modem, ++now));
     configASSERT(stop_count == 1 && leave_count == 1);
     dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, false, true);
@@ -427,6 +435,8 @@ static void verify_dmr(void)
     modem_event(&modem, 6, 0x6e, NULL, 0);
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
     configASSERT(dmr.status.phase == DMR_LEAVING);
+    now += 20;
+    dmr_tick(&dmr, &modem, &profile, now, DMR_OFF, false, true);
     configASSERT(sent_size == sizeof leave && memcmp(sent_frame, leave, sent_size) == 0);
     modem_event(&modem, 0x42, 0, NULL, 0);
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
@@ -435,6 +445,19 @@ static void verify_dmr(void)
     dmr_tick(&dmr, &modem, &profile, now, DMR_OFF, false, true);
     configASSERT(dmr.status.phase == DMR_IDLE);
     configASSERT(dmr_prepare_fm(&dmr, &modem, now) && leave_count == 2);
+    /* Missing both replies must recover with the modem powered off, never
+     * by assuming a live digital modem has released the shared RF bus. */
+    dmr.status.phase = DMR_LISTENING;
+    dmr.fm_released = false;
+    modem_power = true;
+    dmr_tick(&dmr, &modem, &profile, ++now, DMR_OFF, false, true);
+    for (unsigned i = 0; i < 3; ++i) {
+        now += 20;
+        dmr_tick(&dmr, &modem, &profile, now, DMR_OFF, false, true);
+        configASSERT(!dmr.fm_released);
+    }
+    configASSERT(leave_count == 4 && !modem_power && modem.phase == HF6853_POWER_OFF);
+    modem.phase = HF6853_LISTEN;
     dmr.status.phase = DMR_UNKEYING;
     dmr.started = now;
     modem_power = true;
