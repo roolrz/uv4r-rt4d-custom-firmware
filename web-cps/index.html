@@ -7,31 +7,44 @@
 <link rel="stylesheet" href="style.css">
 <header>
   <div class="brand"><svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2464eb"/><path d="M8 18v4m6-11v18m6-23v28m6-20v12m6-8v4" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>DM-UV4R <span>Web CPS</span></div>
-  <div class="actions"><button id="langToggle" type="button" title="Switch language / 切换语言">English</button><span id="state"></span><button id="close" hidden data-i18n="btn.close">断开</button>
+  <div class="actions"><button id="draftJump" hidden></button>
+    <button id="revert" data-i18n="history.undo">撤销</button><button id="redo" data-i18n="history.redo">重做</button>
+    <button id="langToggle" type="button" title="Switch language / 切换语言">English</button><span id="state"></span><button id="close" hidden data-i18n="btn.close">断开</button>
     <select id="adapter" aria-label="选择串口" autocomplete="off" hidden></select>
     <button id="refreshPorts" hidden data-i18n="btn.refreshPorts">刷新串口</button>
     <button id="read">连接并读取</button><button id="write" class="primary" disabled data-i18n="btn.write">写入电台</button></div>
 </header>
 <main>
-  <nav><button data-page="channels" data-i18n="nav.channels">信道管理</button><button data-page="zones" data-i18n="nav.zones">区域管理</button><button data-page="settings" data-i18n="nav.settings">设备设置</button><button data-page="mdc" data-i18n="nav.mdc">MDC1200</button><button data-page="packet" data-i18n="nav.packet">APRS</button>
+  <nav>
+    <small data-i18n="nav.memory">存储信道</small>
+    <button data-page="channels" data-i18n="nav.channels">信道管理</button>
+    <div id="zoneNav"></div>
+    <button data-page="zones" data-i18n="nav.zones">区域管理</button>
+    <small data-i18n="nav.digital">数字通信</small>
     <button data-page="contacts" data-i18n="nav.contacts">数字联系人</button><button data-page="groups" data-i18n="nav.groups">接收组</button>
-    <button data-page="maintenance" data-i18n="nav.maintenance">固件与备份</button>
+    <small data-i18n="nav.data">数据通信</small>
+    <button data-page="packet" data-i18n="nav.packet">APRS</button><button data-page="mdc" data-i18n="nav.mdc">MDC1200</button>
+    <small data-i18n="nav.device">电台</small>
+    <button data-page="settings" data-i18n="nav.settings">设备设置</button><button data-page="maintenance" data-i18n="nav.maintenance">固件与备份</button>
     <div class="actions"><button id="load" data-i18n="btn.load">打开项目</button><button id="download" data-i18n="btn.download">导出项目</button></div>
   </nav>
   <div id="notice" role="status"></div>
   <section>
     <article id="list">
-      <div class="tools"><h2><span data-i18n="list.title">信道</span> <small id="count"></small></h2>
+      <div class="tools"><h2><span id="listTitle" data-i18n="list.title">信道</span> <small id="count"></small></h2>
         <input id="search" type="search" placeholder="搜索编号、名称、频率" aria-label="搜索信道">
         <select id="filter" aria-label="筛选模式"><option value="" data-i18n="list.allModes">全部模式</option><option>FM</option><option>DMR</option><option>AM</option><option>SSB</option><option>APRS</option><option>MDC</option></select>
-        <button id="add" data-i18n="btn.add">＋ 新建</button>
+        <button id="duplicate" data-i18n="btn.duplicate">复制为新信道</button><button id="add" data-i18n="btn.add">＋ 新建</button>
       </div>
       <div class="actions" id="organize">
+        <button id="batch" disabled data-i18n="batch.edit">批量编辑</button>
+        <button id="csvIn" data-i18n="batch.in">导入 CSV</button>
+        <button id="csvOut" data-i18n="batch.out">导出 CSV</button>
         <button id="up" data-i18n="btn.up">↑ 上移</button><button id="down" data-i18n="btn.down">↓ 下移</button>
-        <button id="remove" data-i18n="btn.remove">删除</button><button id="revert" data-i18n="btn.revert">撤销操作</button>
+        <button id="remove" data-i18n="btn.remove">删除</button>
         <small data-i18n="list.organizeNote">按可见顺序交换编号，分区仍引用原编号</small>
       </div>
-      <div class="scroll"><table><thead><tr><th data-i18n="th.slot">编号</th><th data-i18n="th.name">信道名</th><th data-i18n="th.mode">模式</th><th data-i18n="th.rx">接收 MHz</th><th data-i18n="th.tx">发射 MHz</th><th data-i18n="th.power">功率</th></tr></thead><tbody></tbody></table>
+      <div class="scroll"><table><thead><tr><th><input type="checkbox" id="pickAll"><span data-i18n="th.slot">编号</span></th><th data-i18n="th.name">信道名</th><th data-i18n="th.mode">模式</th><th data-i18n="th.rx">接收 MHz</th><th data-i18n="th.tx">发射 MHz</th><th data-i18n="th.power">功率</th></tr></thead><tbody></tbody></table>
       <p id="empty" hidden data-i18n="list.empty">没有符合条件的信道</p></div>
     </article>
     <article id="directory" hidden>
@@ -54,10 +67,34 @@
 <input type="file" id="dumperFile" accept=".bin,.hex" hidden>
 <input type="file" id="firmwareFile" accept=".bin,.hex" hidden>
 <input type="file" id="spiRestoreFile" accept=".bin" hidden>
-<dialog><h2 data-i18n="dlg.writeTitle">确认写入电台</h2><pre></pre><p data-i18n="dlg.writeNote">请保持供电和串口连接，写入期间不要操作电台。建议先导出项目备份。</p>
+<dialog id="review"><h2 data-i18n="dlg.writeTitle">确认写入电台</h2><div id="summary"></div><div id="diff"></div><details><summary data-i18n="review.text">文本明细</summary><pre></pre></details><p data-i18n="dlg.writeNote">请保持供电和串口连接，写入期间不要操作电台。建议先导出项目备份。</p>
   <div class="actions"><button id="cancel" data-i18n="btn.cancel">取消</button><button id="confirm" class="primary" data-i18n="btn.confirm">确认写入</button></div></dialog>
 <dialog id="flashDialog"><h2 id="flashDialogTitle" data-i18n="dlg.flashTitle">确认刷写固件</h2><pre id="flashDialogDetails"></pre>
   <p data-i18n="dlg.flashNote">请保持供电和串口连接，擦写期间切勿断电或拔线。</p>
   <div class="actions"><button id="flashCancel" data-i18n="btn.flashCancel">取消</button><button id="flashConfirm" class="primary" data-i18n="btn.flashConfirm">确认刷写</button></div></dialog>
-<script src="i18n.js"></script><script src="codeplug.js"></script><script src="directory.js"></script><script src="serial.js"></script><script src="maintenance.js"></script><script src="app.js"></script>
+<dialog id="talkgroup" aria-labelledby="tgTitle">
+  <form id="tgForm" autocomplete="off">
+    <h2 id="tgTitle" data-i18n="tg.title">新建通话组</h2>
+    <label><span data-i18n="tg.name">名称</span><input name="alias" required autofocus></label>
+    <label>TG<input name="number" required inputmode="numeric" pattern="[0-9]{1,8}"></label>
+    <p id="tgError" role="alert"></p>
+    <div class="actions"><button type="button" id="tgCancel" data-i18n="btn.cancel">取消</button>
+      <button class="primary" data-i18n="tg.add">添加到项目并选用</button></div>
+  </form>
+</dialog>
+<dialog id="multi" aria-labelledby="multiTitle">
+  <h2 id="multiTitle"></h2>
+  <form id="multiForm"><div id="batchFields"></div>
+    <div id="csvFields">
+      <input type="file" id="csvFile" accept=".csv,.txt,text/csv">
+      <textarea id="csvText" spellcheck="false" aria-label="CSV"></textarea>
+      <label><input type="checkbox" id="replaceSlots"><span data-i18n="batch.replace">按原编号导入，允许覆盖已有信道</span></label>
+      <p data-i18n="batch.help">默认追加到空槽并设为只收。覆盖模式保留文件中的收发权限。DMR 联系人和接收组按本项目编号引用。</p>
+    </div>
+    <p id="multiError" role="alert"></p>
+    <div class="actions"><button type="button" id="multiCancel" data-i18n="btn.cancel">取消</button>
+      <button class="primary" data-i18n="btn.save">应用到项目</button></div>
+  </form>
+</dialog>
+<script src="i18n.js"></script><script src="codeplug.js"></script><script src="directory.js"></script><script src="serial.js"></script><script src="maintenance.js"></script><script src="editing.js"></script><script src="bulk.js"></script><script src="workspace.js"></script><script src="app.js"></script>
 </html>

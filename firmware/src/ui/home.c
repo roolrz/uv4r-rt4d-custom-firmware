@@ -286,6 +286,7 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
     draw_side_badge(32, view->side);
     Line line = {0};
     format_zone_slot(&line, view);
+    unsigned available = 112u - lcd_text_width(line.text);
     lcd_text(12, 32, line.text);
 
     line = (Line){0};
@@ -308,6 +309,15 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
             line_text(&line, settings->narrow ? "FM-N" : "FM-W");
         }
     }
+    if (lcd_text_width(line.text) > available) {
+        line = (Line){0};
+        if (digital) {
+            line_text(&line, "DMR T");
+            line_number(&line, view->channel.stock.time_slot);
+        } else {
+            line_tone(&line, settings->rx_tone.kind ? settings->rx_tone : settings->tx_tone);
+        }
+    }
     lcd_right_text(126, 32, line.text);
 }
 
@@ -319,6 +329,27 @@ static void draw_softkeys(const char *left, const char *right)
     if (right && *right) {
         lcd_right_text(126, STATUS_Y, right);
     }
+}
+
+static const char *compact_id(char id[DMR_ID_TEXT_SIZE], uint32_t packed)
+{
+    dmr_id_text(id, packed);
+    while (*id == '0' && id[1]) ++id;
+    return id;
+}
+
+void draw_reply(const Hf6853Call *call, bool group)
+{
+    char id[DMR_ID_TEXT_SIZE];
+    draw_header_bar(TR(STR_REPLY), 1, 1);
+    lcd_text(3, 16, TR(STR_CALL_PRIVATE));
+    lcd_right_text(126, 16, compact_id(id, call->source));
+    if (call->type == 2u) {
+        lcd_text(3, 32, TR(STR_CALL_GROUP));
+        lcd_right_text(126, 32, compact_id(id, call->destination));
+    }
+    lcd_highlight(group ? 32 : 16);
+    lcd_text(2, 48, TR(STR_APPLY_TARGET));
 }
 
 /* Dedicated middle call stage while keeping the top status bar unchanged. */
@@ -340,6 +371,13 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
         line_text(&line, incoming ? TR(STR_CALL_INCOMING) :
                          failed ? TR(STR_STATUS_REPEATER_FAILED) :
                          status == HOME_TRANSMIT ? TR(STR_STATUS_TX) : TR(STR_STATUS_KEYING));
+        if (incoming && state->dmr->call.type == 2u) {
+            Line group = {0};
+            line_text(&group, " TG");
+            line_text(&group, compact_id(id, state->dmr->call.destination));
+            if (lcd_text_width(line.text) + lcd_text_width(group.text) <= 96u)
+                line_text(&line, group.text);
+        }
         if (!incoming && !failed) {
             line_char(&line, ' ');
             line_text(&line, profile->contact_type != 1u ? TR(STR_CALL_GROUP) : TR(STR_CALL_PRIVATE));
@@ -356,7 +394,7 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
             if (state->locked) {
                 lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
             } else {
-                draw_softkeys(TR(STR_SOFTKEY_CALL), "A/B");
+                draw_softkeys(state->reply ? TR(STR_REPLY) : TR(STR_SOFTKEY_CALL), "A/B");
                 lcd_centered_text(STATUS_Y, 16, TR(STR_MENU));
             }
         } else {
@@ -448,8 +486,30 @@ void draw_home(const RadioView *view, const HomeViewState *state)
             lcd_text(2, STATUS_Y, TR(STR_HOLD_STAR_UNLOCK));
         } else {
             bool scanning = vfo ? view->vfo.scan : view->memory_scan;
-            draw_softkeys(digital ? TR(STR_SOFTKEY_CALL) : TR(STR_SOFTKEY_DATA),
-                          scanning ? TR(STR_SOFTKEY_STOP) : "A/B");
+            const char *left = digital ? (state->reply ? TR(STR_REPLY) : TR(STR_SOFTKEY_CALL))
+                                       : TR(STR_SOFTKEY_DATA);
+            if (digital && !scanning) {
+                const DmrProfile *target = active_dmr_profile(view);
+                Line line = {0};
+                char id[DMR_ID_TEXT_SIZE];
+                const char *digits = compact_id(id, target->contact_id);
+                if (target->contact_type == 4u) {
+                    line_text(&line, "ALL");
+                } else {
+                    line_text(&line, target->contact_type == 1u ? "ID" : "TG");
+                    line_text(&line, digits);
+                }
+                unsigned x = lcd_text_width(left) + 6u;
+                /* Keep every ID digit between the two softkeys. */
+                lcd_text(x, STATUS_Y, x + lcd_text_width(line.text) <= 104u ? line.text : digits);
+            } else if (!vfo && !digital && !scanning) {
+                Line line = {0};
+                line_frequency(&line, settings->frequency_10hz);
+                if (settings->tx_10hz && settings->tx_10hz != settings->frequency_10hz)
+                    line_char(&line, settings->tx_10hz > settings->frequency_10hz ? '+' : '-');
+                lcd_text(34, STATUS_Y, line.text);
+            }
+            draw_softkeys(left, scanning ? TR(STR_SOFTKEY_STOP) : "A/B");
         }
         return;
     }

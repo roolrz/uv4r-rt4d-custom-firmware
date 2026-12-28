@@ -7,9 +7,10 @@ typedef struct {
     uint32_t held;
     uint32_t repeat_key;
     TickType_t repeat_at;
-    TickType_t star_started;
+    TickType_t star_started, menu_started;
     bool ambiguous;
     bool star_pending;
+    uint32_t shortcut;
 } PanelKeys;
 
 typedef struct {
@@ -23,7 +24,7 @@ typedef struct {
 typedef struct {
     uint32_t pressed;
     bool toggle_lock;
-    bool repeated;
+    bool repeated, quick_menu, zones;
 } PanelActions;
 
 PanelInput panel_read(PanelKeys *keys, TickType_t now);

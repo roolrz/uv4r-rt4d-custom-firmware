@@ -23,7 +23,7 @@ DUMPER_HEADER = struct.Struct('<4sIHBB')
 DUMPER_WORD = struct.Struct('<I')
 
 ASSETS = {'index.html': 'text/html', 'style.css': 'text/css', 'i18n.js': 'text/javascript',
-          'directory.js': 'text/javascript', 'app.js': 'text/javascript', 'serial.js': 'text/javascript',
+          'directory.js': 'text/javascript', 'editing.js': 'text/javascript', 'bulk.js': 'text/javascript', 'workspace.js': 'text/javascript', 'app.js': 'text/javascript', 'serial.js': 'text/javascript',
           'maintenance.js': 'text/javascript', 'local.js': 'text/javascript',
           'codeplug.js': 'text/javascript', 'release-bundle.js': 'text/javascript'}
 

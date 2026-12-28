@@ -39,7 +39,7 @@ def run(url, work):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    for name in ("i18n.js", "codeplug.js", "directory.js", "serial.js", "maintenance.js", "app.js", "style.css", "tests/browser.js"):
+    for name in ("i18n.js", "codeplug.js", "directory.js", "serial.js", "maintenance.js", "editing.js", "bulk.js", "workspace.js", "app.js", "style.css", "tests/browser.js"):
         shutil.copy(root / name, work)
     html = (root / "index.html").read_text().replace("</html>", '<script src="browser.js"></script></html>')
     page = work / "index.html"

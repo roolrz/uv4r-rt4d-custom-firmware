@@ -56,12 +56,18 @@ static void task_ui(void *argument)
     Screen dmr_options_return = MENU;
     unsigned menu_cursor = 0;
     unsigned program_cursor = 0;
+    Screen zones_return = MENU;
+    unsigned quick_field[4] = {FM_EDIT_SQL, DMR_EDIT_TARGET, FM_EDIT_SQL, DMR_EDIT_TARGET};
+    Hf6853Call recent = {0};
+    uint32_t recent_revision = 0;
+    TickType_t recent_at = 0;
+    bool reply_group = false;
     unsigned channel_cursor = 0;
     unsigned zone_cursor = 0;
     FmEditor fm_editor = {0};
     DmrEditor dmr_editor = {0};
     unsigned tool_cursor = 0;
-    bool editing_user_power = false;
+    bool editing_user_power = false, editing_led = false, led_value = false;
     FmPower user_level = FM_POWER_LOW;
     bool info_counters = false;
     bool locked = false;
@@ -106,6 +112,17 @@ static void task_ui(void *argument)
         DmrStatus dmr = radio.dmr_revision == request.dmr_revision ? radio.dmr : (DmrStatus){0};
         DmrPhase radio_dmr_phase = radio.dmr.phase;
         bool receiving = fm.carrier || (dmr.phase == DMR_LISTENING && dmr.call.state == HF_CALL_RX_START);
+        /* Freeze the displayed reply choices while the operator is choosing. */
+        if (radio_is_vfo(view->mode)) view->digital_vfo = radio_is_dmr(view->mode);
+        if (screen != REPLY) {
+            if (recent_revision != request.dmr_revision || !radio_is_dmr(view->mode) ||
+                now - recent_at >= pdMS_TO_TICKS(8000)) recent.source = 0;
+            if (dmr.phase == DMR_LISTENING && dmr.call.state == HF_CALL_RX_START) {
+                recent = dmr.call;
+                recent_revision = request.dmr_revision;
+                recent_at = now;
+            }
+        }
         if (receiving && !was_receiving) {
             last_activity = now;
         }
@@ -189,12 +206,29 @@ static void task_ui(void *argument)
                     screen = PACKETS;
                 } else if (back && packet_popup_active()) {
                     packet_popup_dismiss();
+                } else if (actions.quick_menu) {
+                    if (radio_is_dmr(view->mode)) {
+                        dmr_editor = (DmrEditor){.quick = true, .cursor = quick_field[view->mode]};
+                        dmr_options_return = HOME;
+                        screen = DMR_OPTIONS;
+                    } else {
+                        fm_editor = (FmEditor){.quick = true, .cursor = quick_field[view->mode]};
+                        screen = FM_OPTIONS;
+                    }
+                } else if (actions.zones) {
+                    zones_return = HOME;
+                    zone_cursor = 0;
+                    for (unsigned i = 0; view->zone_active && i < indexed_zone_count(); ++i) {
+                        if (indexed_zone_id(i) == view->zone_index) zone_cursor = i + 1;
+                    }
+                    screen = ZONES;
                 } else if (confirm) {
                     screen = MENU;
                     menu_cursor = 0;
                 } else if (pressed & KEY_HASH) {
                     view->memory_scan = false;
                     if (vfo) {
+                        view->vfo.scan = false;
                         if (view->memory_valid) {
                             view->mode = view->channel.stock.mode == STOCK_DMR ? RADIO_MEMORY_DMR : RADIO_MEMORY_FM;
                             sync_power(view);
@@ -210,14 +244,10 @@ static void task_ui(void *argument)
                             screen = CHANNELS;
                         }
                     } else {
-                        ChannelResult result = view->zone_active ? CHANNEL_EMPTY : activate_zone(view, view->zone_index);
-                        if (result == CHANNEL_READY) {
+                        view->mode = view->digital_vfo ? RADIO_VFO_DMR : RADIO_VFO;
+                        if (view->digital_vfo) {
+                            sync_vfo_dmr(view);
                             dmr = (DmrStatus){0};
-                        } else if (result == CHANNEL_READ_ERROR) {
-                            notice = TR(STR_ZONE_READ_FAILED);
-                        } else {
-                            view->zone_active = false;
-                            view->mode = RADIO_VFO;
                         }
                     }
                 } else if (move) {
@@ -258,7 +288,10 @@ static void task_ui(void *argument)
                         }
                     }
                 } else if (pressed & KEY_FUNCTION) {
-                    if (radio_is_dmr(view->mode)) {
+                    if (radio_is_dmr(view->mode) && recent.source && !view->memory_scan) {
+                        reply_group = recent.type == 2u;
+                        screen = REPLY;
+                    } else if (radio_is_dmr(view->mode)) {
                         const DmrProfile *prof = active_dmr_profile(view);
                         dmr_editor = (DmrEditor){.editing = true, .value = prof->contact_type != 1u};
                         dmr_options_return = HOME;
@@ -326,6 +359,7 @@ static void task_ui(void *argument)
                         break;
                     }
                     case MENU_ZONES:
+                        zones_return = MENU;
                         zone_cursor = 0;
                         screen = ZONES;
                         break;
@@ -428,17 +462,14 @@ static void task_ui(void *argument)
                             fm_editor = (FmEditor){.cursor = view->mode == RADIO_VFO ? 0u : 1u};
                             screen = FM_OPTIONS;
                         } else if (idx == 1u) {
-                            packet_section_open(PROGRAM, PACKET_SECTION_MDC);
+                            packet_menu_open(PROGRAM);
                             screen = PACKETS;
                         } else if (idx == 2u) {
-                            packet_section_open(PROGRAM, PACKET_SECTION_APRS);
-                            screen = PACKETS;
-                        } else if (idx == 3u) {
                             notice = view->mode != RADIO_VFO ? TR(STR_SELECT_VFO_FIRST) :
                                      view->vfo.power == FM_POWER_ULTRA_LOW ? TR(STR_ULTRA_LOW_NOT_SAVED) :
                                      save_working_vfo(view) ? TR(STR_VFO_SAVED) :
                                                               TR(STR_SAVE_FAILED_RETRY);
-                        } else if (idx == 4u) {
+                        } else if (idx == 3u) {
                             if (fm_settings(view)->power == FM_POWER_ULTRA_LOW) {
                                 notice = TR(STR_ULTRA_LOW_NOT_SAVED);
                             } else {
@@ -446,7 +477,7 @@ static void task_ui(void *argument)
                                 digits = 0;
                                 screen = STORE_CHANNEL;
                             }
-                        } else if (idx == 5u) {
+                        } else if (idx == 4u) {
                             screen = DETAILS;
                         }
                     }
@@ -471,7 +502,7 @@ static void task_ui(void *argument)
                 }
             } else if (screen == ZONES) {
                 if (back) {
-                    screen = MENU;
+                    screen = zones_return;
                 } else if (move) {
                     zone_cursor = move_selection(zone_cursor, indexed_zone_count() + 1u, pressed);
                 } else if (confirm) {
@@ -494,15 +525,40 @@ static void task_ui(void *argument)
                         }
                     }
                 }
-            } else if (screen == FM_OPTIONS) {
-                if (!handle_fm_editor(&fm_editor, view, pressed)) {
-                    screen = PROGRAM;
+            } else if (screen == REPLY) {
+                if (back) {
+                    screen = HOME;
+                } else if (move && recent.type == 2u) {
+                    reply_group = !reply_group;
+                } else if (confirm) {
+                    DmrEditor reply = {.editing = true, .count = 8, .value = reply_group};
+                    dmr_id_text(reply.entry, reply_group ? recent.destination : recent.source);
+                    for (unsigned i = 0; i < reply.count; ++i)
+                        if (reply.entry[i] < '0' || reply.entry[i] > '9') reply.error = TR(STR_INVALID_TARGET_ID);
+                    if (!reply.error) {
+                        view->memory_scan = false;
+                        handle_dmr_editor(&reply, view, KEY_MENU);
+                    }
+                    notice = reply.error;
+                    recent.source = 0;
+                    dmr = (DmrStatus){0};
+                    screen = HOME;
                 }
+            } else if (screen == FM_OPTIONS) {
+                bool editing = fm_editor.editing;
+                if (!handle_fm_editor(&fm_editor, view, pressed) ||
+                    (fm_editor.quick && editing && confirm && !fm_editor.editing)) {
+                    screen = fm_editor.quick ? HOME : PROGRAM;
+                }
+                if (fm_editor.quick) quick_field[view->mode] = fm_editor.cursor;
             } else if (screen == DMR_OPTIONS) {
+                bool editing = dmr_editor.editing;
                 if (!handle_dmr_editor(&dmr_editor, view, pressed) ||
-                    (dmr_options_return == HOME && !dmr_editor.editing)) {
+                    (dmr_options_return == HOME && !dmr_editor.editing &&
+                     (!dmr_editor.quick || (editing && confirm)))) {
                     screen = dmr_options_return;
                 }
+                if (dmr_editor.quick) quick_field[view->mode] = dmr_editor.cursor;
             } else if (screen == DMR_DIRECTORY) {
                 if (back) {
                     screen = MENU;
@@ -519,10 +575,16 @@ static void task_ui(void *argument)
                     }
                 }
             } else if (screen == TOOLS) {
-                if (editing_user_power) {
+                if (editing_led) {
+                    if (back) editing_led = false;
+                    else if (move) led_value = !led_value;
+                    else if (confirm) {
+                        request.led_enabled = led_value;
+                        editing_led = false;
+                    }
+                } else if (editing_user_power) {
                     if (back) editing_user_power = false;
-                    else if (move) user_level = move_selection(user_level, FM_POWER_COUNT,
-                                                              pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+                    else if (move) user_level = move_selection(user_level, FM_POWER_COUNT, pressed);
                     else if (confirm) {
                         notice = save_user_power(view, user_level);
                         editing_user_power = notice != NULL;
@@ -542,7 +604,8 @@ static void task_ui(void *argument)
                         editing_user_power = true;
                         user_level = user_power();
                     } else if (tool_cursor == 2) {
-                        request.led_enabled = !request.led_enabled;
+                        editing_led = true;
+                        led_value = request.led_enabled;
                     } else if (tool_cursor == 3) {
                         info_counters = false;
                         screen = INFO;
@@ -756,8 +819,10 @@ static void task_ui(void *argument)
             lcd_begin();
             switch (screen) {
             case HOME:
-                draw_home(view, &(HomeViewState){&fm, &dmr, entry, notice, locked, monitoring});
+                draw_home(view, &(HomeViewState){&fm, &dmr, entry, notice, locked, monitoring,
+                    recent.source && !view->memory_scan && recent_revision == request.dmr_revision});
                 break;
+            case REPLY: draw_reply(&recent, reply_group); break;
             case PACKETS: draw_packets(view, notice); break;
             case MENU: draw_menu(menu_cursor, view->mode, packet_active_mode()); break;
             case PROGRAM: draw_program(program_cursor, view->mode, packet_active_mode(), notice); break;
@@ -774,11 +839,12 @@ static void task_ui(void *argument)
             case STORE_CHANNEL: draw_store_channel(entry, notice); break;
             case SMS: draw_sms(&sms); break;
             case TOOLS:
-                if (editing_user_power) {
-                    draw_header_bar(TR(STR_GLOBAL_POWER), 1u, 1u);
-                    lcd_text(2, 16, fm_power_label(user_level));
-                    lcd_text(2, 32, TR(STR_LINKED_CHANNELS));
-                    lcd_text(2, 48, notice ? notice : TR(STR_OK_SAVE_BACK_UNDO));
+                if (editing_led) {
+                    draw_header_bar(TR(STR_LED), 1, 1);
+                    choice_row(0, TR(STR_OFF), !request.led_enabled, !led_value);
+                    choice_row(1, TR(STR_ON), request.led_enabled, led_value);
+                } else if (editing_user_power) {
+                    draw_power_options(TR(STR_GLOBAL_POWER), user_power(), user_level, notice);
                 } else draw_tools(tool_cursor, request.led_enabled, notice);
                 break;
             case INFO: draw_info(info_counters); break;

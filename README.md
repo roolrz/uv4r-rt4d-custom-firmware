@@ -9,7 +9,7 @@ Source-available FreeRTOS firmware, browser-based Web CPS (with guided backup, f
 
 ![DM-UV4R Custom Firmware UI Preview (English)](docs/images/ui-preview-en.png)
 
-*Pixel-exact 128×64 LCD renders (top: DMR channel standby with 11-bar S1–S9+20 S-meter & dBm RSSI, FM VFO standby, dedicated DMR incoming call view; bottom: phone-style icon carousel menu, DMR call target dialer, Display & keys / Language settings).*
+*Pixel-exact 128×64 LCD renders (top: DMR channel standby with 11-bar S1–S9+20 S-meter & dBm RSSI, FM VFO standby, dedicated DMR incoming call view; bottom: icon carousel menu, DMR call target dialer, Display & keys / Language settings).*
 
 > [!WARNING]
 > **Work in Progress & Disclaimer — Read Before Flashing**
@@ -24,7 +24,7 @@ Source-available FreeRTOS firmware, browser-based Web CPS (with guided backup, f
 
 | Directory | Description | Status |
 | --- | --- | --- |
-| [`firmware/`](firmware/) | Standalone FreeRTOS V11.3.0 application for AT32F423 (`0x08002800`), supporting analog FM, DMR via HF6853 (memory & VFO DMR), bilingual EN/ZH catalog i18n, 128×64 standard S-meter (11-bar S1–S9+20 + dBm RSSI) home screen with softkeys & dedicated RX/TX call view, phone-style icon carousel menu, power-off channel/language resume, 3-level/global power, hardware-verified 1200 baud Bell 202 APRS TX/RX (Mic-E decoding, Yaesu-style pop-up, Station List & Message List), MDC1200, cached DMR call log, DMR SMS browser, USART6 debug console, and PTT flashing tools. | Active WIP |
+| [`firmware/`](firmware/) | Standalone FreeRTOS V11.3.0 application for AT32F423 (`0x08002800`), supporting analog FM, DMR via HF6853 (memory & VFO DMR), bilingual EN/ZH catalog i18n, 128×64 standard S-meter (11-bar S1–S9+20 + dBm RSSI) home screen with softkeys & dedicated RX/TX call view, icon carousel menu with numeric shortcuts, radio button settings and an FM signaling selector, power-off channel/language resume, 3-level/global power, hardware-verified 1200 baud Bell 202 APRS TX/RX (Mic-E decoding, Yaesu-style pop-up, Station List & Message List), MDC1200, cached DMR call log, DMR SMS browser, USART6 debug console, and PTT flashing tools. | Active WIP |
 | [`web-cps/`](web-cps/) | Zero-dependency bilingual (EN/ZH) static HTML/CSS/JS Web CPS (Web Serial + optional Python local serial bridge `local.py`, protocol v1/v2/v3). Edits FM/DMR channels, zones (`Z1–Z250`), contacts, RX groups, device settings, MDC1200/APRS, and includes a guided **Firmware & Backup** workflow (flash Dumper → full backup ZIP → flash/restore firmware → safe codeplug restore from `spi-nor.bin`). | Active WIP |
 | [`dumper-restorer/`](dumper-restorer/) | Read-only 2 KiB dumper (`0x08002800–0x08002FFF`) and Python backup/merge CLI for dumping MCU Flash (including the 10 KiB Bootloader), AT32 system boot memory, user option bytes, and external SPI NOR. | Functional |
 | [`hf685x/`](hf685x/) | Offline modular reconstruction, C adapter verification, and M17 baseband experiments for the HF685x (FM100B V1.2.0.32) digital module. **Research & QEMU simulation only — DO NOT flash to a radio.** | Research WIP |

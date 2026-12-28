@@ -29,6 +29,12 @@ void enter_digit(char entry[10], unsigned *count, unsigned digit, bool vfo)
     ++*count;
 }
 
+static void delete_digit(FmEditor *editor, bool frequency)
+{
+    unsigned n = --editor->count;
+    editor->entry[n + (frequency && n > 3u)] = 0;
+}
+
 uint32_t parse_entry(const char *entry, unsigned base)
 {
     uint32_t number = 0;
@@ -144,17 +150,27 @@ static void draw_fm_value(Line *line, const FmSettings *settings, unsigned field
     }
 }
 
-static void draw_memory_power(const FmEditor *editor, bool digital)
+void draw_power_options(const char *title, unsigned current, unsigned focus, const char *error)
 {
-    draw_header_bar(editor->follow ? TR(STR_GLOBAL_POWER) :
-                    digital ? TR(STR_DMR_POWER) : TR(STR_CHANNEL_POWER), 1u, 1u);
-    lcd_text(2, 16, fm_power_label((FmPower)editor->value));
-    lcd_text(2, 32, editor->follow ? TR(STR_HASH_USE_FIXED) :
-                                      TR(STR_HASH_USE_GLOBAL));
-    lcd_text(2, 49, editor->error ? editor->error :
-                    editor->follow ? TR(STR_OK_SAVES_FOR_ALL) :
-                                     TR(STR_OK_SAVE_BACK_UNDO));
+    draw_header_bar(error ? error : title, 1, 1);
+    for (unsigned i = 0; i < FM_POWER_COUNT; ++i)
+        choice_row(i, i == FM_POWER_ULTRA_LOW ? TR(STR_ULOW_TEST) : fm_power_label((FmPower)i),
+                   i == current, i == focus);
 }
+
+static void draw_memory_power(const RadioView *view, const FmEditor *editor, bool digital)
+{
+    const char *title = editor->follow ? TR(STR_GLOBAL_POWER) :
+                        digital ? TR(STR_DMR_POWER) : TR(STR_CHANNEL_POWER);
+    unsigned current = editor->follow ? user_power() :
+                       digital ? dmr_power(view) : view->memory_fm.power;
+    draw_power_options(title, current, editor->value, editor->error);
+    if (!editor->error) lcd_right_text(126, 0, editor->follow ? TR(STR_HASH_USE_FIXED) : TR(STR_HASH_USE_GLOBAL));
+}
+
+static const unsigned fm_choices[FM_EDIT_COUNT] = {
+    FM_STEP_COUNT, FM_SQL_MAX + 1u, 2, 0, 4, 4, FM_POWER_COUNT, 64, 3, 2
+};
 
 static void memory_power_key(FmEditor *editor, RadioView *view, uint32_t pressed)
 {
@@ -163,7 +179,7 @@ static void memory_power_key(FmEditor *editor, RadioView *view, uint32_t pressed
         editor->follow = !editor->follow;
         if (editor->follow) editor->value = user_power();
     } else if (pressed & (KEY_UP | KEY_DOWN)) {
-        editor->value = move_selection(editor->value, FM_POWER_COUNT, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+        editor->value = move_selection(editor->value, FM_POWER_COUNT, pressed);
     } else if (pressed & KEY_MENU) {
         editor->error = save_power(view, editor->follow, (FmPower)editor->value);
         editor->editing = editor->error != NULL;
@@ -175,25 +191,38 @@ void draw_fm_options(const RadioView *view, const FmEditor *editor)
     bool vfo = view->mode == RADIO_VFO;
     const FmSettings *settings = vfo ? &view->vfo : &view->memory_fm;
     if (!vfo && editor->editing && editor->cursor == FM_EDIT_POWER) {
-        draw_memory_power(editor, false);
+        draw_memory_power(view, editor, false);
         return;
     }
     Line line = {0};
     unsigned selected = editor->cursor;
     if (editor->editing) {
-        draw_header_bar(fm_field_label(selected), 1u, 1u);
-        draw_fm_value(&line, settings, selected, editor);
-        draw_line(16, &line);
-        if (selected == FM_EDIT_TX_FREQ) {
-            lcd_text(2, 32, TR(STR_DIGITS_0_SIMPLEX));
-        } else if (selected == FM_EDIT_RX_TONE || selected == FM_EDIT_TX_TONE) {
-            lcd_text(2, 32, editor->value == TONE_CTCSS ? TR(STR_CTCSS_HINT) :
-                            editor->value >= TONE_DCS ? TR(STR_DCS_HINT) :
-                                                        TR(STR_ARROWS_SET_TYPE));
-        } else if (selected == FM_EDIT_POWER && editor->value == FM_POWER_ULTRA_LOW) {
-            lcd_text(2, 32, TR(STR_OUTPUT_UNMEASURED));
+        const char *title = fm_field_label(selected);
+        unsigned saved = fm_edit_value(settings, selected);
+        if (selected == FM_EDIT_POWER) {
+            draw_power_options(title, saved, editor->value, editor->error);
+        } else if (selected == FM_EDIT_TX_FREQ || ((selected == FM_EDIT_RX_TONE ||
+                   selected == FM_EDIT_TX_TONE) && editor->tone_entry)) {
+            draw_header_bar(editor->error ? editor->error : title, 1, 1);
+            if (!editor->count) {
+                if (selected == FM_EDIT_TX_FREQ) {
+                    if (settings->tx_10hz) line_frequency(&line, settings->tx_10hz);
+                } else if (saved == editor->value) line_tone(&line, fm_edit_tone(settings, selected));
+            }
+            input_box(editor->count ? editor->entry : line.text);
+            lcd_text(2, 48, selected == FM_EDIT_TX_FREQ ? TR(STR_DIGITS_0_SIMPLEX) :
+                        editor->value == TONE_CTCSS ? TR(STR_CTCSS_HINT) : TR(STR_DCS_HINT));
+        } else {
+            unsigned count = fm_choices[selected];
+            unsigned first = choice_start(editor->value, count);
+            draw_header_bar(editor->error ? editor->error : title, editor->value + 1, count);
+            for (unsigned i = first; i < count && i < first + LIST_ROWS; ++i) {
+                FmEditor candidate = {.editing = true, .value = i};
+                line = (Line){0};
+                draw_fm_value(&line, settings, selected, &candidate);
+                choice_row(i - first, line.text, saved == i, editor->value == i);
+            }
         }
-        lcd_text(2, 48, editor->error ? editor->error : TR(STR_OK_SAVE_BACK_UNDO));
         return;
     }
     unsigned first = vfo ? 0u : 1u;
@@ -288,6 +317,13 @@ bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
         if (!editor->editing) {
             return false;
         }
+        if (editor->tone_entry) {
+            editor->tone_entry = false;
+            editor->count = 0;
+            editor->entry[0] = 0;
+            editor->error = NULL;
+            return true;
+        }
         editor->editing = false;
         return true;
     }
@@ -297,6 +333,7 @@ bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
             editor->cursor = first + move_selection(field - first, FM_EDIT_COUNT - first, pressed);
         } else if (pressed & KEY_MENU) {
             editor->editing = true;
+            editor->tone_entry = false;
             editor->follow = follows_user(view);
             editor->value = fm_edit_value(settings, field);
             editor->entry[0] = '\0';
@@ -313,23 +350,28 @@ bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
     int digit = key_digit(pressed);
     bool tone = field == FM_EDIT_RX_TONE || field == FM_EDIT_TX_TONE;
     if (pressed & KEY_MENU) {
-        editor->editing = !fm_apply_edit(settings, editor);
+        if (tone && editor->value && !editor->tone_entry) editor->tone_entry = true;
+        else {
+            editor->editing = !fm_apply_edit(settings, editor);
+            if (!editor->editing) editor->tone_entry = false;
+        }
     } else if (digit >= 0 && (field == FM_EDIT_TX_FREQ || (tone && editor->value))) {
+        editor->tone_entry = tone;
         unsigned limit = field == FM_EDIT_TX_FREQ ? 8u : editor->value == TONE_CTCSS ? 4u : 3u;
         if (editor->count == limit) {
             editor->count = 0;
         }
         enter_digit(editor->entry, &editor->count, (unsigned)digit, field == FM_EDIT_TX_FREQ);
         editor->error = NULL;
+    } else if ((pressed & KEY_STAR) && editor->count) {
+        delete_digit(editor, field == FM_EDIT_TX_FREQ);
+        editor->error = NULL;
     } else if (pressed & KEY_HASH) {
         editor->entry[0] = '\0';
         editor->count = 0;
         editor->error = NULL;
-    } else if (move && field != FM_EDIT_TX_FREQ) {
-        static const unsigned choices[FM_EDIT_COUNT] = {
-            FM_STEP_COUNT, FM_SQL_MAX + 1u, 2, 0, 4, 4, FM_POWER_COUNT, 64, 3, 2
-        };
-        editor->value = move_selection(editor->value, choices[field], pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+    } else if (move && !editor->tone_entry && field != FM_EDIT_TX_FREQ) {
+        editor->value = move_selection(editor->value, fm_choices[field], pressed);
         editor->entry[0] = '\0';
         editor->count = 0;
         editor->error = NULL;
@@ -358,6 +400,8 @@ static void format_display_value(Line *line, unsigned field, unsigned value)
     }
 }
 
+static const unsigned display_choices[DISPLAY_COUNT] = {UI_LANG_PREF_COUNT, 5, 64, 51, 64};
+
 void draw_display_options(const DisplaySettings *display, const char *notice)
 {
     const char *const labels[] = {
@@ -366,12 +410,14 @@ void draw_display_options(const DisplaySettings *display, const char *notice)
     };
     Line line = {0};
     if (display->editing) {
-        draw_header_bar(labels[display->cursor], 1u, 1u);
-        line_text(&line, "< ");
-        format_display_value(&line, display->cursor, display->value);
-        line_text(&line, " >");
-        lcd_centered_text(16, 16, line.text);
-        lcd_text(2, 48, TR(STR_OK_SAVE_BACK_UNDO));
+        unsigned field = display->cursor, count = display_choices[field];
+        unsigned first = choice_start(display->value, count);
+        draw_header_bar(labels[field], display->value + 1u, count);
+        for (unsigned i = first; i < count && i < first + LIST_ROWS; ++i) {
+            line = (Line){0};
+            format_display_value(&line, field, i);
+            choice_row(i - first, line.text, display->values[field] == i, display->value == i);
+        }
         return;
     }
     unsigned pages = (DISPLAY_COUNT + LIST_ROWS - 1u) / LIST_ROWS;
@@ -419,21 +465,9 @@ bool handle_display_options(DisplaySettings *display, uint32_t pressed)
         }
         display->editing = false;
     } else if (move) {
-        static const unsigned choices[DISPLAY_COUNT] = {UI_LANG_PREF_COUNT, 5, 64, 51, 64};
-        unsigned count = choices[field];
-        if (field == DISPLAY_LANGUAGE) {
-            display->value = (display->value + (pressed & KEY_UP ? 1u : count - 1u)) % count;
-            ui_i18n_set_pref((UiLangPref)display->value);
-        } else {
-            if ((pressed & KEY_UP) && display->value < count - 1u) {
-                ++display->value;
-            } else if ((pressed & KEY_DOWN) && display->value) {
-                --display->value;
-            }
-            if (field == DISPLAY_CONTRAST) {
-                lcd_set_contrast((uint8_t)display->value);
-            }
-        }
+        display->value = move_selection(display->value, display_choices[field], pressed);
+        if (field == DISPLAY_LANGUAGE) ui_i18n_set_pref((UiLangPref)display->value);
+        if (field == DISPLAY_CONTRAST) lcd_set_contrast((uint8_t)display->value);
     }
     return true;
 }
@@ -596,47 +630,32 @@ void draw_dmr_options(const RadioView *view, const DmrEditor *editor)
             lcd_invert_rect(1, 0, bw + 2u, 15);
             lcd_text(bw + 6u, 0, TR(STR_TEMPORARY_TARGET));
             if (editor->count) {
-                lcd_right_text(126, 0, "#C");
+                lcd_right_text(126, 0, TR(STR_CLEAR_INPUT));
             }
             lcd_rect(0, 15, 128, 1);
-            lcd_frequency(8, 16, editor->count ? editor->entry : target);
-            lcd_text(2, 33, editor->error ? editor->error : TR(STR_CALL_TOGGLE_HINT));
-            lcd_rect(0, 48, 128, 1);
-            lcd_text(2, 49, TR(STR_SOFTKEY_OK));
-            lcd_right_text(126, 49, TR(STR_SOFTKEY_CANCEL));
-            return;
+            input_box(editor->count ? editor->entry : target);
+            lcd_text(2, 48, editor->error ? editor->error : TR(STR_CALL_TOGGLE_HINT));
         } else if (editor->cursor == DMR_EDIT_POWER) {
-            if (vfo) {
-                draw_header_bar(TR(STR_DMR_POWER), 1u, 1u);
-                lcd_text(2, 16, fm_power_label((FmPower)editor->value));
-                if (editor->value == FM_POWER_ULTRA_LOW) {
-                    lcd_text(2, 32, TR(STR_OUTPUT_UNMEASURED));
-                }
-                lcd_text(2, 49, TR(STR_OK_SAVE_BACK_UNDO));
-            } else {
-                draw_memory_power(editor, true);
-            }
-            return;
+            if (vfo) draw_power_options(TR(STR_DMR_POWER), dmr_power(view), editor->value, editor->error);
+            else draw_memory_power(view, editor, true);
         } else if (vfo && editor->cursor == DMR_EDIT_PRESET) {
-            draw_header_bar(TR(STR_TX_FREQ), 1u, 1u);
-            if (editor->count) {
-                lcd_frequency(4, 16, editor->entry);
-            } else if (view->vfo.tx_10hz) {
-                line_frequency(&line, view->vfo.tx_10hz);
-                lcd_frequency(4, 16, line.text);
-            } else {
-                lcd_text(2, 16, TR(STR_SIMPLEX));
-            }
-            lcd_text(2, 35, editor->error ? editor->error : TR(STR_DIGITS_0_SIMPLEX));
-            lcd_text(2, 49, TR(STR_OK_SAVE_BACK_UNDO));
-            return;
+            draw_header_bar(editor->error ? editor->error : TR(STR_TX_FREQ), 1, 1);
+            if (view->vfo.tx_10hz) line_frequency(&line, view->vfo.tx_10hz);
+            input_box(editor->count ? editor->entry : line.text);
+            lcd_text(2, 48, TR(STR_DIGITS_0_SIMPLEX));
         } else {
-            draw_header_bar(editor->cursor == DMR_EDIT_SLOT ? TR(STR_TIME_SLOT) :
-                                                              TR(STR_COLOR_CODE), 1u, 1u);
-            line_number(&line, editor->value);
-            draw_line(16, &line);
+            bool slot = editor->cursor == DMR_EDIT_SLOT;
+            unsigned count = slot ? 2 : 16;
+            unsigned start = choice_start(editor->value - slot, count);
+            unsigned saved = slot ? profile->channel.time_slot : profile->channel.color_code;
+            draw_header_bar(slot ? TR(STR_TIME_SLOT) : TR(STR_COLOR_CODE), editor->value + !slot, count);
+            for (unsigned i = start; i < count && i < start + LIST_ROWS; ++i) {
+                line = (Line){0};
+                if (slot) line_text(&line, "TS ");
+                line_number(&line, i + slot);
+                choice_row(i - start, line.text, saved == i + slot, editor->value == i + slot);
+            }
         }
-        lcd_text(2, 49, editor->error ? editor->error : TR(STR_OK_SAVE_BACK_UNDO));
         return;
     }
     unsigned pages = (DMR_EDIT_COUNT + LIST_ROWS - 1u) / LIST_ROWS;
@@ -722,7 +741,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
         if (vfo) {
             if (move) {
                 editor->value = move_selection(editor->value, FM_POWER_COUNT,
-                                               pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+                                               pressed);
             } else if (pressed & KEY_MENU) {
                 view->vfo.power = (FmPower)editor->value;
                 sync_vfo_dmr(view);
@@ -741,12 +760,19 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             }
             enter_digit(editor->entry, &editor->count, (unsigned)digit, true);
             editor->error = NULL;
+        } else if ((pressed & KEY_STAR) && editor->count) {
+            delete_digit(editor, true);
+            editor->error = NULL;
         } else if (pressed & KEY_HASH) {
             editor->count = 0;
             editor->entry[0] = '\0';
             editor->error = NULL;
         } else if (pressed & KEY_MENU) {
-            if (!editor->count || (editor->count == 1u && editor->entry[0] == '0')) {
+            if (!editor->count) {
+                editor->editing = false;
+                return true;
+            }
+            if (editor->count == 1u && editor->entry[0] == '0') {
                 view->vfo.tx_10hz = 0;
             } else if (editor->count < 6u) {
                 editor->error = TR(STR_USE_6_8_DIGITS);
@@ -777,6 +803,9 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
             }
             enter_digit(editor->entry, &editor->count, (unsigned)digit, false);
             editor->error = NULL;
+        } else if ((pressed & KEY_STAR) && editor->count) {
+            delete_digit(editor, false);
+            editor->error = NULL;
         } else if (pressed & KEY_HASH) {
             editor->count = 0;
             editor->entry[0] = '\0';
@@ -786,7 +815,7 @@ bool handle_dmr_editor(DmrEditor *editor, RadioView *view, uint32_t pressed)
         if (editor->cursor == DMR_EDIT_SLOT) {
             editor->value = editor->value == 1 ? 2u : 1u;
         } else {
-            editor->value = move_selection(editor->value, 16, pressed & KEY_UP ? KEY_DOWN : KEY_UP);
+            editor->value = move_selection(editor->value, 16, pressed);
         }
     }
     if (pressed & KEY_MENU) {

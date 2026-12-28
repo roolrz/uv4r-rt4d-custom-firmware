@@ -110,7 +110,7 @@ def main() -> None:
     cps_dst.mkdir()
     cps_files = (
         "index.html", "style.css", "i18n.js", "codeplug.js", "directory.js", "serial.js",
-        "maintenance.js", "app.js", "local.js", "local.py", "reconnect.command", "README.md"
+        "maintenance.js", "editing.js", "bulk.js", "workspace.js", "app.js", "local.js", "local.py", "reconnect.command", "README.md"
     )
     for name in cps_files:
         shutil.copy2(ROOT / "web-cps" / name, cps_dst / name)

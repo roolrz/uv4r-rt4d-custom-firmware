@@ -26,7 +26,7 @@ typedef enum {
 } ChannelResult;
 typedef enum {
     HOME, MENU, CHANNELS, FM_OPTIONS, SMS, TOOLS, INFO, CPS, DETAILS, ZONES, DMR_OPTIONS, DISPLAY_OPTIONS,
-    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS, PROGRAM
+    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS, PROGRAM, REPLY
 } Screen;
 
 typedef struct {
@@ -51,6 +51,7 @@ typedef struct {
     unsigned slot;
     unsigned side;
     unsigned zone_index;
+    bool digital_vfo;
     bool memory_valid;
     bool memory_scan;
     bool zone_active;
@@ -72,6 +73,8 @@ typedef struct {
     unsigned value;
     unsigned count;
     bool editing;
+    bool quick;
+    bool tone_entry;
     bool follow;
     char entry[10];
     const char *error;
@@ -182,6 +185,10 @@ void line_step(Line *line, unsigned step);
 void line_slot(Line *line, unsigned slot);
 
 void draw_line(unsigned y, Line *line);
+unsigned choice_start(unsigned focus, unsigned count);
+void choice_row(unsigned row, const char *label, bool current, bool focused);
+void input_box(const char *value);
+void draw_power_options(const char *title, unsigned current, unsigned focus, const char *error);
 void draw_header_bar(const char *title, unsigned page, unsigned pages);
 void draw_info(bool counters);
 typedef struct {
@@ -191,15 +198,14 @@ typedef struct {
     const char *notice;
     bool locked;
     bool monitoring;
+    bool reply;
 } HomeViewState;
-
-typedef enum { PACKET_SECTION_ROOT, PACKET_SECTION_MDC, PACKET_SECTION_APRS } PacketSection;
 
 void packet_ui_load(uint8_t *scratch);
 bool append_packet_mode(unsigned offset, const uint8_t entry[4]);
 bool packet_ui_refresh(RadioView *, PacketConfig *);
 void packet_menu_open(Screen from);
-void packet_section_open(Screen from, PacketSection section);
+const char *signaling_name(PacketMode mode);
 void packet_log_open(Screen from);
 void packet_aprs_lists_open(Screen from);
 void packet_inbox_open(Screen from);
@@ -213,6 +219,7 @@ Screen packet_menu_key(RadioView *, uint32_t, const char **);
 void draw_packets(const RadioView *view, const char *notice);
 bool packet_command(char *);
 bool draw_packet_banner(unsigned y);
+void draw_reply(const Hf6853Call *call, bool group);
 void draw_home(const RadioView *view, const HomeViewState *state);
 unsigned menu_item_count(RadioMode mode);
 MenuItem menu_item_at(RadioMode mode, unsigned index);

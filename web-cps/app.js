@@ -42,6 +42,7 @@ function notice(text,bad=false) {
 }
 function report(label,n,total) { notice(label+'  ·  '+n+' / '+total+t('　请保持连接','  Keep cable connected')); }
 function status() {
+  editingStatus();
   const online=radio?.ready;
   $('#state').textContent=online?radio.adapter+(radio.writable?t(' · 可写',' · Writable'):t(' · 只读',' · Read-only')):t('未连接','Disconnected');
   $('#state').classList.toggle('online',!!online);
@@ -49,68 +50,11 @@ function status() {
   $('#adapter').hidden=$('#refreshPorts').hidden=!!online || !localPort;
   $('#read').disabled=localPort && !online && !$('#adapter').value;
   $('#read').textContent=online?t('重新读取','Re-read'):localPort?t('读取本机串口','Read Local Port'):t('连接并读取','Connect & Read');
-  $('#write').disabled=busy || pending || !online || !radio.writable || project.demo ||
-    !project.edits.size || !radio.snapshot || !same(radio.snapshot,project.base);
-  $('#download').disabled=pending;
+  $('#write').disabled=busy || draftsByItem.size || !online || !radio.writable || project.demo ||
+    (!pending && !project.edits.size) || !radio.snapshot || !same(radio.snapshot,project.base);
+  $('#download').disabled=!!draftsByItem.size;
   $('#source').textContent=(project.demo?t('示例项目 · 禁止写入','Sample Project · Write Disabled'):t('DM-UV4R · 本地项目','DM-UV4R · Local Project'))+'　/　Web CPS v'+(hasZones(project.data)?'3':hasDirectory(project.data)?t('2 · 区域不可用','2 · Zones unavailable'):t('1 · 通讯录不可用','1 · Directory unavailable'));
-  $('#changes').textContent=(pending?t('表单尚未应用　·　','Unapplied form edits  ·  '):'')+t(project.edits.size+' 项修改　/　'+project.sectors().length+' 个扇区',project.edits.size+' edit(s)  /  '+project.sectors().length+' sector(s)');
-}
-function canLeave() { return !pending || confirm(t('放弃表单内尚未应用的修改？','Discard unapplied changes in the form?')); }
-function firstSlot(empty) {
-  for (let i=1;i<=CAPACITY;i++) if (blank(record(project.data,i))===empty) return i;
-}
-function table() {
-  const q=$('#search').value.toLowerCase().trim(), type=$('#filter').value;
-  const body=$('tbody');
-  body.replaceChildren();
-  const map=mdcMap(project.data), powers=powerMap(project.data), modes=channelModes(project.data);
-  let count=0;
-  for (let i=1;i<=CAPACITY;i++) {
-    const c=fields(project.data,i,map,powers,modes);
-    if (!c) continue;
-    count++;
-    const number=String(i).padStart(4,'0');
-    const signal=c.mdcEnabled==='1'?'MDC':options.aprs[c.aprs]||'';
-    if (type && type!==c.mode && !signal.startsWith(type)) continue;
-    const target=c.mode==='DMR' && hasDirectory(project.data) && +c.contact<=limits.C ?
-      entry(project.data,'C'+c.contact):null;
-    const destination=target && !target.locked ? ['ID ','TG ',t('全呼 ','All ')][target.kind]+target.number:'';
-    if (![number,c.name,c.rx,c.tx,signal,target?.name,destination].join(' ').toLowerCase().includes(q)) continue;
-    const row=body.insertRow();
-    row.dataset.slot=i;
-    row.tabIndex=0;
-    row.classList.toggle('selected',key===i);
-    row.classList.toggle('modified',project.edits.has(i));
-    row.onclick=()=>{ if (canLeave()) { key=i; render(); } };
-    row.onkeydown=e=>{ if (e.key==='Enter') row.click(); };
-    const tag=document.createElement('span');
-    tag.className=c.mode;
-    tag.textContent=c.mode==='锁定'?t('锁定','Locked'):c.mode;
-    row.insertCell().textContent=number;
-    const name=row.insertCell();
-    name.textContent=c.name||'—';
-    if (c.mode==='DMR') {
-      const info=document.createElement('small');
-      info.className='dmr-info';
-      info.textContent=(destination||t('联系人 #','Contact #')+c.contact)+' · CC'+c.color+' · TS'+c.slot;
-      name.append(info);
-    }
-    const cell=row.insertCell();
-    cell.append(tag);
-    if (signal && signal!==options.aprs[0]) {
-      const badge=document.createElement('small');
-      badge.className='signal';
-      badge.textContent=signal;
-      cell.append(badge);
-    }
-    row.insertCell().textContent=c.rx||'—';
-    row.insertCell().textContent=c.tx||'—';
-    row.insertCell().textContent=!c.tx?'—':c.listen==='1'?t('只收','RX Only'):c.power==='3'?t('全局·','Global·')+options.userPower[powers.user]:options.power[c.power];
-  }
-  $('#count').textContent=count+' / 1024';
-  $('#empty').hidden=!!body.rows.length;
-  $('#add').disabled=count===1024;
-  organize();
+  $('#changes').textContent=(pending?t('切换时自动保存到项目　·　','Auto-save on navigation  ·  '):'')+t(project.edits.size+' 项修改　/　'+project.sectors().length+' 个扇区',project.edits.size+' edit(s)  /  '+project.sectors().length+' sector(s)');
 }
 const labels={};
 const options={};
@@ -126,7 +70,7 @@ function refreshI18nTables() {
   kinds.splice(0,3,t('单呼','Private'),t('组呼','Group'),t('全呼','All Call'));
   Object.assign(labels,{
     kind:t('呼叫类型','Call Type'),number:t('DMR ID / TG','DMR ID / TG'),members:t('组呼成员编号','Group Members'),
-    signal:t('信道数据模式','Channel Data Mode'),aprs:'APRS',
+    signal:t('信令','Signaling'),aprsMode:t('APRS 工作模式','APRS Mode'),aprs:'APRS',
     via1:t('第一跳 · 可留空直发','Hop 1 · Blank for Direct'),via2:t('第二跳 · 可选','Hop 2 · Optional'),
     compactPower:t('机身功率记录','On-radio Power Log'),userPower:t('全局用户功率','Global User Power'),
     mdcEnabled:'MDC1200',name:t('信道名','Channel Name'),rx:t('接收频率 · MHz','RX Frequency · MHz'),
@@ -147,7 +91,8 @@ function refreshI18nTables() {
     options[name]=Array.from({length:max+1},(_,i)=>String(i));
   Object.assign(options,{
     kind:kinds,
-    signal:[t('普通语音','Voice Only'),t('MDC1200 · PTT ID','MDC1200 · PTT ID'),t('APRS · 按 PTT 发位置','APRS · TX Position on PTT'),t('APRS · 按 PTT 发短信','APRS · TX Message on PTT'),t('APRS · 仅接收','APRS · RX Only')],
+    signal:[t('无','None'),'MDC1200','APRS'],
+    aprsMode:{2:t('按 PTT 发位置','Send Position on PTT'),3:t('按 PTT 发短信','Send Message on PTT'),4:t('仅接收','RX Only')},
     aprs:{0:t('关闭','Off'),2:t('APRS 位置','APRS Pos'),3:t('APRS 短信','APRS Msg'),4:t('APRS 监听','APRS RX')},
     compactPower:[t('保留记录','Keep Log'),t('整理并保留当前功率','Compact & Keep Current Power')],
     mdcEnabled:[t('关闭','Off'),t('开启','On')],
@@ -169,7 +114,7 @@ refreshI18nTables();
 function field(k,value,parent=$('#inputs')) {
   const label=document.createElement('label'), choices=options[k];
   label.textContent=k==='name' && directoryPage()?(page==='contacts'?t('联系人名称','Contact Name'):page==='groups'?t('接收组名称','RX Group Name'):t('区域名称','Zone Name')):labels[k];
-  label.classList.toggle('wide',['name','position','text','mdc','dmr','id','signal'].includes(k));
+  label.classList.toggle('wide',['name','position','text','mdc','dmr','id','signal','aprsMode'].includes(k));
   const el=document.createElement(choices?'select':'input');
   if (choices) for (const [v,title] of Object.entries(choices)) el.add(new Option(title,v));
   if (k==='power' && !powerMap(project.data)) el.options.length=2;
@@ -188,13 +133,24 @@ function group(title,parent=$('#inputs')) {
   h.textContent=title;
   parent.append(h);
 }
+function encodeSignaling(data) {
+  if (!('signal' in data)) return;
+  data.mdcEnabled=data.signal==='1'?'1':'0';
+  data.aprs=data.signal==='2'?data.aprsMode:'0';
+  delete data.signal;
+  delete data.aprsMode;
+}
 function signalEditor(data) {
-  const mode=field('signal',data.mdcEnabled==='1'?'1':data.aprs);
+  const hasAprs=Object.hasOwn(options.aprsMode,data.aprs);
+  const mode=field('signal',data.mdcEnabled==='1'?'1':hasAprs?'2':'0');
+  const operation=field('aprsMode',hasAprs?data.aprs:'4');
+  operation.prepend(operation.querySelector('[value="4"]'));
   const box=document.createElement('div'), summary=document.createElement('div'), link=document.createElement('button');
   box.className='wide signal-info';
   link.type='button';
   link.textContent=t('应用信道并设置通信参数 →','Apply Channel & Edit Packet Settings →');
   link.onclick=()=>{
+    if (!$('form').reportValidity()) return;
     $('form').requestSubmit();
     if (!$('#error').textContent) $(mode.value==='1'?'[data-page=mdc]':'[data-page=packet]').click();
   };
@@ -202,17 +158,19 @@ function signalEditor(data) {
   $('#inputs').append(box);
   function describeSignal() {
     const p=fields(project.data,'packet');
-    const issue=packetIssue({aprs:mode.value,listen:$('form').elements.listen.value},p);
+    operation.parentElement.hidden=mode.value!=='2';
+    const selected=mode.value==='2'?operation.value:mode.value;
+    const issue=packetIssue({aprs:selected,listen:$('form').elements.listen.value},p);
     box.hidden=mode.value==='0';
     box.classList.toggle('warning',!!issue);
     summary.textContent=issue || ({
-      1:p?.mdc && p.mdc!=='0000'?t('本机 ID '+p.mdc+' · 发话前发送 ID','Local ID '+p.mdc+' · Sent before voice'):t('未设 ID，仅接收 MDC','No ID set; MDC RX only'),
+      1:$('form').elements.listen.value==='1'?t('只收信道，仅接收 MDC1200 ID','RX-only channel. Receives MDC1200 IDs only.'):p?.mdc && p.mdc!=='0000'?t('本机 ID '+p.mdc+' · 发话前发送 ID','Local ID '+p.mdc+' · Sent before voice'):t('未设 ID，仅接收 MDC','No ID set; MDC RX only'),
       2:(p?.call||'')+' · '+(p?.position||'')+t(' · 按住 PTT 发送一次',' · Hold PTT to send once'),
       3:(p?.call||'')+' → '+(p?.target||'')+' · '+(p?.text||''),
-      4:t('接收位置和短信，PTT 禁发。绿色功能键查看最近接收。','Receives positions & messages; PTT disabled. Press green key to view latest packet.')
-    })[mode.value] || '';
+      4:t('接收位置和短信，PTT 禁发。按绿键进入「APRS → 接收记录」。','Receives positions & messages; PTT disabled. Press the green key and choose APRS → Received.')
+    })[selected] || '';
   }
-  mode.onchange=$('form').elements.listen.onchange=describeSignal;
+  operation.onchange=mode.onchange=$('form').elements.listen.onchange=describeSignal;
   describeSignal();
 }
 
@@ -314,47 +272,9 @@ function relatedChannels() {
     };
     links.append(button);
   }
-  if (!links.childElementCount) links.textContent=t('还没有关联信道。到信道管理选择 FM 信道，设置「信道数据模式」。','No linked channels yet. Select an FM channel and set Channel Data Mode.');
+  if (!links.childElementCount) links.textContent=t('还没有关联信道。到信道管理选择 FM 信道，设置「信令」。','No linked channels yet. Select an FM channel and set Signaling.');
   $('#inputs').append(links);
 }
-let historyStack=[];
-function organize() {
-  const row=$('tr.selected');
-  const slot=r=>Number(r?.dataset.slot);
-  const movable=i=>i && channel(record(project.data,i))?.mode!=='锁定';
-  const ok=row && movable(key);
-  $('#up').disabled=!ok || !movable(slot(row?.previousElementSibling));
-  $('#down').disabled=!ok || !movable(slot(row?.nextElementSibling));
-  $('#remove').disabled=!ok;
-  $('#revert').disabled=!historyStack.length;
-}
-function rearrange(step) {
-  if (pending) return notice(t('请先应用或还原当前表单。','Apply or revert the current form first.'),true);
-  const row=$('tr.selected');
-  const to=step?Number((step<0?row.previousElementSibling:row.nextElementSibling).dataset.slot):0;
-  if (!to && !confirm(t('删除信道 '+key+'「'+channel(record(project.data,key)).name+'」？此编号将留空，分区仍引用原编号。','Delete channel '+key+' "'+channel(record(project.data,key)).name+'"? The slot will become empty; zones still reference original slots.'))) return;
-  try {
-    const next=project.rearrange(key,to);
-    historyStack.push({project,key});
-    if (historyStack.length>30) historyStack.shift();
-    project=next;
-    key=to||Number((row.nextElementSibling||row.previousElementSibling)?.dataset.slot)||firstSlot(false)||1;
-    render();
-    $('tr.selected')?.scrollIntoView({block:'nearest'});
-    notice((to?t('已交换信道编号。','Channel slots swapped. '):t('已清空该信道。','Channel deleted. '))+t('分区和开机记忆仍按原编号引用。尚未写入电台。','Zones and boot memory still reference original slots. Not yet written to radio.'));
-  } catch(err) { notice(err.message,true); }
-}
-$('#up').onclick=()=>rearrange(-1);
-$('#down').onclick=()=>rearrange(1);
-$('#remove').onclick=()=>rearrange(0);
-$('#revert').onclick=()=>{
-  if (!canLeave() || !historyStack.length) return;
-  ({project,key}=historyStack.pop());
-  render();
-  $('tr.selected')?.scrollIntoView({block:'nearest'});
-  notice(t('已撤销上一次信道操作。','Undid last channel operation.'));
-};
-
 const directoryPage=()=>page==='contacts'||page==='groups'||page==='zones';
 const directoryType=()=>page==='contacts'?'C':page==='groups'?'G':'Z';
 const directorySupported=()=>page==='zones'?hasZones(project.data):hasDirectory(project.data);
@@ -387,7 +307,7 @@ function directoryTable() {
 }
 $('#find').oninput=$('#kindFilter').onchange=directoryTable;
 $('#createEntry').onclick=()=>{
-  if (!canLeave()) return;
+  if (!finishEditing()) return;
   const used=new Set(entries().map(c=>c.i));
   let i=1;
   while (used.has(i)) i++;
@@ -400,16 +320,13 @@ $('#deleteEntry').onclick=()=>{
   const confirmMsg=page==='zones'
     ? t('删除区域「'+entry(project.data,key).name+'」？信道本身不会被删除。','Delete zone "'+entry(project.data,key).name+'"? Channels themselves are not deleted.')
     : t('删除「'+entry(project.data,key).name+'」？已引用的项目需要先解除关联。','Delete "'+entry(project.data,key).name+'"? Unlink referenced items first.');
-  if (!canLeave() || !confirm(confirmMsg)) return;
-  const old=project.changes.get(key);
+  if (!finishEditing() || !confirm(confirmMsg)) return;
   try {
-    project.save(key,{deleted:true});
-    validateDirectory(project);
-    historyStack=[];
+    changeItem(key,{deleted:true},true);
     render();
     notice(t('已从本地项目删除，可点击还原。','Removed from local project; click Revert to undo.'));
   } catch(err) {
-    project.save(key,old||null);
+
     $('#error').textContent=err.message;
   }
 };
@@ -524,6 +441,20 @@ function directoryChoice(k,value) {
   }
   label.append(el);
   $('#inputs').append(label);
+  if (contact) {
+    const add=document.createElement('button');
+    add.type='button';
+    add.id='newTG';
+    add.textContent=t('＋ 新建通话组','＋ New Talkgroup');
+    add.onclick=()=>openTalkgroup(c=>{
+      items.push(c);
+      search.value='';
+      fill(String(c.i));
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.focus();
+    });
+    $('#inputs').append(add);
+  }
 }
 
 function editor(draft=null,drafts={}) {
@@ -555,15 +486,11 @@ function editor(draft=null,drafts={}) {
     selector.onchange=()=>{
       const target=selector.value;
       const old={...data,...Object.fromEntries(new FormData($('form'))),mode:data.mode};
-      if ('signal' in old) {
-        old.mdcEnabled=old.signal==='1'?'1':'0';
-        old.aprs=Number(old.signal)>=2?old.signal:'0';
-        delete old.signal;
-      }
+      encodeSignaling(old);
       drafts[data.mode]=old;
       const next=drafts[target]||defaults(target);
       if (!drafts[target] && c && target==='DMR') next.contact='';
-      for (const k of ['name','rx','tx','power','listen','skip']) next[k]=old[k];
+      for (const k of ['name','rx','tx','power','listen','skip','joinZone']) if (k in old) next[k]=old[k];
       pending=true;
       editor(next,drafts);
       status();
@@ -578,14 +505,26 @@ function editor(draft=null,drafts={}) {
     }
     for (const k of Object.keys(data)) {
       if (['contact','group'].includes(k) && hasDirectory(project.data)) directoryChoice(k,data[k]);
-      else if (!['mode','aprs','mdcEnabled'].includes(k)) field(k,data[k]);
-      if (k==='listen' && 'mdcEnabled' in data) signalEditor(data);
+      else if (!['mode','aprs','mdcEnabled','joinZone'].includes(k)) field(k,data[k]);
+      if (k==='tx' && ['FM','DMR'].includes(data.mode)) duplexEditor();
+    }
+    if ('mdcEnabled' in data) signalEditor(data);
+    if (!c && hasZones(project.data)) {
+      const label=document.createElement('label'), zone=document.createElement('select');
+      label.className='wide';
+      zone.name='joinZone';
+      zone.add(new Option(t('不加入区域','None'),''));
+      for (const z of directoryList(project.data,'Z')) if (!z.locked)
+        zone.add(new Option('Z'+z.i+' · '+z.name,'Z'+z.i));
+      zone.value=draft?.joinZone??activeZone;
+      label.append(t('加入区域','Add to zone'),zone);
+      $('#inputs').append(label);
     }
     const powers=powerMap(project.data);
     $('#hint').textContent=(powers?t('全局功率为「'+options.userPower[powers.user]+'」，可在设备设置修改。超低档输出待实测。','Global power is "'+options.userPower[powers.user]+'" (editable in Settings). Ultra-low output is experimental. '):t('功率扩展区受保护，仅能设置原厂高低档。','Power extension protected; stock Low/High only. '))+
       (data.mode==='FM'?t('亚音可留空，或填写 88.5、D023N、D023I。','Tones: blank, 88.5, D023N, or D023I. ')+
       ('mdcEnabled' in data?'':t('信道数据扩展区未知或校验失败，已锁定。','Channel data extension locked. ')):data.mode==='DMR'?t('发射目标在数字联系人中管理。接收组只包含组呼。','Manage TX targets in Contacts. RX groups accept group calls only. '):'')+
-      t('名称最多 16 个英文字符或 8 个汉字。','Name max 16 ASCII bytes (8 Chinese chars). ')+(!c?t('新信道默认只收，不会自动加入区域。','New channels default to RX-only and are not added to zones.'):'');
+      t('名称最多 16 个英文字符或 8 个汉字。','Name max 16 ASCII bytes (8 Chinese chars). ')+(!c?t('新信道默认只收。','New channels default to RX only.'):'');
   } else {
     if (page==='settings' && project.edits.get('settings')?.compactPower==='1') c.compactPower='1';
     if (key==='packet') {
@@ -600,7 +539,8 @@ function editor(draft=null,drafts={}) {
 }
 function render() {
   pending=false;
-  for (const b of tabs) b.classList.toggle('active',b.dataset.page===page);
+  for (const b of tabs) b.classList.toggle('active',b.dataset.page===page && !activeZone);
+  zoneNavigation();
   const isMaint=page==='maintenance';
   $('#list').hidden=page!=='channels';
   $('#directory').hidden=!directoryPage();
@@ -611,14 +551,17 @@ function render() {
     status();
     return;
   }
+  $('#editor').scrollTop=0;
   if (directoryPage()) directoryTable();
   if (page==='channels') table();
   editor();
+  restoreDraft();
   status();
 }
 function show(next) {
   project=next;
-  historyStack=[];
+  activeZone='';
+  resetEditing();
   page='channels';
   key=selected=firstSlot(false)||1;
   $('#search').value=$('#filter').value='';
@@ -628,6 +571,8 @@ let selected=1;
 for (const b of tabs) b.onclick=()=>{
   if (!canLeave()) return;
   if (page==='channels') selected=key;
+  if (activeZone) $('#search').value=$('#filter').value='';
+  activeZone='';
   page=b.dataset.page;
   if (directoryPage()) {
     $('#find').value=$('#kindFilter').value='';
@@ -635,30 +580,40 @@ for (const b of tabs) b.onclick=()=>{
   } else key=page==='channels'?selected:page==='mdc'?'packet':page;
   render();
 };
-$('#add').onclick=()=>{ if (canLeave()) { key=firstSlot(true); render(); } };
-$('#search').oninput=$('#filter').onchange=table;
+initEditing();
+initChannelWorkspace();
+initBulk();
 $('form').oninput=()=>{ pending=true; $('#undo').disabled=false; status(); };
-$('form').onsubmit=e=>{
-  e.preventDefault();
+function applyForm() {
   try {
-    const p={...(key==='packet'?fields(project.data,key):{}),...Object.fromEntries(new FormData(e.target))};
+    const p={...(key==='packet'?fields(project.data,key):{}),...Object.fromEntries(new FormData($('#edit')))};
     if (page==='groups' || page==='zones') p.members=[...$('#members').querySelectorAll('input:checked')].map(el=>el.value).join(',');
     const coords=$('.coords');
     if (coords && (coords.children[0].value || coords.children[1].value))
       p.position=convertedPosition(coords,p.position);
     if (page==='channels') {
-      if ('signal' in p) {
-        p.mdcEnabled=p.signal==='1'?'1':'0';
-        p.aprs=Number(p.signal)>=2?p.signal:'0';
-        delete p.signal;
-      }
+      encodeSignaling(p);
     }
     for (const k of ['mdc','call','target','rt','tt','via1','via2']) if (k in p) p[k]=p[k].trim().toUpperCase();
-    project.save(key,p);
-    historyStack=[];
+    const zone=p.joinZone;
+    delete p.joinZone;
+    if (zone) {
+      const next=project.fork();
+      next.save(key,p);
+      addMembers(next,zone,[key]);
+      commit(next);
+    } else changeItem(key,p);
+    draftsByItem.delete(draftId());
+    pending=false;
+    return true;
+  } catch (err) { $('#error').textContent=err.message; return false; }
+}
+$('#edit').onsubmit=e=>{
+  e.preventDefault();
+  if (applyForm()) {
     render();
     notice(t('已应用到'+(project.demo?'示例':'本地')+'项目，尚未写入电台。','Applied to '+(project.demo?'sample':'local')+' project (not yet written to radio).'));
-  } catch (err) { $('#error').textContent=err.message; }
+  }
 };
 function profileChanged() {
   const base=fields(project.base,'packet'), current=fields(project.data,'packet');
@@ -670,14 +625,15 @@ $('#undo').onclick=()=>{
       const current=fields(project.data,key);
       for (const [k,v] of Object.entries(fields(project.base,key)))
         if ((k==='mdc')===(page==='mdc')) current[k]=v;
-      project.save(key,current);
-    } else project.save(key,null);
-    historyStack=[];
+      changeItem(key,current);
+    } else changeItem(key,null);
   }
+  draftsByItem.delete(draftId());
   render();
   notice(t('已还原当前项。','Reverted current item.'));
 };
 $('#download').onclick=()=>{
+  if (!finishEditing()) return;
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([project.export()],{type:'application/json'}));
   a.download='DM-UV4R-'+(project.demo?'demo-':'')+Date.now()+'.json';
@@ -685,7 +641,7 @@ $('#download').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 function replaceOK() {
-  return canLeave() && (!project.edits.size || confirm(t('替换当前项目？未导出的修改将丢失。','Replace current project? Unexported changes will be lost.')));
+  return finishEditing() && (!project.edits.size || confirm(t('替换当前项目？未导出的修改将丢失。','Replace current project? Unexported changes will be lost.')));
 }
 $('#load').onclick=()=>{ if (replaceOK()) $('#file').click(); };
 $('#file').onchange=async e=>{
@@ -728,7 +684,7 @@ async function run(action) {
 $('#close').onclick=()=>run(async()=>{ await disconnect(); if (page==='maintenance') renderMaintenance(); notice(t('连接已断开，本地项目已保留。','Disconnected. Local project preserved.')); });
 $('#read').onclick=()=>run(async()=>{
   check(localPort || navigator.serial,t('此环境无法使用 Web Serial，请用桌面 Chrome 或 Edge 在 localhost 打开。','Web Serial is unavailable here. Use desktop Chrome/Edge or run python3 web-cps/local.py.'));
-  if (!canLeave()) return;
+  if (!finishEditing()) return;
   if (!radio) {
     if (localPort) {
       const path=$('#adapter').value;
@@ -757,30 +713,16 @@ $('#read').onclick=()=>run(async()=>{
     return;
   }
   show(result);
-  notice(radio.writable?t('已读取电台。修改后请先应用到项目，再写入电台。','Radio read complete. Apply edits, then Write to Radio.'):t('已读取电台，当前为电脑备份模式，仅可导出和离线编辑。','Radio read complete (read-only PC Backup mode). Export or edit offline.'));
+  notice(radio.writable?t('已读取电台。修改保留在本地，写入前可核对差异。','Radio read complete. Review local edits before writing.'):t('已读取电台，当前为电脑备份模式，仅可导出和离线编辑。','Radio read complete (read-only PC Backup mode). Export or edit offline.'));
 });
 $('#write').onclick=()=>{
-  try { checkPackets(project); validateDirectory(project); } catch (err) { notice(err.message,true); return; }
-  const lines=[];
-  if (project.origins.size) lines.push(t('分区和开机信道仍按原编号引用，写入后请核对。','Zones and boot channel still reference original slot numbers; verify after writing.'));
-  if (project.edits.has('packet')) lines.push(t('通信参数由相应模式的信道共享。','Packet parameters are shared across channels using that mode.'));
-  for (const [k,v] of project.edits) {
-    const old=isDirectory(k)?entry(project.base,k):fields(project.base,k);
-    if (v.deleted) { lines.push(t('删除 ','Delete ')+(typeof k==='number'?t('信道 '+k,'Ch '+k):k)+' · '+(old?.name||t('未命名','Unnamed'))); continue; }
-    if (project.origins.has(k)) lines.push(t('信道 ','Ch ')+k+' ← '+(project.origins.get(k)||t('新建','New')));
-    if (isDirectory(k)) lines.push((k[0]==='C'?t('数字联系人 ','Contact #'):k[0]==='Z'?t('区域 ','Zone #'):t('接收组 ','RX Group #'))+k.slice(1));
-    else lines.push(typeof k==='number'?t('信道 ','Ch ')+k+' · '+v.mode:k==='packet'?'MDC / APRS':t('设备设置','Device Settings'));
-    for (const [f,x] of Object.entries(v)) if (old?.[f]!==x) {
-      const fmt=y=>options[f]?.[y]??(y||'—');
-      const fieldLabel=f==='name' && isDirectory(k)?t('名称','Name'):f==='members' && k[0]==='Z'?t('信道成员','Channels'):labels[f];
-      lines.push('  '+fieldLabel+'  '+fmt(old?.[f])+' → '+fmt(x));
-    }
-  }
-  $('pre').textContent=lines.join('\n');
-  $('dialog').showModal();
+  if (!finishEditing() || $('#write').disabled) return;
+  try { checkPackets(project); validateDirectory(project); reviewChanges(); }
+  catch (err) { notice(err.message,true); }
 };
 $('#cancel').onclick=()=>$('dialog').close();
 $('#confirm').onclick=()=>{
+  if (!$('#review').open || $('#write').disabled) return;
   $('dialog').close();
   run(async()=>{
     await radio.program(project,report);
@@ -790,7 +732,7 @@ $('#confirm').onclick=()=>{
   });
 };
 window.onbeforeunload=e=>{
-  if (busy || pending || project.edits.size) { e.preventDefault(); e.returnValue=true; }
+  if (busy || pending || draftsByItem.size || project.edits.size) { e.preventDefault(); e.returnValue=true; }
 };
 window.addEventListener('pagehide',()=>{
   if (localPort && radio && !busy) disconnect().catch(()=>{});

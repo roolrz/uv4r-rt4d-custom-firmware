@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <string.h>
 
 void draw_line(unsigned y, Line *line)
 {
@@ -15,7 +16,7 @@ void draw_header_bar(const char *title, unsigned page, unsigned pages)
         line_number(&pager, page);
         line_char(&pager, '/');
         line_number(&pager, pages);
-        lcd_right_text(126, 0, pager.text);
+        if (lcd_text_width(title) + lcd_text_width(pager.text) <= 120) lcd_right_text(126, 0, pager.text);
     }
     lcd_rect(0, 15, 128, 1);
 }
@@ -74,7 +75,8 @@ void draw_info(bool counters)
     draw_line(48, &line);
 }
 
-static void draw_list(const char *title, const char *const *items, unsigned count, unsigned cursor)
+static void draw_list(const char *title, const char *const *items, unsigned count, unsigned cursor,
+                      unsigned value_index, const char *value)
 {
     unsigned pages = (count + LIST_ROWS - 1u) / LIST_ROWS;
     draw_header_bar(title, cursor / LIST_ROWS + 1u, pages);
@@ -82,6 +84,7 @@ static void draw_list(const char *title, const char *const *items, unsigned coun
     for (unsigned i = 0; i < LIST_ROWS && start + i < count; ++i) {
         unsigned y = 16u * (i + 1u);
         lcd_text(4, y, items[start + i]);
+        if (value && start + i == value_index) lcd_right_text(126, y, value);
         if (start + i == cursor) {
             lcd_highlight(y);
         }
@@ -210,43 +213,28 @@ unsigned program_item_count(RadioMode mode)
 {
     if (mode == RADIO_MEMORY_DMR) return 2u;
     if (mode == RADIO_VFO_DMR) return 3u;
-    return mode == RADIO_VFO ? 7u : 6u;
+    return mode == RADIO_VFO ? 6u : 5u;
 }
 
 void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const char *notice)
 {
     if (mode == RADIO_MEMORY_DMR) {
         const char *const items[] = {TR(STR_DMR_SETTINGS), TR(STR_RADIO_INFO)};
-        draw_list(notice ? notice : program_title(mode, packet_mode), items, 2u, cursor);
+        draw_list(notice ? notice : program_title(mode, packet_mode), items, 2u, cursor, 0, NULL);
         return;
     }
     if (mode == RADIO_VFO_DMR) {
         const char *const items[] = {TR(STR_SWITCH_TO_FM), TR(STR_DMR_SETTINGS), TR(STR_RADIO_INFO)};
-        draw_list(notice ? notice : program_title(mode, packet_mode), items, 3u, cursor);
-        return;
-    }
-    if (mode == RADIO_VFO) {
-        const char *const items[] = {
-            TR(STR_SWITCH_TO_DMR),
-            TR(STR_FM_SETTINGS),
-            "MDC1200",
-            "APRS",
-            TR(STR_SAVE_VFO),
-            TR(STR_SAVE_AS_CHANNEL),
-            TR(STR_RADIO_INFO)
-        };
-        draw_list(notice ? notice : program_title(mode, packet_mode), items, 7u, cursor);
+        draw_list(notice ? notice : program_title(mode, packet_mode), items, 3u, cursor, 0, NULL);
         return;
     }
     const char *const items[] = {
-        TR(STR_FM_SETTINGS),
-        "MDC1200",
-        "APRS",
-        TR(STR_SAVE_VFO),
-        TR(STR_SAVE_AS_CHANNEL),
-        TR(STR_RADIO_INFO)
+        TR(STR_SWITCH_TO_DMR), TR(STR_FM_SETTINGS), TR(STR_SIGNALING),
+        TR(STR_SAVE_VFO), TR(STR_SAVE_AS_CHANNEL), TR(STR_RADIO_INFO)
     };
-    draw_list(notice ? notice : program_title(mode, packet_mode), items, 6u, cursor);
+    unsigned first = mode == RADIO_VFO ? 0u : 1u;
+    draw_list(notice ? notice : program_title(mode, packet_mode), items + first,
+              program_item_count(mode), cursor, 2u - first, signaling_name(packet_mode));
 }
 
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
@@ -260,15 +248,14 @@ void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
         TR(STR_PC_PROGRAMMING),
         TR(STR_PC_BACKUP)
     };
-    draw_list(notice ? notice : TR(STR_SETTINGS), items, TOOL_COUNT, cursor);
+    draw_list(notice ? notice : TR(STR_SETTINGS), items, TOOL_COUNT, cursor, 0, NULL);
 }
 
 void draw_store_channel(const char *entry, const char *notice)
 {
     draw_header_bar(TR(STR_SAVE_AS_CHANNEL), 1u, 1u);
-    lcd_frequency(4, 16, *entry ? entry : "----");
-    lcd_text(2, 35, TR(STR_ENTER_EMPTY_SLOT));
-    lcd_text(2, 49, notice ? notice : TR(STR_OK_SAVE_BACK_UNDO));
+    input_box(entry);
+    lcd_text(2, 48, notice ? notice : TR(STR_ENTER_EMPTY_SLOT));
 }
 
 void draw_serial_console(bool ready, bool live)
@@ -282,8 +269,10 @@ void draw_serial_console(bool ready, bool live)
 void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const char *notice)
 {
     ChannelList list = channel_list(view);
-    draw_header_bar(notice ? notice : indexing ? TR(STR_READING_CHANNELS) :
-                    view->zone_active && *view->zone.name ? view->zone.name : TR(STR_CHANNELS), 1u, 1u);
+    const char *title = notice ? notice : indexing ? TR(STR_READING_CHANNELS) :
+                        view->zone_active && *view->zone.name ? view->zone.name : TR(STR_CHANNELS);
+    if (!notice && !indexing && lcd_text_width(title) > 98u) title = TR(STR_CHANNELS);
+    draw_header_bar(title, 1u, 1u);
     if (!list.count) {
         if (!indexing) {
             lcd_text(2, 16, ui_flash_id() ? TR(STR_NO_USABLE_CHANNELS) : TR(STR_NO_CODEPLUG));
@@ -300,10 +289,24 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
         line_slot(&line, slot + 1u);
         draw_line(y, &line);
         if (read_channel(slot, &channel) == CHANNEL_READY) {
-            if (index == cursor) {
+            if (index == cursor && !notice && !indexing) {
                 lcd_right_text(126, 0, channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
             }
-            lcd_text(34, y, *channel.name ? channel.name : TR(STR_UNNAMED));
+            const char *name = *channel.name ? channel.name : TR(STR_UNNAMED);
+            if (lcd_text_width(name) > 91u) {
+                /* Channel names use GBK. Leave space for an explicit truncation mark. */
+                unsigned n = 0;
+                while (name[n]) {
+                    unsigned next = n + ((uint8_t)name[n] >= 0x81 && name[n+1] ? 2u : 1u);
+                    if (next > 12u) break;
+                    n = next;
+                }
+                memcpy(line.text, name, n);
+                line.text[n] = '~';
+                line.text[n+1] = 0;
+                name = line.text;
+            }
+            lcd_text(34, y, name);
         }
         if (index == cursor) {
             lcd_highlight(y);

@@ -79,3 +79,39 @@ void line_slot(Line *line, unsigned slot)
         line_char(line, (char)('0' + slot / place % 10u));
     }
 }
+
+/* The dot tracks the committed value independently of the focus highlight. */
+unsigned choice_start(unsigned focus, unsigned count)
+{
+    if (count <= LIST_ROWS || !focus) return 0;
+    return focus + 1u == count ? count - LIST_ROWS : focus - 1u;
+}
+
+void choice_row(unsigned row, const char *label, bool current, bool focused)
+{
+    unsigned y = (row + 1u) * 16u;
+    static const uint8_t ring[] = {0x1c,0x22,0x41,0x41,0x41,0x22,0x1c};
+    for (unsigned dy = 0; dy < 7; ++dy)
+        for (unsigned dx = 0; dx < 7; ++dx)
+            if (ring[dy] & (1u << dx)) lcd_rect(3 + dx, y + 4 + dy, 1, 1);
+    if (current) lcd_rect(5, y + 6, 3, 3);
+    lcd_text(14, y, label);
+    if (focused) lcd_highlight(y);
+}
+
+/* Two rows of ASCII, with one cell reserved for the insertion caret. */
+void input_box(const char *value)
+{
+    unsigned n = 0;
+    while (value[n]) ++n;
+    if (n > 31) { value += n - 31; n = 31; }
+    char first[17] = {0};
+    for (unsigned i = 0; i < n && i < 16; ++i) first[i] = value[i];
+    lcd_rect(1, 16, 126, 1);
+    lcd_rect(1, 47, 126, 1);
+    lcd_rect(1, 17, 1, 30);
+    lcd_rect(126, 17, 1, 30);
+    lcd_text(6, n < 16 ? 24 : 16, first);
+    if (n >= 16) lcd_text(6, 32, value + 16);
+    lcd_rect(6 + 7 * (n % 16), n < 16 ? 26 : 34, 1, 12);
+}

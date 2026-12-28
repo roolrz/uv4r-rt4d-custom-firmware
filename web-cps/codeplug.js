@@ -449,6 +449,12 @@ class Project {
     this.powerLevels=this.originalPower?.levels.slice();
     for (const key of origins.keys()) this.sync(key);
   }
+  fork() {
+    return Object.assign(Object.create(Project.prototype),this,{
+      data:this.data.slice(), powerLevels:this.powerLevels?.slice(),
+      changes:new Map(this.changes), edits:new Map(this.edits)
+    });
+  }
   save(key,p) {
     if (isDirectory(key)) {
       const r=entryBytes(this.data,key), original=entryBytes(this.base,key);

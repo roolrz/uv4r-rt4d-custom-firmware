@@ -11,6 +11,7 @@ PanelInput panel_read(PanelKeys *keys, TickType_t now)
     input.held = event.keys;
     input.ambiguous_event = event.ambiguous;
     if (event.resync) {
+        keys->shortcut = 0;
         keys->star_pending = false;
         keys->repeat_key = 0;
     } else {
@@ -57,6 +58,30 @@ PanelActions panel_actions(PanelKeys *keys, const PanelInput *input, bool home, 
         }
     } else {
         keys->star_pending = false;
+    }
+
+    /* Only defer the two single-key HOME gestures. Cancel on a chord or resync. */
+    uint32_t shortcuts = KEY_MENU | KEY_HASH;
+    if (!home || locked || keys->ambiguous) {
+        keys->shortcut = 0;
+    } else if ((input->held & ~shortcuts) || (input->held & shortcuts) == shortcuts) {
+        keys->shortcut = 0;
+        actions.pressed &= ~shortcuts;
+    } else {
+        if (actions.pressed & shortcuts) {
+            keys->menu_started = input->at;
+            keys->shortcut = actions.pressed & shortcuts;
+            actions.pressed &= ~shortcuts;
+        }
+        if (keys->shortcut) {
+            bool long_press = input->at - keys->menu_started >= pdMS_TO_TICKS(650);
+            if (long_press || (input->released & keys->shortcut)) {
+                actions.quick_menu = long_press && keys->shortcut == KEY_MENU;
+                actions.zones = long_press && keys->shortcut == KEY_HASH;
+                actions.pressed |= keys->shortcut;
+                keys->shortcut = 0;
+            }
+        }
     }
 
     uint32_t held = keys->ambiguous || (home && locked) ? 0 : input->held & (KEY_UP | KEY_DOWN);

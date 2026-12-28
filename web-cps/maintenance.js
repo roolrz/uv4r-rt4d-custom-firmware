@@ -986,7 +986,7 @@ function renderMaintenance() {
   }
   $('#pickDumper').onclick = () => $('#dumperFile').click();
   $('#pickFirmware').onclick = () => $('#firmwareFile').click();
-  $('#restoreSpiCodeplug').onclick = () => $('#spiRestoreFile').click();
+  $('#restoreSpiCodeplug').onclick = () => { if (replaceOK()) $('#spiRestoreFile').click(); };
   const resetBtn = $('#resetFirmware');
   if (resetBtn) resetBtn.onclick = () => { maintState.customFirmware = null; renderMaintenance(); };
 
