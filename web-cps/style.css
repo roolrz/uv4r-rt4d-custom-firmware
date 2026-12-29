@@ -48,6 +48,7 @@ tr.modified td:first-child:after{content:" •";color:#cf7700}
 td:nth-child(2){font-weight:550;white-space:normal;overflow-wrap:anywhere}
 td span{font-size:12px;border-radius:5px;padding:4px 7px;background:#edf0f6}
 .FM{background:#dcf6ef;color:#05755c}
+.YSF{background:#d8efff;color:#145483}
 .DMR{background:#ebe7ff;color:#5845b9}
 form{padding:20px}
 #inputs{display:grid;grid-template-columns:1fr 1fr;gap:14px}

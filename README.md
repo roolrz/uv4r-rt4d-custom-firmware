@@ -5,63 +5,60 @@
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
-**The DM-UV4R has separate controller and baseband firmware.** The AT32F423 controller runs this project’s FreeRTOS application. **HF6853 digital baseband firmware 2.0.0.4 is a reconstruction of factory FM100B 1.2.0.32** that retains the original AMBE vocoder. The controller communicates with the baseband over UART.
+The AT32F423 controller runs FreeRTOS and handles the panel, analog FM, signaling and programming. The HF6853 handles digital voice. Its firmware was reconstructed from factory FM100B firmware and retains the original AMBE vocoder.
+
+## Mode support
+
+| Mode | RX | TX | Scope |
+| --- | --- | --- | --- |
+| Analog FM | Supported | Supported | Memories and VFO, wide/narrow FM, CTCSS and DCS |
+| DMR | Supported | Supported | Simplex and repeater, memories and VFO, group and private calls |
+| YSF / C4FM | Supported | Supported | [DN simplex group calls](firmware/README.md#ysf-dn-simplex) on memory channels |
+| MDC1200 | Supported | Supported | Display incoming IDs and send a PTT ID over analog FM |
+| APRS | Supported | Supported | 1200-baud packets over analog FM, fixed positions and short messages |
+
+**For YSF, update the controller and HF6853 separately, then program a channel with the bundled Web CPS.**
+
+Each FM channel can use either MDC1200 or APRS. AM, SSB, P25 and NXDN are currently unsupported.
+
+## Components and installation
 
 > [!IMPORTANT]
 > **Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** Flashing the controller via PTT leaves the installed baseband unchanged.
 
-**DMR is the only digital voice protocol the current baseband firmware supports.** We have reconstructed its protocol logic as buildable source code. The controller handles MDC1200 and APRS in analog FM mode.
-
 | Component | Distribution | Installation |
 | --- | --- | --- |
 | [AT32F423 controller](firmware/README.md) | Source in `firmware/`. Releases include `dmuv4r-firmware.bin` and HEX | Hold PTT at power-on and use Firmware & Backup in Web CPS |
-| [Reconstructed HF6853 baseband](hf685x/README.md) | Closed-source application distributed as a binary delta. Supply your own `FM100B_V1.2.0.32_20260130.bin` | Boot normally, open Settings → Serial console and use Firmware & Backup → HF6853 |
+| [Reconstructed HF6853 baseband](hf685x/README.md) | Closed-source application distributed as a binary delta. Supply your own factory BIN | Boot normally, open Settings → Serial console and use Firmware & Backup → HF6853 |
 | [Web CPS](web-cps/README.md) | Bilingual static web app with Web Serial and an optional local Python bridge | Run on a computer. Programming, version queries and each firmware update have separate workflows |
 
 ![DM-UV4R English UI preview](docs/images/ui-preview-en.png)
 
-The controller supports English and Chinese menus, FM and DMR channels and VFO, call history, SMS browsing, MDC1200, APRS, power settings and channel resume. Web CPS edits 1,024 channels, 250 zones, DMR contacts, RX groups and device settings.
+The controller supports English and Chinese menus, call history, SMS browsing and channel resume. Web CPS edits 1,024 channels, 250 zones, DMR contacts, RX groups and device settings.
 
 > [!WARNING]
 > **Identify which chip you are updating first.** The two chips have separate storage, backup and recovery procedures. Hardware revisions, ultra-low power and recovery after power loss still need wider testing. Keep power and the serial connection stable. Follow local radio regulations. This work in progress is provided as is, without warranty.
 
 ## Why the HF6853 application source remains private
 
-We reconstructed the DMR implementation from the behavior and binary layout of the factory firmware. The project includes data tables recovered from the factory image, and the build retains the original AMBE vocoder. We have yet to establish which recovered material we can redistribute or complete our review of voice codec patents and licensing. For these reasons, we are keeping the baseband application source private for now.
-
-The public repository provides the controller and baseband reader source, the Flash map and binary deltas. Web CPS assembles the update locally using your copy of the factory file. This avoids distributing a complete factory image or the vocoder directly. The deltas still require separate review. See [baseband distribution and licensing](hf685x/README.md#distribution-and-licensing).
+The reconstructed baseband uses tables recovered from the factory image and retains the AMBE vocoder. We keep its application source private while we review redistribution rights, codec patents and licensing. Web CPS applies the delta locally to your factory file. See [distribution and licensing](hf685x/README.md#distribution-and-licensing).
 
 ## Digital voice protocol roadmap
 
-| Stage | Status | What to verify |
+| Mode | Progress | Next checks |
 | --- | --- | --- |
-| DMR reconstruction | 2.0.0.4 builds from private source | 2.0.0.4 reduces sync search load. Digital standby and repeater PTT were checked on one radio. Two-way voice quality and long-term stability still need testing. |
-| Feasibility of other protocols | Pending evaluation | Consider candidates such as M17, D-STAR and System Fusion. Check access to baseband samples, modulation support, real-time processing capacity, memory and codec licensing for each. |
-| Receive and transmit prototypes | Depends on feasibility | Verify frame synchronization, decoding and audio output with known signals. Then check transmit timing and two-way interoperability with reference radios. |
-| Controller and Web CPS integration | Depends on hardware interoperability | Add channel modes, radio menus and programming options. Run regression tests for FM and DMR. |
-
-These candidates are exploratory. We have set no implementation order or release dates.
+| DMR | Rebuilt from source with simplex and repeater support | Improve voice quality and long-term stability |
+| YSF DN | Simplex voice and callsign display | Test interoperability with more radios |
+| P25, NXDN and others | Feasibility research | Evaluate modulation, CPU time, memory and codec licensing. No release dates yet. |
 
 ## Using a Release Package (Recommended for End Users)
 
 Extract `dmuv4r-<version>.zip` and open `web-cps/index.html` in desktop Chrome or Edge. On macOS with a PL2303 cable, double-click `web-cps/reconnect.command` or run `python3 web-cps/local.py`, then select your port. Use the controller, CPS and bridge from the same release. See `manifest.json` and `SHA256SUMS.txt` in the archive for key artifacts and checksums.
 
-### Check the installed versions
+Disconnect the programming session and open **Firmware & Backup**. To check both versions, boot normally, open Settings → Serial console and select **Read current firmware versions**.
 
-Disconnect any programming session. Boot normally, open Settings → Serial console and choose **Firmware & Backup → Read current firmware versions**. CPS displays the controller build and the live HF6853 reply. No file or MENU hold is required. Older controllers may only expose a cached baseband version, which CPS labels. The release tag, codeplug protocol v1/v2/v3 and baseband version are independent.
-
-### Back up and flash the controller
-
-1. Keep a restorable controller application such as your own factory V3.16 application HEX. **Installing the Dumper via PTT overwrites the entire 246 KiB controller application area.** A subsequent capture reflects that installation.
-2. For a controller backup, follow steps 1 and 2 in Firmware & Backup. Power off, hold PTT at startup, release it when the green LED lights and flash the Dumper. Restart normally and save the ZIP. Selecting all regions captures the controller bootloader, system boot memory, user data and controller SPI NOR including calibration and fonts. **This ZIP excludes the baseband.**
-3. Enter PTT mode and use step 3 to install the bundled controller firmware or your own complete application. Use only applications starting at `0x08002800`. Never flash a full-chip HEX containing the bootloader. Step 4 can extract the codeplug from `spi-nor.bin` for review and writing. See the [Flash map and protected regions](docs/flash-layout.md#english).
-
-### Back up or update the baseband (optional)
-
-Use a bridge-capable controller and follow the [baseband wizard](hf685x/README.md#applying-a-binary-patch). Select your factory BIN. CPS checks its SHA-256 and builds the images locally. Let CPS request the bridge, then hold the four-dot MENU key for two seconds when prompted on the radio.
-
-- **Backup** temporarily rewrites two baseband application sectors. Save the ZIP after two matching reads and follow the prompts to restore the pre-backup version. This restore operation only removes the temporary reader.
-- **Update to 2.0.0.4** rewrites all 373 baseband application sectors, including the unchanged vocoder. The delta reduces distribution size. Reinstalling the same version still rewrites the entire application. The baseband boot region, RF records and environment are preserved. Recovery after interruption of a full update remains unverified.
+- **Controller** — Hold PTT at power-on and release it when the green LED lights. Installing the Dumper replaces the current application. Keep a restorable application file first. Never flash a full-chip HEX containing the bootloader. See [controller backup and flashing](web-cps/README.md#主控备份与刷写--controller-backup-and-flashing).
+- **Baseband** — Follow the [baseband wizard](hf685x/README.md#applying-a-binary-patch). Backup installs a temporary reader that you must remove afterward. The public updater rewrites the entire baseband application. Keep power and the cable connected.
 
 ## Building & Testing from Source
 

@@ -31,8 +31,8 @@ def run(url, work):
     if url.startswith("file:"):
         src = root.parent / 'firmware' / 'src'
         exe = work / 'dmr-profile'
-        subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-Iboard', '-Iradio', '-Istorage',
-                        root / 'tests/dmr_profile.c', 'radio/dmr.c', 'radio/hf6853.c',
+        subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-Iboard', '-Iservice', '-Iradio', '-Istorage',
+                        root / 'tests/dmr_profile.c', 'radio/dmr.c', 'radio/ysf.c', 'radio/hf6853.c',
                         'storage/codeplug.c', 'radio/fm.c', 'radio/tone.c', '-o', exe],
                        cwd=src, check=True)
         subprocess.run([exe], input=base64.b64decode(profile, validate=True), check=True)
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(local.HF_PATCH if name == 'hf-delta.js' else root / name, work)
     # Optional offline acceptance fixtures. Never serve these over HTTP.
     data = {}
-    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC"):
+    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC", "HF_STREAM_YSF"):
         if os.getenv(key):
             data[key] = base64.b64encode(Path(os.environ[key]).read_bytes()).decode()
     (work / "fixtures.js").write_text('const hfFixtures = ' + repr(data) + ';')

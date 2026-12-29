@@ -15,6 +15,8 @@ HASHES = {
     'readerSync': '1f6acca8fecc6527a72af428b0018c25aeee45c6ebc353623cfd05b722a9ecfc',
     'reader': '4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee',
     'reader2': '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
+    'ysf': '06c95d218a68499bc7f98825f8632fe27b29137360fcbc27c9e29a48530ea916',
+    'readerYsf': '441e8637405bd6abda372e2978a3931382f24c5646292bd13730d2b473063cf3',
 }
 SECTOR = 4096
 FIRST, LAST = 0x11000, 0x185000
@@ -24,6 +26,9 @@ APP = [*range(0x28000, 0xc5000, SECTOR), FIRST, LAST]
 PATCHES = {
     'v2': ('stock', APP),
     'sync': ('v2', [0x36000, 0x51000, 0x56000, 0x5e000, 0x62000, 0xa1000, 0x185000]),
+    'ysf': ('sync', [0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x44000, 0x55000, 0x56000,
+                     0x57000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000]),
+    'readerYsf': ('ysf', [LAST, FIRST]),
     'readerSync': ('sync', [LAST, FIRST]),
     'reader': ('stock', [LAST, FIRST]),
     'reader2': ('v2', [LAST, FIRST]),

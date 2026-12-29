@@ -439,6 +439,15 @@ static ChannelResult load_usable_channel(unsigned slot, MemoryChannel *channel, 
             return CHANNEL_UNSUPPORTED_SSB;
         }
     }
+    if (channel->stock.mode == STOCK_YSF) {
+        const StockChannel *ch = &channel->stock;
+        *digital = (DmrProfile){
+            .channel = *ch,
+            .tx_permitted = !ch->receive_only && ch->ysf.call[0] &&
+                            stock_tx_frequency_allowed(stock_settings, ch->tx_10hz)
+        };
+        return CHANNEL_READY;
+    }
     if (channel->stock.mode == STOCK_DMR) {
         switch (dmr_load(digital, &channel->stock, stock_settings, stock_submode, read_stock)) {
         case DMR_PROFILE_READY: return CHANNEL_READY;
@@ -467,13 +476,12 @@ ChannelResult select_channel(RadioView *view, unsigned slot, bool scanning)
     if (view->zone_active && channel_index(channel_list(view), slot) < view->zone.count) {
         view->zone.last[view->side] = (uint16_t)slot;
     }
-    if (channel.stock.mode == STOCK_DMR) {
-        view->mode = RADIO_MEMORY_DMR;
+    view->mode = memory_mode(channel.stock.mode);
+    if (radio_is_hf(view->mode)) {
         view->memory_dmr = digital;
         sync_power(view);
         request_dmr_profile(&view->memory_dmr);
     } else {
-        view->mode = RADIO_MEMORY_FM;
         view->memory_fm = base_fm_settings();
         load_fm_channel(&view->memory_fm, &channel.stock);
         sync_power(view);
@@ -672,7 +680,7 @@ void sync_power(RadioView *view)
     unsigned choice = power_choice(&powers, view->slot);
     FmPower level = choice == POWER_FOLLOW ? powers.user : choice ? (FmPower)(choice - 1u) :
                     view->channel.stock.power ? FM_POWER_HIGH : FM_POWER_LOW;
-    if (view->mode == RADIO_MEMORY_DMR) {
+    if (radio_hf_memory(view->mode)) {
         view->memory_dmr.ultra_low = level == FM_POWER_ULTRA_LOW;
         view->memory_dmr.channel.power = level == FM_POWER_HIGH;
     } else {
@@ -684,12 +692,12 @@ static void apply_power(RadioView *view, bool follow, FmPower level)
 {
     power_set(&powers, view->slot, follow, level);
     sync_power(view);
-    if (view->mode == RADIO_MEMORY_DMR) request_dmr_profile(&view->memory_dmr);
+    if (radio_hf_memory(view->mode)) request_dmr_profile(&view->memory_dmr);
 }
 
 void cycle_power(RadioView *view)
 {
-    FmPower level = radio_is_dmr(view->mode) ? dmr_power(view) : fm_settings(view)->power;
+    FmPower level = radio_is_hf(view->mode) ? dmr_power(view) : fm_settings(view)->power;
     level = (level + 1u) % FM_POWER_COUNT;
     if (radio_is_vfo(view->mode)) {
         view->vfo.power = level;
@@ -726,7 +734,7 @@ const char *save_user_power(RadioView *view, FmPower level)
     powers.user = level;
     if (follows_user(view)) {
         sync_power(view);
-        if (view->mode == RADIO_MEMORY_DMR) request_dmr_profile(&view->memory_dmr);
+        if (radio_hf_memory(view->mode)) request_dmr_profile(&view->memory_dmr);
     }
     return NULL;
 }

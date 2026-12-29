@@ -170,7 +170,7 @@ enum {
 };
 
 enum {
-    DMR_ULTRA_LOW_PA_BIAS = 6,
+    DIGITAL_ULTRA_LOW_PA_BIAS = 6,
     BIAS_REPLY_MS = 100,
     BIAS_WAKE_RETRY_MS = 30,
     KEY_WAKE_RETRY_MS = 150,
@@ -189,9 +189,37 @@ static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
      * if the module is in its calibration mode. The value here needs RF measurement. */
     uint8_t payload[] = {
         HF_BIAS_SET, band == FM_UHF ? HF_BIAS_UHF : HF_BIAS_VHF,
-        HF_BIAS_FIRST_GROUP, HF_BIAS_FIRST_TABLE, DMR_ULTRA_LOW_PA_BIAS
+        HF_BIAS_FIRST_GROUP, HF_BIAS_FIRST_TABLE, DIGITAL_ULTRA_LOW_PA_BIAS
     };
     return hf6853_command(modem, HF6853_RUNTIME_PA_BIAS, HF_REQUEST, payload, sizeof payload, HF_COMPUTE_SUM);
+}
+
+bool digital_begin_bias(DmrRadio *radio, Hf6853 *hf, const DmrProfile *profile, uint32_t now)
+{
+    if (!set_runtime_bias(hf, profile)) return false;
+    radio->started = now;
+    radio->wake_seen = radio->wake_retried = false;
+    radio->status.phase = DMR_TX_BIAS;
+    return true;
+}
+
+BiasResult digital_poll_bias(DmrRadio *radio, Hf6853 *hf, const DmrProfile *profile,
+                             uint32_t now, bool woke)
+{
+    if (hf->expected_reply != HF6853_RUNTIME_PA_BIAS) return BIAS_FAILED;
+    if (!hf->pending) return hf->reply_status == HF_STATUS_OK ? BIAS_READY : BIAS_DENIED;
+
+    uint32_t elapsed = now - radio->started;
+    radio->wake_seen |= woke;
+    if (radio->wake_seen && !radio->wake_retried && elapsed >= BIAS_WAKE_RETRY_MS) {
+        if (!set_runtime_bias(hf, profile)) return BIAS_FAILED;
+        radio->started = now;
+        radio->wake_retried = true;
+    } else if (elapsed >= BIAS_REPLY_MS) {
+        ++hf->stats.timeouts;
+        return BIAS_FAILED;
+    }
+    return BIAS_WAITING;
 }
 
 /* Stock direct frame at 0x08006E34. Only the first byte varies by profile.
@@ -406,6 +434,13 @@ static void sync_receive(DmrRadio *dmr, const Hf6853 *modem, uint32_t now)
 void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
               DmrSelection selection, bool ptt, bool tx_allowed)
 {
+    /* The radio task owns a single HF bus. Never pass a YSF selection to
+     * the DMR channel or call builders, including during a profile change. */
+    if (profile->channel.mode == STOCK_YSF && dmr->status.phase != DMR_LEAVING &&
+        (selection != DMR_OFF || dmr->status.phase != DMR_IDLE)) {
+        ysf_tick(dmr, modem, profile, now, selection, ptt, tx_allowed);
+        return;
+    }
     bool enabled = selection == DMR_SELECTED;
     if (enabled || modem->phase != HF6853_LISTEN) {
         dmr->fm_released = false;
@@ -535,24 +570,9 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
         }
         sync_receive(dmr, modem, now);
         if (dmr->status.phase == DMR_TX_BIAS) {
-            if (events.woke) {
-                dmr->wake_seen = true;
-            }
-            if (modem->pending) {
-                if (dmr->wake_seen && !dmr->wake_retried && elapsed >= BIAS_WAKE_RETRY_MS) {
-                    if (!set_runtime_bias(modem, profile)) {
-                        fail(dmr, modem, now);
-                        break;
-                    }
-                    dmr->started = now;
-                    dmr->wake_retried = true;
-                    break;
-                }
-                if (elapsed < BIAS_REPLY_MS) {
-                    break;
-                }
-            }
-            if (modem->pending || modem->reply_status != HF_STATUS_OK) {
+            BiasResult bias = digital_poll_bias(dmr, modem, profile, now, events.woke);
+            if (bias == BIAS_WAITING) break;
+            if (bias != BIAS_READY) {
                 fail(dmr, modem, now);
                 break;
             }
@@ -568,12 +588,7 @@ void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t 
             if (tx_blocked(dmr, modem, profile, now, tx_allowed)) {
                 dmr->status.ptt_blocked = true;
             } else if (profile->ultra_low) {
-                if (set_runtime_bias(modem, profile)) {
-                    dmr->started = now;
-                    dmr->wake_seen = false;
-                    dmr->wake_retried = false;
-                    dmr->status.phase = DMR_TX_BIAS;
-                } else {
+                if (!digital_begin_bias(dmr, modem, profile, now)) {
                     fail(dmr, modem, now);
                 }
             } else {

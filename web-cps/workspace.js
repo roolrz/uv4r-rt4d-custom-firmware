@@ -50,10 +50,10 @@ function table() {
     const target=c.mode==='DMR' && hasDirectory(project.data) && +c.contact<=limits.C ?
       entry(project.data,'C'+c.contact):null;
     const destination=target && !target.locked ? ['ID ','TG ',t('全呼 ','All ')][target.kind]+target.number:'';
-    if (![number,c.name,c.rx,c.tx,signal,target?.name,destination].join(' ').toLowerCase().includes(q)) continue;
+    if (![number,c.name,c.rx,c.tx,c.mode,c.ysfCall,signal,target?.name,destination].join(' ').toLowerCase().includes(q)) continue;
     const row=body.insertRow();
     row.dataset.slot=i;
-    row.draggable=['FM','DMR'].includes(c.mode);
+    row.draggable=editableModes.includes(c.mode);
     row.ondragstart=e=>{
       if (pending || draftsByItem.size || !row.draggable) { e.preventDefault(); return; }
       moving=picked.has(i)?[...picked]:[i];
@@ -88,7 +88,7 @@ function table() {
     tag.className=c.mode;
     tag.textContent=c.mode==='锁定'?t('锁定','Locked'):c.mode;
     const cellNumber=row.insertCell();
-    if (['FM','DMR'].includes(c.mode)) {
+    if (editableModes.includes(c.mode)) {
       const pick=document.createElement('input');
       pick.type='checkbox';
       pick.value=i;
@@ -101,6 +101,12 @@ function table() {
     cellNumber.append(number);
     const name=row.insertCell();
     name.textContent=c.name||'—';
+    if (c.mode==='YSF') {
+      const info=document.createElement('small');
+      info.className='dmr-info';
+      info.textContent='DN · DG-ID RX '+c.rxDgid.padStart(2,'0')+' / TX '+c.txDgid.padStart(2,'0')+(c.ysfCall?' · '+c.ysfCall:'');
+      name.append(info);
+    }
     if (c.mode==='DMR') {
       const info=document.createElement('small');
       info.className='dmr-info';
@@ -134,7 +140,7 @@ function table() {
   $('#count').textContent=body.rows.length+' / '+(zone || q || type?count:CAPACITY);
   $('#empty').hidden=!!body.rows.length;
   $('#add').disabled=!firstSlot(true);
-  $('#duplicate').disabled=$('#add').disabled || !['FM','DMR'].includes(channel(record(project.data,key))?.mode) || !$('tr.selected');
+  $('#duplicate').disabled=$('#add').disabled || !editableModes.includes(channel(record(project.data,key))?.mode) || !$('tr.selected');
   organize();
   updateSelection();
 }

@@ -255,6 +255,49 @@ async function tests() {
   check(same(project.data,Project.open(project.export()).data),'converted channel export');
   $('#undo').click();
   check(same(project.data,fixture),'restore APRS after conversion');
+  switchMode('YSF');
+  const y=$('form').elements;
+  check(y.tx.readOnly && y.listen.value==='1' && !y.color && !y.signal && !y.contact && !$('#duplex'),'DN simplex editor');
+  y.rx.value='145.50000';
+  y.rx.dispatchEvent(new Event('input',{bubbles:true}));
+  check(y.tx.value===y.rx.value,'YSF simplex tracking');
+  y.listen.value='0';
+  $('#save').click();
+  check($('#error').textContent && same(project.data,fixture),'no TX with blank YSF callsign');
+  y.ysfCall.value='bg1abc-1';
+  y.rxDgid.value='00';
+  y.txDgid.value='99';
+  $('#save').click();
+  const dn=fields(project.data,6), ysfRecord=record(project.data,6).slice();
+  check(dn.mode==='YSF' && dn.rxDgid==='0' && dn.txDgid==='99' && dn.ysfCall==='BG1ABC-1' &&
+    dn.listen==='0' && signalMode(mdcMap(project.data),channelModes(project.data),5)===0,'APRS to YSF');
+  check(same(project.data,Project.open(project.export()).data),'YSF codeplug round trip');
+  const csvYsf=csvProject(csvFor([6]),true);
+  check(same(record(csvYsf.next.data,6),ysfRecord),'YSF CSV round trip');
+  check(fields(batchProject([6],{rxDgid:'17'}).data,6).rxDgid==='17','YSF batch');
+  const movedYsf=project.rearrange(6,2);
+  check(same(record(movedYsf.data,2),ysfRecord) && fields(movedYsf.data,6).mode==='DMR','YSF move');
+  for (const invalid of [{txDgid:'100'},{rxDgid:'-1'},{ysfCall:'BG 1'},{ysfCall:'12345678901'},{tx:'146.00000'}])
+    await rejects(()=>project.fork().save(6,{...dn,...invalid}));
+  for (const i of [0,5,13,16,19,30]) {
+    const bad=ysfRecord.slice(); bad[i]^=1;
+    check(channel(bad).mode==='锁定','corrupt YSF record');
+  }
+  const rxOnly=project.fork();
+  rxOnly.save(6,{...dn,listen:'1',ysfCall:''});
+  check(fields(rxOnly.data,6).ysfCall==='','RX only without a call');
+  const convertedFm=new Project(project.data.slice(),true);
+  convertedFm.save(6,defaults('FM'));
+  check(record(convertedFm.data,6).slice(17,32).every(v=>!v),'clear YSF extension');
+  $('#undo').click();
+  check(same(project.data,fixture),'undo YSF');
+  $('tr[data-slot="1"]').click();
+  const initialTx=$('form').elements.tx.value, initialListen=$('form').elements.listen.value;
+  switchMode('YSF');
+  check($('form').elements.tx.value===$('form').elements.rx.value && $('form').elements.listen.value==='1','simplex preset');
+  switchMode('FM');
+  check($('form').elements.tx.value===initialTx && $('form').elements.listen.value===initialListen,'restore repeater draft');
+  $('#undo').click();
   $('tr[data-slot="2"]').click();
   switchMode('FM');
   $('form').elements.signal.value='1';
@@ -751,7 +794,7 @@ async function tests() {
   check(LANG==='zh' && document.documentElement.lang==='zh-CN' && $('#langToggle').textContent==='English','switch back to Chinese');
 
   return btoa(String.fromCharCode(...port.flash.slice(0,0x204),...record(port.flash,2),
-    ...entryBytes(port.flash,'C3'),...entryBytes(port.flash,'G2')));
+    ...entryBytes(port.flash,'C3'),...entryBytes(port.flash,'G2'),...ysfRecord));
 }
-tests().then(profile=>document.body.textContent='PASS Web CPS · UI, FM, DMR, MDC, APRS, CRC, serial, write guards, readback, maintenance, HF6853 '+(hfFixtures.HF_STOCK?'with factory fixture':'guards')+'\nPROFILE '+profile)
+tests().then(profile=>document.body.textContent='PASS Web CPS · UI, FM, DMR, YSF, MDC, APRS, CRC, serial, write guards, readback, maintenance, HF6853 '+(hfFixtures.HF_STOCK?'with factory fixture':'guards')+'\nPROFILE '+profile)
   .catch(e=>document.body.textContent='FAIL '+e.stack+' '+$('#notice').textContent);

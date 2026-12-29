@@ -47,7 +47,13 @@ enum {
     STOCK_ZONE_SIZE = 20 + 2 * STOCK_ZONE_MEMBERS
 };
 
-typedef enum { STOCK_DMR, STOCK_ANALOG } StockMode;
+typedef enum { STOCK_DMR, STOCK_ANALOG, STOCK_YSF } StockMode;
+
+enum { YSF_CALL_LENGTH = 10, YSF_DG_MAX = 99 };
+typedef struct {
+    char call[YSF_CALL_LENGTH + 1];
+    uint8_t rx_dg, tx_dg;
+} YsfSettings;
 
 typedef struct {
     uint32_t rx_10hz;
@@ -71,6 +77,7 @@ typedef struct {
     bool skip_scan;
     RadioTone rx_tone;
     RadioTone tx_tone;
+    YsfSettings ysf;
 } StockChannel;
 
 typedef struct {

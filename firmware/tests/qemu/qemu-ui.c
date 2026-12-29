@@ -24,7 +24,7 @@ static uint8_t mode_flash[4]={255,255,255,255};
 unsigned int system_core_clock = 16000000u;
 static StaticTask_t check_task;
 /* The long UI scenario also calls nested checks and saves a FreeRTOS context. */
-static StackType_t check_stack[768];
+static StackType_t check_stack[1024];
 static uint32_t keys;
 static char lines[64][32];
 static uint32_t text_pixels[64][4];
@@ -53,6 +53,9 @@ static uint8_t written_channel[STOCK_RECORD_SIZE];
 static uint8_t hf_reply[HF6853_FRAME_OVERHEAD + 162];
 static size_t reply_at, reply_size;
 static bool reply_to_hf;
+static bool ysf_fixture, ysf_supported, ysf_tx, ysf_deny, ysf_drop_release;
+static unsigned ysf_keys, ysf_configs;
+static uint8_t ysf_token[2];
 static bool powered;
 static volatile BoardBridgeMode bridge;
 static volatile unsigned loader_requests;
@@ -153,7 +156,7 @@ static void command(const char *text, const char *expected)
 
 static void queue_hf_reply(uint8_t command, uint8_t status, const uint8_t *payload, size_t size)
 {
-    uint8_t direction = (command == HF6853_RUNTIME_PA_BIAS || command == HF_CMD_VERSION)
+    uint8_t direction = (command == HF6853_RUNTIME_PA_BIAS || command == HF_CMD_VERSION || command >= HF_CMD_YSF_CONFIG)
                         ? HF_DIRECTION_MODULE : 1;
     reply_size = hf6853_make_frame(hf_reply, sizeof hf_reply, command, direction, status, payload, size);
     CHECK(reply_size == HF6853_FRAME_OVERHEAD + size);
@@ -1251,6 +1254,77 @@ static void check_ui(void *argument)
     vTaskDelay(40);
     CHECK(led == BOARD_LED_RX);
 
+    /* Slot 44 appears after indexing. Verify direct entry on an older HF,
+     * then a second boot with an extension-aware simulated HF. */
+    ysf_fixture = true;
+    tap(KEY_4); tap(KEY_4); tap(KEY_MENU);
+    vTaskDelay(1750);
+    CHECK(strstr(lines[32], "YSF DN") && strstr(lines[49], "基带不支持"));
+    CHECK(!analog_route && !dmr_audio && radio_read_status().dmr.ysf_unavailable);
+    tap(KEY_PTT);
+    CHECK(!ysf_keys && !ysf_configs && led == BOARD_LED_OFF);
+    tap(KEY_MENU);
+    CHECK(strstr(lines[0], "1/4") && !strcmp(channel_title, "YSF DN"));
+    tap(KEY_MENU); tap(KEY_MENU);
+    CHECK(strstr(lines[16], "RX DG-ID") && strstr(lines[32], "99"));
+    tap(KEY_8); tap(KEY_8); tap(KEY_BACK);
+    CHECK(strstr(lines[16], "17"));
+    tap(KEY_BACK); tap(KEY_BACK); tap(KEY_BACK);
+    ysf_supported = true;
+    tap(KEY_4); tap(KEY_4); tap(KEY_MENU);
+    keys = KEY_PTT;
+    vTaskDelay(1750);
+    CHECK(!ysf_keys && ysf_configs == 1 && radio_read_status().dmr.phase == DMR_LISTENING);
+    keys = 0;
+    vTaskDelay(90);
+    uint8_t rx_report[13] = {ysf_token[0], ysf_token[1], 16};
+    memcpy(rx_report + 3, "BG2ABC    ", 10);
+    queue_hf_reply(HF_CMD_YSF_RX, HF_CALL_RX_START, rx_report, sizeof rx_report);
+    vTaskDelay(40);
+    CHECK(!dmr_audio && led == BOARD_LED_OFF);
+    rx_report[2] = 17;
+    queue_hf_reply(HF_CMD_YSF_RX, HF_CALL_RX_START, rx_report, sizeof rx_report);
+    vTaskDelay(245);
+    CHECK(dmr_audio && led == BOARD_LED_RX && strstr(lines[49], "BG2ABC"));
+    tap(KEY_PTT);
+    CHECK(!ysf_keys);
+    vTaskDelay(150);
+    CHECK(!dmr_audio && led == BOARD_LED_OFF);
+    keys = KEY_PTT;
+    vTaskDelay(100);
+    CHECK(!ysf_keys && powered && radio_read_status().dmr.ptt_blocked && led == BOARD_LED_OFF);
+    keys = 0;
+    vTaskDelay(80);
+    CHECK(radio_read_status().dmr.phase == DMR_LISTENING && !radio_read_status().dmr.ptt_blocked);
+    ysf_tx = true;
+    tap(KEY_4); tap(KEY_3); tap(KEY_MENU);
+    vTaskDelay(1750);
+    tap(KEY_4); tap(KEY_4); tap(KEY_MENU);
+    vTaskDelay(1750);
+    ysf_deny = true;
+    keys = KEY_PTT;
+    vTaskDelay(110);
+    CHECK(ysf_keys == 1 && powered && led == BOARD_LED_OFF && radio_read_status().dmr.ptt_blocked);
+    CHECK(radio_read_status().dmr.phase == DMR_LISTENING);
+    keys = 0;
+    vTaskDelay(90);
+    ysf_deny = false;
+    keys = KEY_PTT;
+    vTaskDelay(100);
+    CHECK(ysf_keys == 2 && led == BOARD_LED_TX && radio_read_status().dmr.phase == DMR_TX);
+    keys = 0;
+    vTaskDelay(70);
+    CHECK(led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_LISTENING);
+    ysf_drop_release = true;
+    tap(KEY_PTT);
+    vTaskDelay(460);
+    CHECK(ysf_keys == 3 && !powered && led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_ERROR);
+    ysf_supported = false;
+    tap(KEY_4); tap(KEY_3); tap(KEY_MENU);
+    vTaskDelay(1750);
+    CHECK(radio_read_status().dmr.phase == DMR_LISTENING && strstr(lines[32], "DMR"));
+    semihost(4, "YSF capability, menus, DG-ID filtering, RX/TX LEDs, PTT interlocks and DMR return OK (mocked HF)\n");
+
     /* Settings -> Display & Keys -> Language (item 1 on page 1): wrap-around cycle, BACK revert, MENU commit & persist. */
     tap(KEY_MENU);
     tap(KEY_UP);
@@ -1290,7 +1364,7 @@ static void check_menu_layouts(void)
     view.vfo_dmr = (VfoDmr){.contact_id=16777214, .time_slot=2, .color_code=15};
     for (unsigned lang=0; lang<2; ++lang) {
         ui_i18n_init(true, lang ? UI_LANG_PREF_EN : UI_LANG_PREF_ZH);
-        for (unsigned mode=RADIO_VFO; mode<=RADIO_MEMORY_DMR; ++mode) {
+        for (unsigned mode=RADIO_VFO; mode<=RADIO_MEMORY_YSF; ++mode) {
             view.mode = mode;
             for (unsigned i=0; i<menu_item_count(mode); ++i) {
                 lcd_begin();
@@ -1300,7 +1374,7 @@ static void check_menu_layouts(void)
                 lcd_begin();
                 draw_program(i,mode,MDC_ID,NULL);
                 if (!i) {
-                    if (radio_is_dmr(mode)) {
+                    if (radio_is_hf(mode)) {
                         CHECK(!strstr(lines[16],TR(STR_SIGNALING)) && !strstr(lines[32],TR(STR_SIGNALING))
                               && !strstr(lines[48],TR(STR_SIGNALING)));
                     } else {
@@ -1311,6 +1385,17 @@ static void check_menu_layouts(void)
             }
             lcd_begin();
             draw_details(&view);
+            if (mode == RADIO_MEMORY_YSF) {
+                YsfEditor editor = {0};
+                handle_ysf_editor(&view, &editor, KEY_9);
+                handle_ysf_editor(&view, &editor, KEY_9);
+                lcd_begin();
+                draw_ysf_options(&view, &editor);
+                CHECK(strstr(lines[16], "<99>"));
+                handle_ysf_editor(&view, &editor, KEY_MENU);
+                CHECK(view.memory_dmr.channel.ysf.rx_dg == 99);
+                continue;
+            }
             bool digital = radio_is_dmr(mode);
             if (mode == RADIO_MEMORY_DMR) {
                 static const FmStatus fm;
@@ -1388,6 +1473,11 @@ void board_init(void)
 }
 
 uint32_t board_keys(void) { return keys; }
+bool board_device_uid(uint32_t words[3])
+{
+    memcpy(words, (uint32_t[]){0x04030201, 0x08070605, 0x0c0b0a09}, 12);
+    return true;
+}
 bool board_ptt_pressed(void) { return !cps_active && (keys & KEY_PTT) != 0; }
 bool board_battery_mv(uint32_t *mv)
 {
@@ -1466,6 +1556,24 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     }
     CHECK(bridge == BRIDGE_OFF);
     CHECK(powered && size >= HF6853_FRAME_OVERHEAD);
+    if (bytes[1] >= HF_CMD_YSF_CONFIG && bytes[1] <= HF_CMD_YSF_RELEASE) {
+        CHECK(ysf_supported);
+        const uint8_t *p = bytes + HF6853_HEADER_SIZE;
+        if (bytes[1] == HF_CMD_YSF_CONFIG) {
+            CHECK(size == HF6853_FRAME_OVERHEAD + (ysf_tx ? HF_YSF_CONFIG_WITH_ID : HF_YSF_CONFIG_SIZE));
+            CHECK(stock_le32(p + 2) == 14550000);
+            if (ysf_tx) CHECK(!memcmp(p + HF_YSF_RADIO_ID, "M6W7P", HF_YSF_RADIO_ID_SIZE));
+            CHECK(p[6] == 17 && p[7] == 99 && p[8] == ysf_tx && !memcmp(p + 12, "BG1ABC    ", 10));
+            memcpy(ysf_token, p, 2);
+            ++ysf_configs;
+        } else {
+            CHECK(size == HF6853_FRAME_OVERHEAD + 2 && !memcmp(p, ysf_token, 2));
+            if (bytes[1] == HF_CMD_YSF_KEY) ++ysf_keys;
+            else if (ysf_drop_release) return true;
+        }
+        queue_hf_reply(bytes[1], ysf_deny ? HF_YSF_KEY_DENIED : 0, ysf_token, 2);
+        return true;
+    }
     if (bytes[1] == 6) {
         CHECK(supply_voltage && hf_frequency_hz == 145500000u);
         return true; /* The test supplies delayed call events. */
@@ -1495,7 +1603,7 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     if (bytes[1] == HF_CMD_VERSION) {
         ++version_requests;
         if (drop_version_reply) return true;
-        queue_hf_reply(HF_CMD_VERSION, 0, (const uint8_t[]){2,0,0,0}, 4);
+        queue_hf_reply(HF_CMD_VERSION, 0, (const uint8_t[]){2,0,0,0,'Y','S','F',ysf_tx ? '3' : '1'}, ysf_supported ? 8 : 4);
         return true;
     }
     reply(bytes[1], bytes[1] == 0x82 && reject_profile ? 1 : 0);
@@ -1586,6 +1694,17 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
                 memcpy(bytes + 0x20, "上海BR4AD", sizeof "上海BR4AD");
             }
         }
+    } else if (ysf_fixture && address == STOCK_CHANNEL_BASE + 43u * STOCK_RECORD_SIZE) {
+        CHECK(size == STOCK_RECORD_SIZE);
+        memcpy(bytes, vfo_a, size);
+        bytes[0] = 0x80;
+        bytes[2] = 6;
+        memcpy(bytes + 13, (uint8_t[]){'Y','S','F',1,17,99}, 6);
+        memcpy(bytes + 19, "BG1ABC    ", 10);
+        unsigned crc = packet_crc(bytes, 30, 0xffff);
+        bytes[30] = crc;
+        bytes[31] = crc >> 8;
+        memcpy(bytes + 32, "DN TEST", 7);
     } else if (address == STOCK_CHANNEL_BASE + 42u * STOCK_RECORD_SIZE) {
         CHECK(size == STOCK_RECORD_SIZE);
         memcpy(bytes, vfo_a, size);

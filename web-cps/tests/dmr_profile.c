@@ -20,6 +20,7 @@ static bool read_record(uint32_t address, uint8_t *out, size_t size)
 void board_dmr_speaker(bool enabled) { (void)enabled; }
 void board_tx_band(bool uhf) { (void)uhf; }
 bool board_ptt_pressed(void) { return false; }
+bool board_device_uid(uint32_t words[3]) { (void)words; return false; }
 
 int main(void)
 {
@@ -35,5 +36,13 @@ int main(void)
     assert(dmr_load(&profile, &channel, settings, 0, read_record) == DMR_PROFILE_READY);
     assert(profile.radio_id == 0x16776415 && profile.contact_type == 2);
     assert(profile.contact_id == 0x12345 && profile.group_count == 1 && profile.groups[0] == 0x12345);
-    puts("PASS browser codeplug -> firmware DMR profile");
+    assert(fread(record, sizeof record, 1, stdin) == 1);
+    assert(stock_channel_decode(&channel, record));
+    assert(channel.mode == STOCK_YSF && !channel.receive_only && channel.rx_10hz == 14550000);
+    assert(channel.rx_10hz == channel.tx_10hz && channel.ysf.tx_dg == 99 && channel.ysf.rx_dg == 0);
+    assert(!strcmp(channel.ysf.call, "BG1ABC-1"));
+    assert(dmr_load(&profile, &channel, settings, 0, read_record) == DMR_PROFILE_UNSUPPORTED);
+    record[0] ^= 16;
+    assert(!stock_channel_decode(&channel, record));
+    puts("PASS browser codeplug -> firmware DMR and YSF profiles");
 }

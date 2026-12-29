@@ -1,8 +1,8 @@
 # DM-UV4R AT32 主控与 SPI NOR 备份及恢复
 
-**本工具只备份主控侧。** HF6853 有独立的基带 NOR，原厂 1.2.0.32 和重构版 2.0.0.0、2.0.0.4 的备份请使用 [Web CPS 基带向导](../hf685x/README_ZH.md#如何使用差分补丁)。两个 ZIP 的用途见[存储布局](../docs/flash-layout.md#中文)。
+**本工具只备份主控侧。** HF6853 有独立的基带 NOR，备份基带请使用 [Web CPS 基带向导](../hf685x/README_ZH.md#如何使用差分补丁)。两个 ZIP 的用途见[存储布局](../docs/flash-layout.md#中文)。
 
-**The controller Dumper excludes the HF6853 NOR.** Use the [separate baseband wizard](../hf685x/README.md#applying-a-binary-patch) for factory 1.2.0.32 or reconstructed 2.0.0.0 and 2.0.0.4. Installing the controller Dumper via PTT replaces the entire controller application before capture.
+**The controller Dumper excludes the HF6853 NOR.** Use the [separate baseband wizard](../hf685x/README.md#applying-a-binary-patch). Installing the controller Dumper via PTT replaces the entire controller application before capture.
 
 以下编译和合并命令在源码工程中执行。`src/` 放转储固件，`tools/` 放主机备份、镜像解析和合并代码，`tests/` 放协议和 QEMU 测试。根目录的 `backup.py` 指向主机工具入口。
 

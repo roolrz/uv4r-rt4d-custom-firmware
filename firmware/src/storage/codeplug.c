@@ -1,5 +1,6 @@
 #include "spi_nor.h"
 #include "codeplug.h"
+#include "crc16.h"
 
 #include <string.h>
 
@@ -59,12 +60,42 @@ uint32_t stock_timeout_ms(uint8_t setting)
     return 1000u * (setting <= 3 ? 5u * setting : 15u * (setting - 2u));
 }
 
+/* Custom mode 2 has no stock contact, tone or slot fields. Reject unknown
+ * revisions, split operation and partial writes before the channel is indexed. */
+static bool ysf_decode(StockChannel *channel, const uint8_t *record, uint32_t rx, uint32_t tx)
+{
+    static const uint8_t tag[] = {'Y', 'S', 'F', 1};
+    if ((record[0] & 0x2fu) || record[1] || (record[3] & 127u) || record[4] || record[29] ||
+        memcmp(record + 13, tag, sizeof tag) || stock_le16(record + 30) != packet_crc(record, 30, 0xffffu) ||
+        record[17] > YSF_DG_MAX || record[18] > YSF_DG_MAX || rx != tx ||
+        !((rx >= 13600000u && rx <= 17400000u) || (rx >= 40000000u && rx <= 48000000u))) return false;
+
+    YsfSettings ysf = {.rx_dg = record[17], .tx_dg = record[18]};
+    for (unsigned i = 0; i < YSF_CALL_LENGTH; ++i) {
+        char c = (char)record[19 + i];
+        if (c == ' ') continue;
+        if ((i && !ysf.call[i - 1]) ||
+            !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-')) return false;
+        ysf.call[i] = c;
+    }
+    bool listen = (record[0] & 16u) != 0;
+    if (!listen && !ysf.call[0]) return false;
+    *channel = (StockChannel){
+        .mode = STOCK_YSF, .ysf = ysf, .rx_10hz = rx, .tx_10hz = tx,
+        .tx_limit_ms = stock_timeout_ms(record[2] & 0x3fu),
+        .power = (record[2] >> 6) == 1, .skip_scan = (record[3] & 128u) != 0,
+        .receive_only = listen
+    };
+    return true;
+}
+
 bool stock_channel_decode(StockChannel *channel, const uint8_t record[STOCK_RECORD_SIZE])
 {
     /* Stock 0x08010A50 and 0x080123E8 use the same packed format. */
     uint8_t mode = record[0] >> 6;
     uint32_t rx = stock_le32(record + 5);
     uint32_t tx = stock_le32(record + 9);
+    if (mode == STOCK_YSF) return ysf_decode(channel, record, rx, tx);
     if (mode > STOCK_ANALOG || !stock_frequency_valid(rx) || !stock_frequency_valid(tx)) {
         return false;
     }

@@ -11,7 +11,10 @@ ENDPOINTS = (LAST, FIRST)
 UPDATE = (*range(FIRST + SECTOR, LAST, SECTOR), FIRST, LAST)
 STOCK, V2, READER, READER2 = 0x0294a822, 0x30f52eb6, 0x5624a14a, 0xd368a3e4
 SYNC, READER_SYNC = 0x2b41a16d, 0xea3859da
+YSF, READER_YSF = 0x8bdc9bb2, 0x5a4faca0
 HASHES = {
+    YSF: '06c95d218a68499bc7f98825f8632fe27b29137360fcbc27c9e29a48530ea916',
+    READER_YSF: '441e8637405bd6abda372e2978a3931382f24c5646292bd13730d2b473063cf3',
     SYNC: 'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e',
     READER_SYNC: '1f6acca8fecc6527a72af428b0018c25aeee45c6ebc353623cfd05b722a9ecfc',
     STOCK: 'f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01',
@@ -19,14 +22,16 @@ HASHES = {
     READER: '4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee',
     READER2: '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
 }
-PLANS = {(SYNC, READER_SYNC): ENDPOINTS, (READER_SYNC, SYNC): ENDPOINTS,
+PLANS = {(YSF, READER_YSF): ENDPOINTS, (READER_YSF, YSF): ENDPOINTS,
+         (SYNC, READER_SYNC): ENDPOINTS, (READER_SYNC, SYNC): ENDPOINTS,
          (STOCK, READER): ENDPOINTS, (V2, READER2): ENDPOINTS,
          (READER, STOCK): ENDPOINTS, (READER2, V2): ENDPOINTS}
 # Upgrade rewrites both reader sectors as part of UPDATE. Keep this separate
-# from removal: READER_SYNC -> SYNC can mean a 2-sector restore or a 373-sector update.
+# from removal: READER_YSF -> YSF can mean a 2-sector restore or a 373-sector update.
 UPDATE_SOURCES = set(HASHES)
 # Exact CRC states at completed reader erase/write boundaries.
 for parent, states in [(STOCK, (0x59c1ea4b, 0xb84f45f8, 0xcbaad792, 0xb7aa0ef9, 0xecff4c90, 0x71713a48)),
+                       (YSF, (0x797e735c, 0x6598253b, 0xaf4e0739, 0x46a9fac7, 0xb40b1229, 0x410ab9b0)),
                        (SYNC, (0xbfccab80, 0xd5efd041, 0x1f39f243, 0x801b221b, 0x149628f6, 0xe197836f)),
                        (V2, (0xc11ff04f, 0xecbf2a7f, 0x2669087d, 0xfec879d4, 0x0f22a72d, 0xfa230cb4))]:
     for state, addresses in zip(states, ((LAST,), (LAST,), ENDPOINTS, ENDPOINTS, (FIRST,), (FIRST,))):
@@ -173,7 +178,7 @@ class Session:
         require(len(data) == SIZE and hashlib.sha256(data).hexdigest() == HASHES.get(self.target_crc),
                 '固件校验失败 / target SHA-256 mismatch')
         if update:
-            require(self.target_crc == SYNC and self.current in UPDATE_SOURCES,
+            require(self.target_crc == YSF and self.current in UPDATE_SOURCES,
                     '禁止对该镜像升级 / unsupported update pair')
             self.plan = UPDATE
         else:
@@ -254,7 +259,7 @@ class Session:
             return struct.pack('<I', crc)
         elif action == 'hf-finish' and self.phase in ('checked','verified'):
             self.finish()
-        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC):
+        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC, READER_YSF):
             self.listen()
         elif action == 'hf-resume' and self.phase == 'console':
             self.sync()

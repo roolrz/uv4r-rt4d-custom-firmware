@@ -58,6 +58,9 @@ typedef struct {
     bool busy;
     bool ptt_blocked;
     bool repeater_failed;
+    bool ysf_unavailable;
+    bool ysf_rx_only;
+    char ysf_source[YSF_CALL_LENGTH + 1];
 } DmrStatus;
 
 typedef struct {
@@ -67,6 +70,7 @@ typedef struct {
     uint32_t tx_started;
     uint32_t last_quality_query;
     bool ptt_latched;
+    bool ysf_key_after_bias;
     bool config_retried;
     bool fm_released;
     bool wake_seen;
@@ -82,6 +86,14 @@ bool dmr_read_contact(DmrFlashRead read, unsigned index, DmrContact *contact);
 bool dmr_read_log_peer(DmrFlashRead read, unsigned index, DmrLogPeer *peer);
 void dmr_id_text(char out[DMR_ID_TEXT_SIZE], uint32_t packed);
 bool dmr_prepare_fm(DmrRadio *dmr, Hf6853 *modem, uint32_t now);
+/* Both digital modes apply ultra-low PA bias only after channel setup.
+ * A PTT request requires its own empty 0xB8 acknowledgement. */
+typedef enum { BIAS_WAITING, BIAS_READY, BIAS_DENIED, BIAS_FAILED } BiasResult;
+bool digital_begin_bias(DmrRadio *radio, Hf6853 *hf, const DmrProfile *profile, uint32_t now);
+BiasResult digital_poll_bias(DmrRadio *radio, Hf6853 *hf, const DmrProfile *profile,
+                             uint32_t now, bool woke);
+void ysf_tick(DmrRadio *radio, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
+              DmrSelection selection, bool ptt, bool tx_allowed);
 void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
               DmrSelection selection, bool ptt, bool tx_allowed);
 

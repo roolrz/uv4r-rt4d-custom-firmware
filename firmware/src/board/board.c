@@ -8,6 +8,15 @@
 
 #include <at32f423.h>
 
+bool board_device_uid(uint32_t words[3])
+{
+    /* AT32F423 SDK, cdc_desc.h MCU_ID1 through MCU_ID3. */
+    const volatile uint32_t *uid = (const volatile uint32_t *)0x1ffff7e8u;
+    for (unsigned i = 0; i < 3; ++i) words[i] = uid[i];
+    return (words[0] | words[1] | words[2]) != 0 &&
+           (words[0] & words[1] & words[2]) != UINT32_MAX;
+}
+
 typedef struct {
     gpio_type *port;
     uint16_t mask;

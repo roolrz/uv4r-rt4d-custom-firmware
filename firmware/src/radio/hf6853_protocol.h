@@ -50,6 +50,26 @@ enum {
 #define HF_CMD_RX_GROUP                    0x84u
 #define HF6853_RUNTIME_PA_BIAS             0xb8u
 
+/* Version suffix YSF1 supports RX only. YSF2 also supports KEY and RELEASE.
+ * YSF3 accepts a five-character radio ID after the space-padded callsign.
+ * Requests and replies begin with a big-endian channel generation. */
+#define HF_CMD_YSF_CONFIG                  0xe0u
+#define HF_YSF_KEY_DENIED                  0x01u
+#define HF_CMD_YSF_KEY                     0xe1u
+#define HF_CMD_YSF_RELEASE                 0xe2u
+#define HF_CMD_YSF_RX                      0xe3u
+#define HF_YSF_CALL_SIZE                   10u
+#define HF_YSF_RADIO_ID_SIZE               5u
+#define HF_YSF_TOKEN_SIZE                  2u
+enum {
+    HF_YSF_FREQUENCY = HF_YSF_TOKEN_SIZE, /* 10 Hz units, little endian */
+    HF_YSF_RX_DG = HF_YSF_FREQUENCY + 4, HF_YSF_TX_DG,
+    HF_YSF_TX_ALLOWED, HF_YSF_POWER, HF_YSF_TIMEOUT_LO, HF_YSF_TIMEOUT_HI,
+    HF_YSF_CALLSIGN, HF_YSF_CONFIG_SIZE = HF_YSF_CALLSIGN + HF_YSF_CALL_SIZE,
+    HF_YSF_RADIO_ID = HF_YSF_CONFIG_SIZE,
+    HF_YSF_CONFIG_WITH_ID = HF_YSF_RADIO_ID + HF_YSF_RADIO_ID_SIZE
+};
+
 /* Status byte of HF_CMD_CALL, independent of the command byte. */
 #define HF_CALL_RX_START                   0x60u
 #define HF_CALL_TX_START                   0x61u

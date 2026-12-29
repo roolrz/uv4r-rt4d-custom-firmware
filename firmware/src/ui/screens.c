@@ -161,13 +161,15 @@ static void draw_menu_chevron(unsigned x, unsigned y, bool right)
 
 unsigned menu_item_count(RadioMode mode)
 {
-    (void)mode;
-    return 7u;
+    return mode == RADIO_MEMORY_YSF ? 4u : 7u;
 }
 
 MenuItem menu_item_at(RadioMode mode, unsigned index)
 {
-    (void)mode;
+    if (mode == RADIO_MEMORY_YSF) {
+        static const MenuItem ysf[] = {MENU_PROGRAM, MENU_ZONES, MENU_CHANNELS, MENU_SETTINGS};
+        return ysf[index < 4u ? index : 0u];
+    }
     static const MenuItem items[7] = {
         MENU_CONTACTS, MENU_ZONES, MENU_CHANNELS, MENU_MESSAGES,
         MENU_CALL_LOG, MENU_PROGRAM, MENU_SETTINGS
@@ -178,6 +180,7 @@ MenuItem menu_item_at(RadioMode mode, unsigned index)
 static const char *program_title(RadioMode mode, PacketMode packet_mode)
 {
     (void)packet_mode;
+    if (mode == RADIO_MEMORY_YSF) return "YSF DN";
     return radio_is_dmr(mode) ? TR(STR_PROGRAM_DMR) : TR(STR_PROGRAM_FM);
 }
 
@@ -211,15 +214,15 @@ void draw_menu(unsigned cursor, RadioMode mode, PacketMode packet_mode)
 
 unsigned program_item_count(RadioMode mode)
 {
-    if (mode == RADIO_MEMORY_DMR) return 2u;
+    if (radio_hf_memory(mode)) return 2u;
     if (mode == RADIO_VFO_DMR) return 3u;
     return mode == RADIO_VFO ? 6u : 5u;
 }
 
 void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const char *notice)
 {
-    if (mode == RADIO_MEMORY_DMR) {
-        const char *const items[] = {TR(STR_DMR_SETTINGS), TR(STR_RADIO_INFO)};
+    if (radio_hf_memory(mode)) {
+        const char *const items[] = {mode == RADIO_MEMORY_YSF ? "DG-ID" : TR(STR_DMR_SETTINGS), TR(STR_RADIO_INFO)};
         draw_list(notice ? notice : program_title(mode, packet_mode), items, 2u, cursor, 0, NULL);
         return;
     }
@@ -294,7 +297,7 @@ void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const 
         draw_line(y, &line);
         if (read_channel(slot, &channel) == CHANNEL_READY) {
             if (index == cursor && !notice && !indexing) {
-                lcd_right_text(126, 0, channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
+                lcd_right_text(126, 0, channel.stock.mode == STOCK_YSF ? "YSF" : channel.stock.mode == STOCK_DMR ? "DMR" : channel_signal(slot));
             }
             const char *name = *channel.name ? channel.name : TR(STR_UNNAMED);
             if (lcd_text_width(name) > 91u) {
@@ -345,7 +348,7 @@ void draw_details(RadioView *view)
 {
     Line line = {0};
     const FmSettings *settings = fm_settings(view);
-    bool digital = radio_is_dmr(view->mode);
+    bool digital = radio_is_hf(view->mode);
     const DmrProfile *profile = digital ? active_dmr_profile(view) : NULL;
     uint32_t rx = digital ? profile->channel.rx_10hz : settings->frequency_10hz;
     uint32_t tx = digital ? profile->channel.tx_10hz : settings->tx_10hz;
@@ -356,7 +359,10 @@ void draw_details(RadioView *view)
     line_text(&line, "TX ");
     line_frequency(&line, tx ? tx : rx);
     draw_line(32, &line);
-    if (digital) {
+    if (view->mode == RADIO_MEMORY_YSF) {
+        line_text(&line, profile->tx_permitted ? "DN CQ " : "RX ");
+        line_text(&line, profile->channel.ysf.call);
+    } else if (digital) {
         line_text(&line, "CC ");
         line_number(&line, profile->channel.color_code);
         line_text(&line, " TS ");

@@ -12,7 +12,7 @@ function adapterName(info) {
 }
 const defaults = mode => ({
   name:'',mode,rx:'438.50000',tx:'438.50000',power:'0',listen:'1',skip:'0',
-  ...(mode==='FM'?{rt:'',tt:'',narrow:'1'}:{color:'1',slot:'1',contact:'1',group:'0',id:''})
+  ...(mode==='YSF'?{ysfCall:'',rxDgid:'0',txDgid:'0'}:mode==='FM'?{rt:'',tt:'',narrow:'1'}:{color:'1',slot:'1',contact:'1',group:'0',id:''})
 });
 function example() {
   const data=new Uint8Array(ZONE_SIZE).fill(255);
@@ -69,6 +69,9 @@ function timeoutChoices(off) {
 function refreshI18nTables() {
   kinds.splice(0,3,t('单呼','Private'),t('组呼','Group'),t('全呼','All Call'));
   Object.assign(labels,{
+    ysfCall:t('YSF 本机呼号 · 发射必填','YSF Callsign · Required for TX'),
+    rxDgid:t('接收 DG-ID · 00 全收','RX DG-ID · 00 accepts all'),
+    txDgid:t('发射 DG-ID','TX DG-ID'),
     kind:t('呼叫类型','Call Type'),number:t('DMR ID / TG','DMR ID / TG'),members:t('组呼成员编号','Group Members'),
     signal:t('信令','Signaling'),aprsMode:t('APRS 工作模式','APRS Mode'),aprs:'APRS',
     via1:t('第一跳 · 可留空直发','Hop 1 · Blank for Direct'),via2:t('第二跳 · 可选','Hop 2 · Optional'),
@@ -102,7 +105,7 @@ function refreshI18nTables() {
     skip:[t('参与','Include'),t('跳过','Skip')],
     narrow:[t('宽带','Wide'),t('窄带','Narrow')],
     slot:{1:'TS 1',2:'TS 2'},
-    mode:{FM:t('模拟 FM','Analog FM'),DMR:t('数字 DMR','Digital DMR')},
+    mode:{FM:t('模拟 FM','Analog FM'),DMR:t('数字 DMR','Digital DMR'),YSF:t('数字 YSF · DN 直通','Digital YSF · DN simplex')},
     backlight:[t('关闭','Off'),t('开启','On')],
     light:[t('0 · 熄灭','0 · Off'),t('1 · 最暗','1 · Dim'), '2', '3', t('4 · 最亮','4 · Bright')],
     lightTime:timeoutChoices(t('常亮','Always On')),
@@ -114,7 +117,7 @@ refreshI18nTables();
 function field(k,value,parent=$('#inputs')) {
   const label=document.createElement('label'), choices=options[k];
   label.textContent=k==='name' && directoryPage()?(page==='contacts'?t('联系人名称','Contact Name'):page==='groups'?t('接收组名称','RX Group Name'):t('区域名称','Zone Name')):labels[k];
-  label.classList.toggle('wide',['name','position','text','mdc','dmr','id','signal','aprsMode'].includes(k));
+  label.classList.toggle('wide',['name','position','text','mdc','dmr','id','ysfCall','signal','aprsMode'].includes(k));
   const el=document.createElement(choices?'select':'input');
   if (choices) for (const [v,title] of Object.entries(choices)) el.add(new Option(title,v));
   if (k==='power' && !powerMap(project.data)) el.options.length=2;
@@ -490,7 +493,17 @@ function editor(draft=null,drafts={}) {
       drafts[data.mode]=old;
       const next=drafts[target]||defaults(target);
       if (!drafts[target] && c && target==='DMR') next.contact='';
-      for (const k of ['name','rx','tx','power','listen','skip','joinZone']) if (k in old) next[k]=old[k];
+      for (const k of ['name','rx','power','skip','joinZone']) if (k in old) next[k]=old[k];
+      // A temporary visit to the simplex editor must not erase the repeater
+      // offset or change the TX permission of another mode's draft.
+      if (!drafts[target] || (data.mode!=='YSF' && target!=='YSF')) {
+        next.tx=old.tx;
+        next.listen=old.listen;
+      }
+      if (target==='YSF') {
+        next.tx=next.rx;
+        if (!drafts[target]) next.listen='1';
+      }
       pending=true;
       editor(next,drafts);
       status();
@@ -498,7 +511,9 @@ function editor(draft=null,drafts={}) {
     if (native && data.mode===c.mode || c && data.mode!==c.mode) {
       const note=document.createElement('div');
       note.className='wide signal-info warning';
-      note.textContent=data.mode===c.mode?
+      note.textContent=data.mode==='YSF'?
+        t('转为 YSF 后使用接收频率直通，默认只收。应用后清除原制式参数。','YSF uses the RX frequency for simplex, defaults to RX only and clears previous mode settings on Apply.'):
+        data.mode===c.mode?
         t('机身暂不支持 '+c.mode+' 解调。可保留原调制编辑基本信息，或切换为模拟 FM / 数字 DMR。','Radio firmware does not demodulate '+c.mode+' yet. Keep native modulation or convert to FM / DMR.'):
         t(c.mode+' → '+data.mode+'。保留名称、收发频率、功率和收发权限。应用后原制式专属参数会清除。',c.mode+' → '+data.mode+'. Keeps name, RX/TX frequencies, power, and TX permission; clears mode-specific fields on Apply.');
       $('#inputs').append(note);
@@ -507,6 +522,22 @@ function editor(draft=null,drafts={}) {
       if (['contact','group'].includes(k) && hasDirectory(project.data)) directoryChoice(k,data[k]);
       else if (!['mode','aprs','mdcEnabled','joinZone'].includes(k)) field(k,data[k]);
       if (k==='tx' && ['FM','DMR'].includes(data.mode)) duplexEditor();
+    }
+    if (data.mode==='YSF') {
+      const {rx,tx,ysfCall,rxDgid,txDgid}=$('form').elements;
+      tx.readOnly=true;
+      rx.oninput=()=>{tx.value=rx.value;};
+      ysfCall.maxLength=10;
+      ysfCall.oninput=()=>{ysfCall.value=ysfCall.value.toUpperCase();};
+      for (const dg of [rxDgid,txDgid]) {
+        dg.inputMode='numeric';
+        dg.maxLength=2;
+        dg.value=dg.value.padStart(2,'0');
+      }
+      const note=document.createElement('div');
+      note.className='wide signal-info warning';
+      note.textContent=t('C4FM · DN 直通，DG-ID 00–99。请配套升级主控和基带。发射需填写呼号、启用收发并选低或超低功率。高功率禁发，单次限时 10 秒。','C4FM · DN simplex, DG-ID 00–99. Update both controller and baseband. TX requires a callsign, TX permission and low or ultra-low power. High power blocks TX. Limit 10 s.');
+      $('#inputs').append(note);
     }
     if ('mdcEnabled' in data) signalEditor(data);
     if (!c && hasZones(project.data)) {

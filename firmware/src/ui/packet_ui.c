@@ -229,7 +229,7 @@ static const char *requirements(const RadioView *view, PacketMode mode)
 static const char *select_mode(RadioView *view, PacketMode mode)
 {
     FmSettings *fm = fm_settings(view);
-    if (mode != PACKET_OFF && (radio_is_dmr(view->mode) || view->memory_scan || fm->scan))
+    if (mode != PACKET_OFF && (radio_is_hf(view->mode) || view->memory_scan || fm->scan))
         return TR(STR_SELECT_FM);
     const char *reason=requirements(view,mode);
     if (reason) return reason;

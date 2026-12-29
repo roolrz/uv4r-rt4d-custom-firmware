@@ -1,6 +1,6 @@
 'use strict';
 
-const csvColumns=['channel','name','mode','rx','tx','power','listen','skip','narrow','rt','tt','mdcEnabled','aprs','slot','color','contact','group','id'];
+const csvColumns=['channel','name','mode','rx','tx','power','listen','skip','narrow','rt','tt','mdcEnabled','aprs','slot','color','contact','group','id','ysfCall','rxDgid','txDgid'];
 function visibleSlots() {
   return [...document.querySelectorAll('#list tbody input')].map(el=>+el.value);
 }
@@ -8,14 +8,14 @@ function updateSelection() {
   const visible=new Set(visibleSlots());
   for (const i of picked) if (!visible.has(i)) picked.delete(i);
   const all=$('#pickAll');
-  all.setAttribute('aria-label',t('全选当前 FM 和 DMR 信道','Select visible FM and DMR channels'));
+  all.setAttribute('aria-label',t('全选当前 FM、DMR 和 YSF 信道','Select visible FM, DMR and YSF channels'));
   all.checked=!!visible.size && picked.size===visible.size;
   all.indeterminate=!!picked.size && !all.checked;
   all.disabled=!visible.size;
   $('#batch').disabled=!picked.size;
   $('#batch').textContent=t('批量编辑','Batch edit')+(picked.size?' ('+picked.size+')':'');
   $('#csvOut').disabled=!visible.size;
-  $('#csvOut').title=picked.size?t('导出所选信道','Export selection'):t('导出当前列表的 FM 和 DMR 信道','Export visible FM and DMR channels');
+  $('#csvOut').title=picked.size?t('导出所选信道','Export selection'):t('导出当前列表的 FM、DMR 和 YSF 信道','Export visible FM, DMR and YSF channels');
 }
 function csvFor(slots) {
   const quote=x=>'"'+String(x??'').replaceAll('"','""')+'"';
@@ -25,6 +25,7 @@ function csvFor(slots) {
     const c={channel,...fields(project.data,channel,map,powers,modes)};
     // Escape spreadsheet formulas and literal leading apostrophes reversibly.
     if (/^\s*[=+@'-]/.test(c.name)) c.name="'"+c.name;
+    if (c.ysfCall?.startsWith('-')) c.ysfCall="'"+c.ysfCall;
     rows.push(csvColumns.map(k=>quote(c[k])).join(','));
   }
   return rows.join('\r\n');
@@ -70,13 +71,13 @@ function csvProject(text,replace) {
   let empty=1;
   for (const [n,row] of rows.entries()) {
     try {
-      check(['DMR','FM'].includes(row.mode),t('仅支持 FM 和 DMR','Only FM and DMR supported'));
+      check(editableModes.includes(row.mode),t('仅支持 FM、DMR 和 YSF','Only FM, DMR and YSF supported'));
       if (!replace) while (empty<=CAPACITY && !blank(record(next.data,empty))) empty++;
       const slot=replace?integer(row.channel,1,CAPACITY):empty++;
       check(slot<=CAPACITY && !used.has(slot),t('空槽不足或编号重复','No free slot or duplicate slot'));
       used.add(slot);
       const old=fields(next.data,slot);
-      check(!old || ['FM','DMR'].includes(old.mode),t('该槽位受保护','Protected slot'));
+      check(!old || editableModes.includes(old.mode),t('该槽位受保护','Protected slot'));
       const c={...defaults(row.mode),...(old?.mode===row.mode?old:{})};
       if (row.mode==='FM' && mdcMap(next.data) && channelModes(next.data)) {
         c.mdcEnabled??='0'; c.aprs??='0';
@@ -88,6 +89,7 @@ function csvProject(text,replace) {
       }
       if (c.mode==='DMR' && old?.mode!=='DMR') check(row.contact,t('需要联系人编号','Contact required'));
       if (/^'\s*[=+@'-]/.test(c.name)) c.name=c.name.slice(1);
+      if (c.ysfCall?.startsWith("'-")) c.ysfCall=c.ysfCall.slice(1);
       if (!row.tx) c.tx=c.rx;
       if (!replace || !row.listen) c.listen='1';
       if (!replace && ['2','3'].includes(c.aprs)) c.aprs='4';
@@ -119,6 +121,16 @@ function batchFields(slots) {
       el.name=k;
       el.placeholder=t('留空不改，0 清除','Blank keeps, 0 clears');
       label.append('FM · '+labels[k],el);
+      root.append(label);
+    }
+  }
+  if (modes.has('YSF')) {
+    for (const k of ['ysfCall','rxDgid','txDgid']) {
+      const label=document.createElement('label'), el=document.createElement('input');
+      el.name=k;
+      el.maxLength=k==='ysfCall'?10:2;
+      el.placeholder=t('留空不改','Blank keeps current');
+      label.append(labels[k],el);
       root.append(label);
     }
   }

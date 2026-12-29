@@ -2,9 +2,9 @@
 
 本地静态网页，使用原生 HTML、CSS 和 JavaScript，无需安装前端依赖。支持浏览器 [Web Serial](https://developer.chrome.com/docs/capabilities/serial) 和 Python 本机串口代理。项目、原厂文件和备份均在本机处理。
 
-**主控和基带分别升级。** 发行包的 `release-bundle.js` 内置配套的 [AT32 主控应用](../firmware/README_ZH.md)和主控 Dumper。`hf-delta.js` 单独提供 [HF6853 重构基带 2.0.0.4](../hf685x/README_ZH.md) 及临时读取程序的差分。基带应用源码闭源，需用户自备指定原厂 BIN。详见[存储保护范围](../docs/flash-layout.md#中文)。
+**主控和基带分别升级。** 发行包的 `release-bundle.js` 内置配套的 [AT32 主控应用](../firmware/README_ZH.md)和主控 Dumper。`hf-delta.js` 单独提供 [HF6853 重构基带](../hf685x/README_ZH.md) 及临时读取程序的差分。基带应用源码闭源，需用户自备指定原厂 BIN。详见[存储保护范围](../docs/flash-layout.md#中文)。
 
-The release embeds the [AT32 controller](../firmware/README.md) and controller Dumper. [Reconstructed HF6853 firmware 2.0.0.4](../hf685x/README.md) is a separate closed-source application delivered as a delta against your factory BIN. Updating the controller leaves the baseband unchanged.
+The release embeds the [AT32 controller](../firmware/README.md) and controller Dumper. [Reconstructed HF6853 firmware](../hf685x/README.md) is a separate closed-source application delivered as a delta against your factory BIN. Updating the controller leaves the baseband unchanged.
 
 > **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。**
 >
@@ -63,31 +63,31 @@ Step 1 replaces the controller application with the Dumper. Keep a complete appl
 
 [中文操作说明](../hf685x/README_ZH.md#如何使用差分补丁) · [English instructions](../hf685x/README.md#applying-a-binary-patch)
 
-断开普通写频连接，在「固件与备份 → HF6853」选择操作。需自备原厂包内的 `FM100B_V1.2.0.32_20260130.bin`。网页在打开串口前核对长度和完整 SHA-256，并校验本机合成的目标。电台正常开机，进入「设置 → 串口调试」，根据向导长按四点菜单键确认。升级前后独立检查设备应用区 CRC，不以版本字符串判断是否跳过升级。每次都逐个擦写全部 373 个应用扇区（`0x011000–0x185FFF`），包括内容不变的声码器，保留擦写前后的整段应用 CRC 校验。备份会临时改写两个基带应用扇区，读完或中止后仍须恢复。若安装后中断，先回到串口调试页，点「继续备份」从头读取两遍，免去重复安装。若放弃备份，回到串口调试页即可直接差分升级，升级会覆盖临时读取程序。首次连接先排空残留数据，串口持续输出时只等待，不会发送刷写命令。macOS 本机代理在首次发命令前检测到持续重复字节时，可对匹配的 PL2303 重连一次。只读代理禁止这些操作。
+断开写频连接，选择「固件与备份 → HF6853」并提供指定的原厂 BIN。正常开机进入「设置 → 串口调试」，按向导提示长按四点菜单键确认。备份会临时安装读取程序，即使中止也要按向导恢复。差分升级会重写整个基带应用区。只读代理无法执行这两项操作。
 
-Disconnect normal CPS first. Choose HF6853 in Firmware & Backup and select the extracted factory BIN. CPS verifies the file and all patched images locally before opening serial. Start normally, enter Settings → Serial console and follow the MENU prompt. The updater checks the application CRC before and after writing and rewrites all 373 application sectors (`0x011000–0x185FFF`), including the unchanged vocoder, even when reinstalling 2.0.0.4. Backup temporarily writes two baseband sectors. Complete the restore even if the read fails. If interrupted after installation, return to Serial console and select Resume backup to start two new passes without reinstalling the reader. To abandon the backup, return to Serial console and run the update directly. This overwrites the temporary reader. The read-only bridge disables these operations.
+Disconnect the programming session, choose Firmware & Backup → HF6853 and select the required factory BIN. Boot normally, open Settings → Serial console and hold MENU when prompted. Backup installs a temporary reader. Follow the restore prompts even if you cancel. Updates rewrite the whole baseband application. Both operations require write access.
 
 源码仓库以 `hf685x/patches/hf-delta.js` 为唯一差分源，`web-cps/hf-delta.js` 为相对符号链接。发行包会将其复制成普通文件。若 Git 未还原符号链接，请使用发行包或本机代理。
 
 ## 支持范围
 
 - 原厂 1024 个信道槽，每条 48 字节。名称使用 GBK，最多 16 字节。新建占用第一个全 FF 的空槽，默认只收。支持 136–174 MHz 和 400–480 MHz，步进精度 10 Hz。电台仍执行原有禁发限制。
-- FM 支持宽窄带、CTCSS 和正反 DCS。DMR 支持色码、时隙、信道 ID、数字联系人、接收组。写频协议 v1 只能填写已有的序号。已有信道可切换 FM / DMR。写频协议 v3 支持在「区域管理」页编辑 250 个原厂区域（`Z1–Z250`，每区最多 250 条成员信道，名称使用 GBK 最多 16 字节）。
-- 设备设置提供本机与功率、屏幕与按键、FM 模拟和 DMR 数字四组参数。FM 存储信道各自选择数据模式。扫描时暂停，结束扫描或切台后恢复。DMR 与 VFO 不套用存储信道的数据模式。
+- FM 支持宽窄带、CTCSS 和正反 DCS。DMR 支持色码、时隙、信道 ID、数字联系人、接收组。写频协议 v1 只能填写已有的序号。已有信道可切换 FM / DMR / YSF。写频协议 v3 支持在「区域管理」页编辑 250 个原厂区域（`Z1–Z250`，每区最多 250 条成员信道，名称使用 GBK 最多 16 字节）。
+- 设备设置提供本机与功率、屏幕与按键、FM 模拟和 DMR 数字四组参数。FM 存储信道各自选择数据模式。扫描时暂停，结束扫描或切台后恢复。DMR、YSF 与 VFO 不套用存储信道的数据模式。
 - v1 处理外置 NOR 主设置扇区 `0x002000–0x002FFF` 和信道区 `0x004000–0x00FFFF`。v2 增加联系人区 `0x05E000–0x091FFF` 和接收组区 `0x0C6000–0x0CAFFF`。v3 增加区域表 `0x01E000–0x03DFFF`（32 个扇区，128 块），保留尾部未用字节。常规写频不写主控程序、Bootloader、字库、校准区或备用设置。修改一个字段仍需擦写其所在的整个 4 KiB 扇区。
 - 主设置区的 `0x002EF8–0x002F7F` 存储 MDC 信道开关，`0x002F80–0x002FFF` 存储本机 ID 和 APRS 参数。前者为 UV4M v1，6 字节头后接 128 字节位图（信道 1 对应首字节最低位），末尾附小端 CRC-16/X.25。本机样本中这段为空，其他版本用途未知。仅允许初始化全 FF 或更新已识别的 UV4M v1 或 UV4X v1 记录。原厂 CPS 写回整块设置可能清除扩展。遇到未知格式或校验错误时，网页锁定并原样保留该段。
 
 ## 切换信道制式
 
-在「信道管理」选中已有信道，修改右侧「信道制式」。切换保留名称、收发频率、功率、发射限时、收发权限和扫描标记。转为数字 DMR 时请选择发射联系人，检查色码、时隙和接收组。转为模拟 FM 时默认窄带、无亚音、普通语音。
+在「信道管理」选中已有信道，修改右侧「信道制式」。在 FM 和 DMR 间切换保留名称、收发频率、功率、发射限时、收发权限和扫描标记。转为数字 DMR 时请选择发射联系人，检查色码、时隙和接收组。转为模拟 FM 时默认窄带、无亚音、普通语音。
 
-在应用前切换回原制式可以继续编辑该制式的草稿。应用后会清除原制式的专属参数，包括 FM 的 MDC/APRS 关联或 DMR 的联系人、接收组和独立 ID。写入前可点「还原」撤销该信道的编辑。
+在应用前切换回原制式可以继续编辑该制式的草稿。应用后会清除原制式的专属参数，包括 FM 的 MDC/APRS 关联、DMR 的联系人、接收组和独立 ID，或 YSF 的呼号和 DG-ID。写入前可点「还原」撤销该信道的编辑。
 
-已有 AM / SSB 记录可以保留原调制并修改基本信息，也可以转为 FM 或 DMR。当前机身不支持 AM / SSB 解调。切换制式不会自动改变只收权限。
+已有 AM / SSB 记录可以保留原调制并修改基本信息，也可以转为 FM、DMR 或 YSF。当前机身不支持 AM / SSB 解调。转为 YSF 默认只收。
 
 ## 整理信道
 
-- 在「全部信道」选择信道，按上下方向键切换。选择 FM 或 DMR 后可点「复制为新信道」，在首个空槽生成只收草稿。复制时会将 APRS 发包模式转为监听。区域内新建或复制会默认加入当前区域，可以在编辑器改选其他区域或不加入。
+- 在「全部信道」选择信道，按上下方向键切换。选择 FM、DMR 或 YSF 后可点「复制为新信道」，在首个空槽生成只收草稿。复制时会将 APRS 发包模式转为监听。区域内新建或复制会默认加入当前区域，可以在编辑器改选其他区域或不加入。
 - 频率联动默认使用「独立收发」，保留项目原有的收发频率。需要联动时选择同频、正差或负差。例如接收 439.50000 MHz，选择负差并输入 5 MHz，发射频率会变为 434.50000 MHz。项目只保存计算后的频率，联动选择仅对本次编辑有效。
 - 在左侧选择区域，列表按区域成员顺序显示。「上移」「下移」只调整当前区域顺序。要添加或移除成员，请进入「区域管理」。
 - 在「全部信道」中使用「交换编号」会交换相邻信道的物理槽位，原始记录、功率和 MDC/APRS 选择一起移动。删除只清空选中编号。区域和开机记忆仍指向原编号。搜索或筛选时隐藏排序操作。
@@ -97,11 +97,27 @@ Disconnect normal CPS first. Choose HF6853 in Firmware & Backup and select the e
 
 - 未通过表单校验的内容保留为页面内草稿。点顶部「待修正」返回，修正后应用，或点「还原」丢弃当前草稿。仍有草稿时不能写入或导出。关闭或刷新页面会丢失未导出的内容。页面不会自动写电台。
 - 选中一行后按 F2 可改名，双击名称或收发频率可直接编辑，回车提交，Esc 取消。接收频率下有虚线表示可见列表中有相同频率。
-- 勾选 FM / DMR 信道可批量修改收发权限、功率、扫描、带宽、亚音、色码及时隙，或加入已有区域。空值保持不变，各制式只应用适用字段。表头勾选框选择当前可见的可编辑信道。可将信道拖到左侧区域，或在未筛选的区域内拖到另一行之前。
-- 导出 CSV 优先使用勾选行，未勾选时导出当前列表所有 FM / DMR 信道。可用 Ctrl/Cmd + C 复制选中信道，再在信道页用 Ctrl/Cmd + V 打开导入预览。不要在输入框中使用这组信道快捷键。
+- 勾选 FM / DMR / YSF 信道可批量修改收发权限、功率、扫描、带宽、亚音、色码及时隙，或加入已有区域。空值保持不变，各制式只应用适用字段。表头勾选框选择当前可见的可编辑信道。可将信道拖到左侧区域，或在未筛选的区域内拖到另一行之前。
+- 导出 CSV 优先使用勾选行，未勾选时导出当前列表所有 FM / DMR / YSF 信道。可用 Ctrl/Cmd + C 复制选中信道，再在信道页用 Ctrl/Cmd + V 打开导入预览。不要在输入框中使用这组信道快捷键。
 - 导入接受 UTF-8 逗号分隔文本，最多 1 MB、1024 条记录。首行至少包含 `name,mode,rx`，频率单位为 MHz。DMR 新信道还需要 `contact`。可先导出一份作为模板，列名与可选字段以导出文件为准。CSV 不包含区域、联系人或设备设置，跨项目导入时核实联系人和接收组编号。
 - 默认追加到空槽并设为只收，APRS 发包改为监听。勾选按原编号导入需要 `channel`，会覆盖对应槽位且采用 CSV 的收发权限。未提供 `listen` 时按只收处理，未提供 `tx` 时使用接收频率。导入前请检查频率和权限。任一行错误则整批不应用。
 - 写入前按类别审查新增、修改和删除的内容，展开项目可对照原值与新值。确认后仍会执行写前比对、分扇区写入和回读校验。
+
+## YSF DN · C4FM
+
+YSF DN 支持存储信道同频直通群呼。请先分别升级主控和基带，再写入信道。
+
+1. 选择「数字 YSF · DN 直通」，填写接收频率。发射频率自动跟随。
+2. 接收和发射 DG-ID 分别为 00–99。接收 00 接受所有组。只收时呼号可留空，发射时须填 1–10 个英文字母、数字、斜线或连字符。
+3. 允许收发时建议选低功率。写入后按[机身操作说明](../firmware/README_ZH.md#ysf-dn-直通)核对功率和 DG-ID。
+
+YSF DN supports simplex group calls on memory channels. Update both the controller and baseband before programming a channel.
+
+1. Select YSF DN simplex and enter the RX frequency. TX follows RX.
+2. Set RX and TX DG-ID from 00 to 99. RX 00 accepts all groups. A callsign is optional for RX only. TX requires 1–10 letters, digits, slashes or hyphens.
+3. For TX, choose low power. After writing, check [power and DG-ID on the radio](../firmware/README.md#ysf-dn-simplex).
+
+CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`.
 
 ## DMR 写频
 
@@ -138,7 +154,7 @@ Disconnect normal CPS first. Choose HF6853 in Firmware & Backup and select the e
 
 ## 功率设置
 
-在「设备设置 → 全局用户功率」中选择低、高或超低档。FM 和 DMR 信道的「功率」均可选这三档或「跟随全局」。全局设置只影响跟随信道，VFO 独立。旧信道沿用原有码表。保持只收的信道仍禁止发射。超低档的实际输出待测。
+在「设备设置 → 全局用户功率」中选择低、高或超低档。信道可选择固定档位或「跟随全局」。YSF 仅允许主控支持的低功率或超低功率档发射。全局设置只影响跟随信道，VFO 独立。旧信道沿用原有码表。保持只收的信道仍禁止发射。超低档的实际输出待测。
 
 机身菜单保存的修改可以读回。设置区 `0x002800–0x002EF7` 保留给 UV4P v1，前 520 字节为 6 字节头、512 字节功率表和小端 CRC-16/X.25。每个信道占 4 位，奇数信道号在低位，0 沿用原厂，1 至 3 依次指定低、高、超低，4 跟随全局。空白表沿用原厂档位，全局默认为低。
 

@@ -64,18 +64,48 @@ function record(bytes,slot) {
   const start = SECTOR+(slot-1)*48;
   return bytes.subarray(start,start+48);
 }
+// Reserved stock mode 2. Older main firmware rejects it before selecting RF.
+const editableModes=['FM','DMR','YSF'];
+const ysfTag=Uint8Array.of(89,83,70,1);
+function readYsf(r,d) {
+  const call=String.fromCharCode(...r.subarray(19,29));
+  if ((r[0]&0x2f) || r[1] || (r[3]&127) || r[4] || r[29] ||
+      !same(r.subarray(13,17),ysfTag) || d.getUint16(30,true)!==crc16(r.subarray(0,30)) ||
+      r[17]>99 || r[18]>99 || d.getUint32(5,true)!==d.getUint32(9,true) ||
+      !/^[A-Z0-9/-]* *$/.test(call) || (!(r[0]&16) && !call.trim())) return null;
+  try { frequency((d.getUint32(5,true)/100000).toFixed(5)); } catch { return null; }
+  return {ysfCall:call.trimEnd(),rxDgid:String(r[17]),txDgid:String(r[18])};
+}
+function writeYsf(r,d,p) {
+  const call=(p.ysfCall||'').trim();
+  check(frequency(p.rx)===frequency(p.tx),t('YSF DN 只支持同频直通','YSF DN requires simplex frequencies'));
+  check(/^[A-Za-z0-9/-]{0,10}$/.test(call) && (p.listen==='1'||call),
+    t('YSF 发射需要本机呼号，最多 10 位字母、数字、/ 或 -','Enter a YSF callsign for TX (up to 10 letters, digits, / or -)'));
+  r[0]=128|(integer(p.listen,0,1)<<4);
+  r[3]&=128;
+  r.set(ysfTag,13);
+  r[17]=integer(p.rxDgid,0,99);
+  r[18]=integer(p.txDgid,0,99);
+  r.set(new TextEncoder().encode(call.toUpperCase().padEnd(10)),19);
+  d.setUint16(30,crc16(r.subarray(0,30)),true);
+}
 function channel(r) {
   if (blank(r)) return null;
   const d=view(r), analog=(r[0]>>6)===1;
   // Match stock_channel_decode: byte 4 bits 4..5 select analog modulation.
-  const mode=analog?['FM','AM','SSB'][(r[4]>>4)&3]:'DMR';
-  if (!mode || r[0]>=128 || (r[0]&48)>16 || (analog ? r[4]&8 : d.getUint16(20,true))) return {mode:'锁定'};
+  const ysf=(r[0]>>6)===2;
+  const mode=ysf?'YSF':analog?['FM','AM','SSB'][(r[4]>>4)&3]:'DMR';
+  if (!ysf && (!mode || r[0]>=128 || (r[0]&48)>16 || (analog ? r[4]&8 : d.getUint16(20,true)))) return {mode:'锁定'};
   const end = r.findIndex((x,i)=>i>=32 && (x===0 || x===255));
   const fields = {
     mode, name:decoder.decode(r.slice(32,end<0?48:end)),
     rx:(d.getUint32(5,true)/100000).toFixed(5), tx:(d.getUint32(9,true)/100000).toFixed(5),
     power:(r[2]>>6)===1?'1':'0', listen:String((r[0]>>4)&1), skip:String(r[3]>>7)
   };
+  if (ysf) {
+    const config=readYsf(r,d);
+    return config?Object.assign(fields,config):{mode:'锁定'};
+  }
   if (analog && mode!=='FM') return fields;
   return Object.assign(fields,analog ? {
     narrow:(r[4]>>6)===1?'1':'0', rt:toneText(d.getUint16(13,true)), tt:toneText(d.getUint16(15,true))
@@ -87,7 +117,7 @@ function channel(r) {
 function setChannel(r,p) {
   const old = channel(r);
   const converting=old && old.mode!==p.mode;
-  check(old?.mode!=='锁定' && ((old && old.mode===p.mode) || ['FM','DMR'].includes(p.mode)),t('不支持该信道类型','Unsupported channel mode'));
+  check(old?.mode!=='锁定' && ((old && old.mode===p.mode) || editableModes.includes(p.mode)),t('不支持该信道类型','Unsupported channel mode'));
   if (converting) {
     // Remove stale slot, ID override, colour, signaling, tones, contact and
     // encryption. Keep the raw timeout/power byte, scan flag and common data.
@@ -98,7 +128,7 @@ function setChannel(r,p) {
     const admit=(r[3]>>(old.mode==='DMR'?5:3))&3;
     r[3]=(r[3]&0x87)|(admit<<(p.mode==='DMR'?5:3));
     r[4]=0;
-    r.fill(0,13,26);
+    r.fill(0,13,old.mode==='YSF'||p.mode==='YSF'?32:26);
   } else if (!old) {
     r.fill(0);
     r[0] = p.mode==='FM'?64:0;
@@ -116,7 +146,9 @@ function setChannel(r,p) {
   if (changed('listen')) bits(0,48,integer(p.listen,0,1)<<4);
   if (changed('skip')) bits(3,128,integer(p.skip,0,1)<<7);
   if (changed('power')) bits(2,192,integer(p.power,0,1)<<6);
-  if (p.mode==='FM') {
+  if (p.mode==='YSF') {
+    writeYsf(r,d,p);
+  } else if (p.mode==='FM') {
     if (changed('narrow')) bits(4,192,integer(p.narrow,0,1)<<6);
     if (changed('rt')) d.setUint16(13,tone(p.rt),true);
     if (changed('tt')) d.setUint16(15,tone(p.tt),true);
@@ -230,7 +262,7 @@ function applyMap(data,base,edits) {
   let changed=false;
   for (const [key,p] of edits) {
     if (typeof key!=='number') continue;
-    const leavingAnalog=p.mode==='DMR' && (record(base,key)[0]>>6)===1;
+    const leavingAnalog=p.mode!=='FM' && (record(base,key)[0]>>6)===1;
     if (p.mode!=='FM' && !leavingAnalog) continue;
     const i=key-1, mode=leavingAnalog?0:p.mdcEnabled==='1'?1:Number(p.aprs||0);
     if (mode===signalMode(bits,modes,i)) continue;
@@ -364,8 +396,8 @@ function update(data,key,p) {
       check(mdcMap(data) && channelModes(data),t('信道数据扩展区受保护，不能转换制式','Channel data extension is protected; cannot switch mode'));
       if (p.mode==='DMR') {
         check(p.contact,t('请选择发射联系人或通话组','Select a TX contact or talkgroup'));
-        applyMap(data,data,[[key,p]]);
       }
+      if (p.mode!=='FM') applyMap(data,data,[[key,p]]);
     }
     if ('mdcEnabled' in p || 'aprs' in p) {
       const aprs=p.aprs??'0', mdcEnabled=p.mdcEnabled??'0';

@@ -60,6 +60,13 @@ typedef struct {
     uint32_t busy_since_ms;
     size_t rx_count;
     size_t boot_step;
+    bool ysf_capable;
+    bool ysf_tx_capable;
+    bool ysf_radio_id;
+    uint16_t ysf_generation;
+    char ysf_source[HF_YSF_CALL_SIZE + 1];
+    uint8_t ysf_dg;
+    uint32_t ysf_rx_ms;
     bool ready;
     bool reply_received;
     bool boot_write_failed;

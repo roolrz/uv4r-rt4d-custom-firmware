@@ -905,3 +905,57 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
     view->memory_scan = false;
     return true;
 }
+
+/* Per-side overrides last until reloading the channel. CPS owns the callsign
+ * and RX-only policy. A menu change must never enable TX. */
+bool handle_ysf_editor(RadioView *view, YsfEditor *editor, uint32_t pressed)
+{
+    YsfSettings *ysf = &view->memory_dmr.channel.ysf;
+    uint8_t *dg = editor->cursor ? &ysf->tx_dg : &ysf->rx_dg;
+    int digit = key_digit(pressed);
+    if (!editor->editing) {
+        if (pressed & KEY_BACK) return false;
+        if (pressed & (KEY_UP | KEY_DOWN)) editor->cursor ^= 1u;
+        if (!(pressed & KEY_MENU) && digit < 0) return true;
+        editor->value = *dg;
+        editor->digits = 0;
+        editor->editing = true;
+    } else if (pressed & KEY_BACK) {
+        editor->editing = false;
+    } else if (pressed & KEY_MENU) {
+        if (*dg != editor->value) {
+            *dg = (uint8_t)editor->value;
+            request_dmr_profile(&view->memory_dmr);
+        }
+        editor->editing = false;
+    } else if (pressed & (KEY_UP | KEY_DOWN)) {
+        editor->value = (editor->value + ((pressed & KEY_UP) ? 1u : YSF_DG_MAX)) % (YSF_DG_MAX + 1u);
+        editor->digits = 0;
+    }
+    if (digit >= 0 && editor->editing) {
+        if (editor->digits != 1u) editor->digits = editor->value = 0;
+        editor->value = editor->value * 10u + (unsigned)digit;
+        ++editor->digits;
+    }
+    return true;
+}
+
+void draw_ysf_options(const RadioView *view, const YsfEditor *editor)
+{
+    const YsfSettings *ysf = &view->memory_dmr.channel.ysf;
+    draw_header_bar(TR(STR_YSF_TEMP), 1, 1);
+    for (unsigned i = 0; i < 2; ++i) {
+        bool edit = editor->cursor == i && editor->editing;
+        unsigned value = edit ? editor->value : i ? ysf->tx_dg : ysf->rx_dg;
+        Line line = {0};
+        line_text(&line, i ? "TX DG-ID " : "RX DG-ID ");
+        line_char(&line, edit ? '<' : ' ');
+        if (value < 10) line_char(&line, '0');
+        line_number(&line, value);
+        if (edit) line_char(&line, '>');
+        else if (!i && !value) line_text(&line, " ALL");
+        draw_line(16 + i * 16, &line);
+        if (editor->cursor == i) lcd_highlight(16 + i * 16);
+    }
+    lcd_text(2, 48, view->memory_dmr.tx_permitted ? ysf->call : TR(STR_RX_ONLY_CHANNEL));
+}

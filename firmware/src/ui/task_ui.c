@@ -46,7 +46,7 @@ static void task_ui(void *argument)
     power_load(ui_sector);
     packet_ui_load(ui_sector);
     RadioView *view = restore_selection(sides);
-    if (view->mode == RADIO_MEMORY_DMR) {
+    if (radio_hf_memory(view->mode)) {
         request_dmr_profile(&view->memory_dmr);
     } else if (view->mode == RADIO_VFO_DMR) {
         sync_vfo_dmr(view);
@@ -58,7 +58,8 @@ static void task_ui(void *argument)
     unsigned menu_cursor = 0;
     unsigned program_cursor = 0;
     Screen zones_return = MENU;
-    unsigned quick_field[4] = {FM_EDIT_SQL, DMR_EDIT_TARGET, FM_EDIT_SQL, DMR_EDIT_TARGET};
+    YsfEditor ysf_editor = {0};
+    unsigned quick_field[RADIO_MEMORY_YSF + 1] = {FM_EDIT_SQL, DMR_EDIT_TARGET, FM_EDIT_SQL, DMR_EDIT_TARGET};
     Hf6853Call recent = {0};
     uint32_t recent_revision = 0;
     TickType_t recent_at = 0;
@@ -208,6 +209,9 @@ static void task_ui(void *argument)
                     screen = PACKETS;
                 } else if (back && packet_popup_active()) {
                     packet_popup_dismiss();
+                } else if (view->mode == RADIO_MEMORY_YSF && (actions.quick_menu || (pressed & KEY_FUNCTION))) {
+                    ysf_editor = (YsfEditor){.previous = HOME};
+                    screen = YSF_OPTIONS;
                 } else if (actions.quick_menu) {
                     if (radio_is_dmr(view->mode)) {
                         dmr_editor = (DmrEditor){.quick = true, .cursor = quick_field[view->mode]};
@@ -232,9 +236,9 @@ static void task_ui(void *argument)
                     if (vfo) {
                         view->vfo.scan = false;
                         if (view->memory_valid) {
-                            view->mode = view->channel.stock.mode == STOCK_DMR ? RADIO_MEMORY_DMR : RADIO_MEMORY_FM;
+                            view->mode = memory_mode(view->channel.stock.mode);
                             sync_power(view);
-                            if (view->mode == RADIO_MEMORY_DMR) {
+                            if (radio_hf_memory(view->mode)) {
                                 request_dmr_profile(&view->memory_dmr);
                                 dmr = (DmrStatus){0};
                             }
@@ -281,7 +285,7 @@ static void task_ui(void *argument)
                     } else {
                         view = &sides[view->side ^ 1u];
                         sync_power(view);
-                        if (view->mode == RADIO_MEMORY_DMR) {
+                        if (radio_hf_memory(view->mode)) {
                             request_dmr_profile(&view->memory_dmr);
                             dmr = (DmrStatus){0};
                         } else if (view->mode == RADIO_VFO_DMR) {
@@ -306,7 +310,10 @@ static void task_ui(void *argument)
                     view->memory_scan = false;
                     view->vfo.scan = false;
                     cycle_power(view);
-                    if (radio_is_dmr(view->mode)) {
+                    if (view->mode == RADIO_MEMORY_YSF) {
+                        notice = fm_power_label(dmr_power(view));
+                        dmr = (DmrStatus){0};
+                    } else if (radio_is_dmr(view->mode)) {
                         FmPower power = dmr_power(view);
                         dmr = (DmrStatus){0};
                         if (power == FM_POWER_ULTRA_LOW) {
@@ -324,7 +331,7 @@ static void task_ui(void *argument)
                                                                TR(STR_GLOBAL_ULTRA_LOW);
                     }
                 } else if (pressed & KEY_STAR) {
-                    if (radio_is_dmr(view->mode) && dmr.phase == DMR_ERROR) {
+                    if (radio_is_hf(view->mode) && dmr.phase == DMR_ERROR && !dmr.ysf_unavailable) {
                         retry_dmr();
                         dmr = (DmrStatus){0};
                     } else if (view->mode == RADIO_VFO) {
@@ -426,7 +433,10 @@ static void task_ui(void *argument)
                 } else if (move) {
                     program_cursor = move_selection(program_cursor, count, pressed);
                 } else if (confirm) {
-                    if (view->mode == RADIO_MEMORY_DMR) {
+                    if (view->mode == RADIO_MEMORY_YSF) {
+                        ysf_editor = (YsfEditor){.previous = PROGRAM};
+                        screen = program_cursor ? DETAILS : YSF_OPTIONS;
+                    } else if (view->mode == RADIO_MEMORY_DMR) {
                         if (program_cursor == 0) {
                             dmr_editor = (DmrEditor){0};
                             dmr_options_return = PROGRAM;
@@ -527,6 +537,8 @@ static void task_ui(void *argument)
                         }
                     }
                 }
+            } else if (screen == YSF_OPTIONS) {
+                if (!handle_ysf_editor(view, &ysf_editor, pressed)) screen = ysf_editor.previous;
             } else if (screen == REPLY) {
                 if (back) {
                     screen = HOME;
@@ -778,7 +790,7 @@ static void task_ui(void *argument)
             device_set_backlight(requested_level);
             light_level = requested_level;
         }
-        bool monitoring = screen == HOME && !radio_is_dmr(view->mode) && (input.held & monitor_keys);
+        bool monitoring = screen == HOME && !radio_is_hf(view->mode) && (input.held & monitor_keys);
         if (screen == HOME && view->mode == RADIO_VFO && view->vfo.scan && fm.active && fm.valid &&
             !fm.transmitting && fm.frequency_10hz == view->vfo.frequency_10hz) {
             if (fm.carrier) {
@@ -791,7 +803,7 @@ static void task_ui(void *argument)
             }
         }
         if (screen == HOME && view->memory_scan && !monitoring) {
-            bool digital = radio_is_dmr(view->mode);
+            bool digital = radio_is_hf(view->mode);
             bool busy = digital ? dmr.busy : fm.carrier;
             if (busy) {
                 last_signal = now;
@@ -821,15 +833,15 @@ static void task_ui(void *argument)
             packet_popup_dismiss();
         }
         request.fm = *settings;
-        request.fm_enabled = radio_enabled && !radio_is_dmr(view->mode);
+        request.fm_enabled = radio_enabled && !radio_is_hf(view->mode);
         request.monitor = monitoring;
         request.hf_live = screen == SERIAL_CONSOLE && service_ready && console.hf_live &&
                           radio_is_dmr(view->mode);
-        request.dmr_enabled = request.hf_live || (radio_enabled && radio_is_dmr(view->mode));
+        request.dmr_enabled = request.hf_live || (radio_enabled && radio_is_hf(view->mode));
         request.ptt_enabled = screen == HOME && digits == 0 && !view->memory_scan && !view->vfo.scan;
         radio_set_request(&request);
 
-        const char *rf = radio_is_dmr(view->mode) ? dmr_state(&dmr) : fm_state(settings, &fm);
+        const char *rf = radio_is_hf(view->mode) ? dmr_state(&dmr) : fm_state(settings, &fm);
         TickType_t refresh = pdMS_TO_TICKS(screen == HOME ? 200 : 500);
         bool live_view = screen == PACKETS || screen == HOME || screen == CHANNELS || screen == INFO || screen == CPS;
         if (dirty || (screen == HOME && rf != last_rf) || (live_view && now - last_draw >= refresh)) {
@@ -839,6 +851,7 @@ static void task_ui(void *argument)
                 draw_home(view, &(HomeViewState){&fm, &dmr, entry, notice, locked, monitoring,
                     recent.source && !view->memory_scan && recent_revision == request.dmr_revision});
                 break;
+            case YSF_OPTIONS: draw_ysf_options(view, &ysf_editor); break;
             case REPLY: draw_reply(&recent, reply_group); break;
             case PACKETS: draw_packets(view, notice); break;
             case MENU: draw_menu(menu_cursor, view->mode, packet_active_mode()); break;

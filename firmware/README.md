@@ -6,7 +6,7 @@ Run the build, test and local packaging commands from a **source checkout**. For
 
 The AT32F423 application starts at `0x08002800`. Its HEX file excludes the bootloader. See the [Flash map and protected regions](../docs/flash-layout.md) before flashing.
 
-**Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The controller communicates with the HF6853 over USART3. The [closed-source reconstruction 2.0.0.4](../hf685x/README.md) retains the factory AMBE vocoder and is delivered separately as a Web CPS delta. Building or flashing this controller over PTT leaves the baseband unchanged.
+**Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The controller communicates with the HF6853 over USART3. The [closed-source reconstruction](../hf685x/README.md) retains the factory AMBE vocoder and is delivered separately as a Web CPS delta. Building or flashing this controller over PTT leaves the baseband unchanged.
 
 The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.0) and the [Artery AT32F423 SDK](https://github.com/ArteryTek/AT32F423_Firmware_Library). The linker targets the 256 KiB Flash, 48 KiB SRAM variant and reserves the lowest 2 KiB of SRAM for boot handoff. Pin assignments were cross-checked against the factory firmware and the [RT‑4D pin map](https://github.com/OpenRTX/OpenRTX/blob/v0.4.5/platform/targets/RT-4D/pinmap.h). Some experimental RF features still need hardware validation.
 
@@ -16,7 +16,7 @@ The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://git
 
 - `src/app/` contains startup code and the radio, device and input tasks.
 - `src/board/` contains board drivers, keypad and LCD code, startup assembly and the linker script.
-- `src/radio/` handles analog FM, DMR, HF6853 communication and CTCSS/DCS.
+- `src/radio/` handles FM, CTCSS/DCS, MDC1200, APRS, DMR and YSF control, and the HF6853 serial link.
 - `src/storage/` implements the codeplug format, SMS storage and VFO persistence.
 - `src/service/` parses CPS frames and console commands.
 - `src/ui/` contains the UI task, language catalogs (`i18n.c`, `locales/en.inc`, `locales/zh.inc`), channels, zones, icon menus, screens, editors, messages and serial services. Internal interfaces are in `ui.h`.
@@ -28,6 +28,7 @@ The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://git
 - **Channels** reads the factory codeplug, skipping empty or unusable slots. The list shows original slot numbers, the selected mode and GBK channel names. Unnamed channels display their RX frequency. The home screen displays the full 16-byte name.
 - **FM** supports VFO operation, voice RX/TX, wide and narrow bandwidths, RSSI, squelch, monitor and scanning. Channels retain factory RX/TX frequencies, power, timeout and CTCSS/DCS settings. Carrier detection and tone matching control speaker audio.
 - **DMR** uses the channel frequencies, color code, time slot, radio ID, contacts and RX groups from the codeplug. It supports incoming voice calls and PTT calls. Encrypted DMR, AM/SSB and full compatibility with factory PC programming software remain unimplemented or unverified.
+- **YSF DN** supports simplex group calls on memory channels. The display shows callsigns and DG-ID. See [YSF setup](#ysf-dn-simplex).
 - **Messages** browses four types of factory records, saves presets as drafts and deletes presets. The side keys scroll text rendered with the factory font. Records retain their original format. HF6853 SMS transfer and text editing are pending.
 - **Backlight** uses the factory brightness and timeout. Keypresses and incoming calls wake the display.
 - **CPS** uses USART6 for the factory handshake and 1 KiB reads. PA12 switches from PTT to serial RX on service pages. PC backup is read-only. PC programming enables writes to known codeplug partitions, buffers four blocks, writes one sector and verifies it by reading it back. Normal operation reports status on USART6 TX.
@@ -54,14 +55,16 @@ The main menu uses an icon carousel. The standby and incoming-call footers in th
 The LCD supports English ASCII and Chinese using the factory GBK font. If the Chinese font is unavailable, the UI falls back to English.
 
 - **Status bar.** The 11-segment S-meter uses `S1..S9` from `-141..-93 dBm`, `S9+10` at `-83 dBm` and `S9+20` at `-73 dBm`. The adjacent `dBm` reading comes from BK4819 `REG67` using `rssi/2 - 160 dBm` for FM or HF6853 signal quality for DMR. An invalid reading displays `--dBm`. The right side shows power (`L`/`H`/`U`, inverted when following global power), keypad lock, scan and battery icons.
-- **Memory mode.** The centered channel name uses 7×16 English or 14×16 Chinese glyphs. Below it, the left side shows A/B and `Z<zone>/<channel>` or `ALL/<channel>`. The right side shows `DMR T<slot>C<color code>`, the FM tone, `FM-N` or `FM-W`.
+- **Memory mode.** The centered channel name uses 7×16 English or 14×16 Chinese glyphs. Below it, the left side shows A/B and `Z<zone>/<channel>` or `ALL/<channel>`. The right side shows `YSF DN`, `DMR T<slot>C<color code>`, the FM tone, `FM-N` or `FM-W`.
 - **VFO mode.** The frequency appears in large type above A/B, `VFO S<squelch>` and the tuning step.
 - **Calls.** The status bar stays visible. DMR shows the caller or destination ID, direction and slot, plus group or private call type on TX. FM TX shows transmit frequency and tone. The four-dot `MENU` key still opens the menu during incoming calls.
 - **Footer.** The green key selects `Call` in DMR or `Sig.` in FM. The red key selects `A/B` or `Stop` while scanning. Numeric input changes these to `OK` and `Cancel`. The footer displays `Hold * unlock` when locked and `Release PTT` on TX. Monitor, RX-only status, faults, notices and MDC/APRS banners temporarily take priority.
-- **Menu.** Use the arrows to cycle through centered 24×24 icons with captions, or press 1–7. Hold MENU for about 0.65 seconds on the home screen to edit the current mode. The radio remembers the last parameter separately for FM and DMR in VFO and memory modes. Confirm to return home or press BACK to cancel. Power settings follow the persistence rules below.
+- **Menu.** Use the arrows to cycle through centered 24×24 icons with captions. Use 1–7 in FM and DMR or 1–4 in YSF. Hold MENU for about 0.65 seconds on the home screen to edit the current mode. The radio remembers the last parameter separately for FM and DMR in VFO and memory modes. Confirm to return home or press BACK to cancel. Power settings follow the persistence rules below.
 - **Idle display.** The center of the DMR footer shows TG for a group, ID for a private call or ALL for all-call. Scanning, lock and notices take priority. FM memory mode shows RX frequency and offset direction.
 
-The numbered menu shortcuts are fixed.
+YSF shows the DG-IDs or RX-only status in the footer. During reception it shows the caller’s callsign. Press green or hold MENU to adjust DG-ID.
+
+FM and DMR use the following menu shortcuts.
 
 1. `Contacts` lets you set a DMR destination. FM provides read-only browsing.
 2. `Zones` selects a zone or all channels.
@@ -71,18 +74,18 @@ The numbered menu shortcuts are fixed.
 6. `Program (FM)` or `Program (DMR)` opens mode settings. BACK returns to the main menu when opened from there.
 7. `Settings` includes Display & keys, Global power, LED, Diagnostics, Serial console, PC programming and PC backup.
 
-The green RX LED follows the FM carrier or DMR channel activity. A mismatched FM tone keeps the speaker muted. PA13 drives TX and PA14 drives RX. While PTT is held on a split-frequency DMR channel, downlink activity cannot light the RX LED. Busy-channel lockout remains active. After a DMR PTT request the TX LED lights for up to 180 ms, then stays on once the baseband confirms TX. It goes out when TX ends. The initial flash alone does not confirm repeater access. SWD takes both pins while active. In GPIO mode both pins are driven low at idle.
+The green RX LED follows the FM carrier, DMR activity or an incoming YSF call matching the RX DG-ID. A mismatched FM tone keeps the speaker muted. PA13 drives TX and PA14 drives RX. While PTT is held on a split-frequency DMR channel, downlink activity cannot light the RX LED. Busy-channel lockout remains active. After a DMR PTT request the TX LED lights for up to 180 ms, then stays on once the baseband confirms TX. It goes out when TX ends. The initial flash alone does not confirm repeater access. SWD takes both pins while active. In GPIO mode both pins are driven low at idle.
 
-The top knob controls power and volume. The separate four-dot key below the speaker is `MENU`/confirm. The green key to the left of `▲ ▼` opens the DMR dialer or FM signaling. The red-orange key on the right is `BACK` and switches A/B when idle. Tap or hold the arrows to repeat. The side keys use factory short-press assignments for power cycling and hold-to-monitor in FM. See the [front panel photo](https://i.ebayimg.com/images/g/vqYAAeSwskloZJtE/s-l1200.jpg).
+The top knob controls power and volume. The separate four-dot key below the speaker is `MENU`/confirm. The green key to the left of `▲ ▼` opens the DMR dialer, FM signaling or YSF DG-ID settings. The red-orange key on the right is `BACK` and switches A/B when idle. Tap or hold the arrows to repeat. The side keys use factory short-press assignments for power cycling and hold-to-monitor in FM. See the [front panel photo](https://i.ebayimg.com/images/g/vqYAAeSwskloZJtE/s-l1200.jpg).
 
 | Screen | Controls |
 | --- | --- |
 | FM VFO | Tune with the arrows. Eight digits confirm automatically, e.g. `14550625` selects 145.50625 MHz. MENU accepts six or seven digits. Tap `*` to start or stop scanning. |
-| FM or DMR memory | `▲` selects the next usable channel and `▼` the previous one. Enter the factory slot and press MENU, or enter four digits to confirm automatically. A slot outside the zone switches to all channels. A failed read keeps the current channel. Tap `*` to retry a DMR error. |
-| Any home screen | Tap `#` to toggle VFO/memory while retaining the zone. Hold `#` for about 0.65 seconds to select a zone. Tap MENU for the main menu or hold for parameters. Hold `*` to lock or unlock. Green opens Call or Signaling. Red cancels input, stops scanning or switches A/B when idle. |
+| FM, DMR or YSF memory | `▲` selects the next usable channel and `▼` the previous one. Enter the factory slot and press MENU, or enter four digits to confirm automatically. A slot outside the zone switches to all channels. A failed read keeps the current channel. Tap `*` to retry a digital RF error. |
+| Any home screen | Tap `#` to toggle VFO/memory while retaining the zone. Hold `#` for about 0.65 seconds to select a zone. Tap MENU for the main menu or hold for parameters. Hold `*` to lock or unlock. Green opens Call (DMR), Signaling (FM) or DG-ID (YSF). Red cancels input, stops scanning or switches A/B when idle. |
 | DMR reply | During a call and for about 8 seconds afterward, press green when `Reply` appears. For group calls, select the talkgroup or the individual caller. Private calls offer the caller only. MENU sets the TX destination. Press PTT to transmit. Red cancels. Changing channel or configuration clears the shortcut. |
-| Main menu | Navigate with the arrows, confirm with MENU and return home with BACK. Keys 1–7 jump to entries. Reception continues while browsing. |
-| Programming | FM offers settings, signaling, Save VFO, Save as channel and radio information. DMR offers settings and radio information. VFO also allows switching between FM and DMR. |
+| Main menu | Navigate with the arrows, confirm with MENU and return home with BACK. FM and DMR have shortcuts 1–7. YSF has four entries in order, Program, Zones, Channels and Settings. Reception continues while browsing. |
+| Programming | FM offers settings, signaling, Save VFO, Save as channel and radio information. DMR offers settings and radio information. YSF offers DG-ID and radio information. VFO also allows switching between FM and DMR. |
 | Call dialer | Press green from DMR home or open Program (DMR) → DMR settings → Target. Use `▲`/`▼` to toggle the highlighted group/private type, enter the ID, clear with `#`, confirm with MENU or cancel with BACK. |
 | Settings | Display & keys puts language first (Auto, Chinese, English) with live preview and persistence. It also controls brightness, backlight timeout, contrast and auto-lock. Next come Global power, LED, Diagnostics, Serial console, PC programming and PC backup. |
 | DMR messages | MENU changes folders. Use the arrows to select a record. In presets, `#` saves a draft. Press `*` then MENU to delete. BACK cancels or exits. |
@@ -107,13 +110,13 @@ For call destinations and TX frequencies, typing replaces the old value. The sta
 `L`, `H` and `U` mean low, high and ultra-low power. An inverted badge follows global power. Existing channels keep their original high/low setting. The global default is low. RX-only mode, TX inhibit and transmit timeouts still apply.
 
 - Open the current power entry under FM settings or DMR settings. Press `#` to switch between channel and global control. Select the level with the arrows, save with MENU or cancel with BACK. Saving in global mode also changes the shared level.
-- Settings → Global power changes only the shared level. Each channel keeps its own choice of whether to follow it. The same slot shares settings across FM, DMR and both sides. VFO power is independent.
-- A side key assigned to power stops scanning and cycles levels temporarily. It changes the channel level for an independent channel or the shared level for a following channel. The side key does not write Flash. Confirm in the menu to persist changes.
+- Settings → Global power changes only the shared level. Each channel keeps its own choice of whether to follow it. The same slot shares settings across FM, DMR, YSF and both sides. VFO power is independent.
+- A side key assigned to power stops scanning and cycles levels temporarily. It changes the channel level for an independent channel or the shared level for a following channel. The side key does not write Flash. Save FM or DMR channel power from the menu. Use Web CPS to save YSF channel power.
 - Each confirmation appends a verified 4-byte record to blank storage. Space allows 316 saves. When full, use the power record compaction option in Web CPS device settings to retain the current power, apply, write back and restart. Unknown formats or checksum failures disable on-radio saves.
 
 FM ultra-low power uses the factory low-power bias and the minimum gain on both BK4819 TX driver stages. The factory codeplug represents only high and low. Switch back to one of these before saving a frequency or creating a channel.
 
-DMR settings → Power and the power side key offer experimental ultra-low operation. When the channel is selected, the firmware sends the HF6853 runtime bias after the frequency and remaining channel configuration. It repeats the bias before each PTT request and waits for acknowledgment. Simulations cover sequencing, rejection and timeout. Antenna output power and bias retention during PTT still need measurement.
+DMR and YSF share the experimental HF6853 ultra-low power setting. The controller configures a low-power channel, then sends runtime PA bias command `0xB8` after tuning and before each PTT request. TX requires a fresh successful reply while PTT remains down. The calibration tables stay unchanged. Output power in milliwatts has yet to be measured.
 
 ### Display and tuning
 
@@ -178,7 +181,7 @@ python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2010 -c 'swd on' -
 | Command | Behavior |
 | --- | --- |
 | `help` | List commands and arguments. |
-| `version` | Show the running controller build and query HF6853. In `OK FW=v0.4.2 HF=02000004`, the baseband is 2.0.0.4. `HF=NA` means no fresh reply. |
+| `version` | Read the controller build (`FW`) and live baseband version (`HF`). `HF=NA` means the baseband did not reply. |
 | `status` | Show side, mode, slot, RX frequency, battery, HF6853 and UART drop counters. |
 | `lang [auto\|zh\|en]` | Query or change language. `auto` detects the Chinese font, `zh` selects Chinese and `en` selects English. Changes take effect immediately and persist. |
 | `led 13`, `led 14`, `led off` | Light PA13 or PA14 for two seconds without transmitting, or stop the test early. Unavailable while SWD owns the pins. |
@@ -285,6 +288,16 @@ Writes are verified by readback. Retry failed writes when prompted. Pending pres
 Analog reception begins after the HF6853 startup command phase. FM also works after an HF6853 readiness timeout and module power-off. Module restart waits while FM owns the analog path. Leaving FM releases the path. With no valid battery reading, RX remains available but TX is blocked. Low voltage inhibits TX at 6.0 V and clears at 6.4 V.
 
 FM transmission requires valid factory settings, PA calibration and frequency register readback. Scanning stays in receive mode. Physical PTT controls TX. Switching and actual power levels still need measurement. See the [BK4819 register table](https://alfaexploit.com/files/BK4819V3Registers_List_20201218.pdf).
+
+## YSF DN simplex
+
+YSF supports DN simplex group calls on memory channels. VFO, split-frequency repeaters, VW and WIRES-X are unavailable. The controller checks baseband capabilities. “No YSF support” means the channel cannot receive or transmit. A receive-only baseband blocks PTT.
+
+Update the controller and [baseband](../hf685x/README.md#applying-a-binary-patch) separately. Each transmission carries your callsign and a stable five-character radio ID generated by the controller. Changing the callsign leaves this ID unchanged.
+
+1. Set the frequency, callsign and RX/TX DG-ID in [Web CPS](../web-cps/README.md#ysf-dn--c4fm). RX 00 accepts all groups.
+2. Select the channel and hold the four-dot MENU key to adjust DG-ID. Press MENU to confirm or BACK to cancel. Reloading the channel restores the saved values.
+3. To transmit, enable TX, enter a callsign and check the power shown on the home screen. Use low (`L`) or experimental ultra-low (`U`) power. High power (`H`) blocks TX. The shorter of 10 seconds and the channel timeout applies.
 
 ## HF6853 behavior
 

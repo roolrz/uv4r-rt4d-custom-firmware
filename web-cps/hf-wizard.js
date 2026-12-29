@@ -16,13 +16,13 @@ function mountHF(blocked) {
   const card=document.createElement('div');
   card.className='maint-card hf-card';
   card.innerHTML='<h3>HF6853 · '+t('数字基带','Digital baseband')+'</h3>'+
-    '<div>'+t('使用原厂 FM100B 1.2.0.32 BIN 在本机合成重构版基带 2.0.0.4。升级将重写全部 373 个基带应用扇区。电台正常开机，进入串口调试。','Supply the factory FM100B 1.2.0.32 BIN to assemble reconstructed baseband 2.0.0.4 locally. Updates rewrite all 373 application sectors. Start normally and open Serial console.')+'</div>'+
+    '<div>'+t('使用原厂 FM100B 1.2.0.32 BIN 在本机合成重构版基带（DMR 和 YSF DN）。升级将重写全部 373 个基带应用扇区。电台正常开机，进入串口调试。','Supply the factory FM100B 1.2.0.32 BIN to assemble the DMR and YSF DN baseband locally. Updates rewrite all 373 application sectors. Start normally and open Serial console.')+'</div>'+
     '<div class="actions"><button id="hfBackup">'+t('备份基带','Back up baseband')+'</button>'+
     '<button id="hfResume">'+t('继续备份','Resume backup')+'</button>'+
-    '<button class="primary" id="hfUpgrade">'+t('差分升级至 2.0.0.4','Update to 2.0.0.4')+'</button>'+
+    '<button class="primary" id="hfUpgrade">'+t('差分升级至 ','Update to ')+HF.name(HF.latest)+'</button>'+
     '<button id="hfRestore">'+t('恢复备份前版本','Restore pre-backup version')+'</button>'+
     '<button id="hfDownload">'+t('重新下载基带备份','Download backup again')+'</button></div>'+
-    '<small>'+t('实验功能。备份会临时改写基带两个扇区，读完须再次长按确认恢复。仅支持 1.2.0.32、2.0.0.0 和 2.0.0.4。','Experimental. Backup temporarily rewrites two baseband sectors. Confirm again on the radio to restore them. Supports 1.2.0.32, 2.0.0.0 and 2.0.0.4 only.')+'</small>';
+    '<small>'+t('实验功能。备份会临时改写基带两个扇区，读完须再次长按确认恢复。只支持已识别的基带镜像。','Experimental. Backup temporarily rewrites two baseband sectors. Confirm again on the radio to restore them. Only recognized baseband images are supported.')+'</small>';
   if(localPort && $('#adapter').dataset.readonly==='true') {
     blocked=true;
     card.querySelector('small').textContent=t('本机代理为只读模式。基带备份需临时写入读取程序，已禁用。','Read-only local bridge. HF backup requires a temporary reader write and is disabled.');
@@ -38,7 +38,7 @@ function mountHF(blocked) {
 }
 
 async function hfWizard(initial) {
-  const titles={versions:t('读取当前固件版本','Read current firmware versions'),resume:t('继续备份','Resume backup'),backup:t('备份基带','Back up baseband'),upgrade:t('差分升级至 2.0.0.4','Update to 2.0.0.4'),
+  const titles={versions:t('读取当前固件版本','Read current firmware versions'),resume:t('继续备份','Resume backup'),backup:t('备份基带','Back up baseband'),upgrade:t('差分升级至 ','Update to ')+HF.name(HF.latest),
     restore:t('恢复备份前版本','Restore pre-backup version')};
   const risk={
     resume:t('仅用于已安装临时读取程序的电台。直接从头读取两遍，不重新安装。完成后需长按确认写回原来的两个扇区。',

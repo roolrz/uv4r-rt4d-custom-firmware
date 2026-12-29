@@ -159,7 +159,7 @@ static void draw_s_meter(unsigned bars)
 static bool read_signal_dbm(const RadioView *view, const FmSettings *settings,
                             const HomeViewState *state, int *out_dbm)
 {
-    if (radio_is_dmr(view->mode)) {
+    if (radio_is_hf(view->mode)) {
         if (state->dmr->phase == DMR_LISTENING && state->dmr->quality_valid) {
             unsigned quality = state->dmr->quality;
             int dbm = -141 + (int)(quality > 21u ? (quality - 21u) * 2u : 0u);
@@ -209,7 +209,7 @@ static const char *power_letter(FmPower power)
 
 static void draw_header(const RadioView *view, const FmSettings *settings, const HomeViewState *state)
 {
-    bool digital = radio_is_dmr(view->mode);
+    bool digital = radio_is_hf(view->mode);
     draw_signal(view, settings, state);
     FmPower power = digital ? dmr_power(view) : settings->power;
     lcd_text(POWER_X, 0, power_letter(power));
@@ -290,7 +290,9 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
     lcd_text(12, 32, line.text);
 
     line = (Line){0};
-    if (digital) {
+    if (view->mode == RADIO_MEMORY_YSF) {
+        line_text(&line, "YSF DN");
+    } else if (digital) {
         line_text(&line, "DMR T");
         line_number(&line, view->channel.stock.time_slot);
         if (view->channel.stock.color_code < 10u) {
@@ -311,7 +313,9 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
     }
     if (lcd_text_width(line.text) > available) {
         line = (Line){0};
-        if (digital) {
+        if (view->mode == RADIO_MEMORY_YSF) {
+            line_text(&line, "YSF");
+        } else if (digital) {
             line_text(&line, "DMR T");
             line_number(&line, view->channel.stock.time_slot);
         } else {
@@ -440,8 +444,44 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
 void draw_home(const RadioView *view, const HomeViewState *state)
 {
     bool vfo = radio_is_vfo(view->mode);
-    bool digital = radio_is_dmr(view->mode);
+    bool digital = radio_is_hf(view->mode);
     const FmSettings *settings = vfo || digital ? &view->vfo : &view->memory_fm;
+    if (view->mode == RADIO_MEMORY_YSF && !*state->entry) {
+        draw_header(view, settings, state);
+        draw_channel_summary(view, settings, true);
+        lcd_rect(0, 48, 128, 1);
+        const DmrStatus *hf = state->dmr;
+        const YsfSettings *ysf = &view->memory_dmr.channel.ysf;
+        const char *status = state->notice;
+        if (!status) {
+            if (hf->ysf_unavailable) status = TR(STR_YSF_REQUIRED);
+            else if (hf->phase == DMR_ERROR) status = TR(STR_STATUS_RF_ERROR);
+            else if (hf->ptt_blocked) status = hf->ysf_rx_only ? TR(STR_YSF_RX_ONLY) : TR(STR_STATUS_TX_BLOCKED);
+            else if (hf->phase == DMR_TX) status = TR(STR_STATUS_TX);
+            else if (hf->phase == DMR_KEYING) status = TR(STR_STATUS_KEYING);
+            else if (hf->phase != DMR_LISTENING) status = TR(STR_STATUS_TUNING);
+            else if (hf->call.state == HF_CALL_RX_START)
+                status = hf->ysf_source[0] ? hf->ysf_source : TR(STR_STATUS_RX);
+            else if (state->locked) status = TR(STR_HOLD_STAR_UNLOCK);
+        }
+        if (status) lcd_text(2, STATUS_Y, status);
+        else {
+            Line line = {0};
+            line_text(&line, "DG R");
+            if (ysf->rx_dg < 10u) line_char(&line, '0');
+            line_number(&line, ysf->rx_dg);
+            if (view->memory_dmr.tx_permitted) {
+                line_text(&line, " T");
+                if (ysf->tx_dg < 10u) line_char(&line, '0');
+                line_number(&line, ysf->tx_dg);
+            } else {
+                line_char(&line, ' ');
+                line_text(&line, TR(STR_STATUS_RX_ONLY));
+            }
+            lcd_text(2, STATUS_Y, line.text);
+        }
+        return;
+    }
     HomeStatus status = digital ? dmr_home_status(active_dmr_profile(view), state->dmr) :
                                   fm_home_status(settings, state->fm, state->monitoring);
 

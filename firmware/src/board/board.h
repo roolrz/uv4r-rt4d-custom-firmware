@@ -20,6 +20,7 @@ void board_afsk_start(const uint8_t *tones, unsigned bits);
 bool board_afsk_done(void);
 void board_afsk_stop(void);
 void board_init(void);
+bool board_device_uid(uint32_t words[3]);
 void board_delay_us(uint32_t us);
 uint32_t board_keys(void);
 bool board_ptt_pressed(void);

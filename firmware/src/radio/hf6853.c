@@ -181,9 +181,39 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
         memcpy(modem->stats.version, frame + HF6853_HEADER_SIZE, sizeof modem->stats.version);
         modem->stats.version_received = true;
         ++modem->stats.version_replies;
+        const uint8_t *suffix = frame + HF6853_HEADER_SIZE + 4;
+        bool extension = frame[HF_DIRECTION] == HF_DIRECTION_MODULE && length == 8;
+        modem->ysf_radio_id = extension && !memcmp(suffix, "YSF3", 4);
+        modem->ysf_tx_capable = modem->ysf_radio_id || (extension && !memcmp(suffix, "YSF2", 4));
+        modem->ysf_capable = modem->ysf_tx_capable || (extension && !memcmp(suffix, "YSF1", 4));
     }
     if (modem->phase != HF6853_LISTEN) {
         return;
+    }
+    if (command >= HF_CMD_YSF_CONFIG && command <= HF_CMD_YSF_RX) {
+        const uint8_t *payload = frame + HF6853_HEADER_SIZE;
+        if (!modem->ysf_capable || frame[HF_DIRECTION] != HF_DIRECTION_MODULE ||
+            length < HF_YSF_TOKEN_SIZE || payload[0] != (modem->ysf_generation >> 8) ||
+            payload[1] != (uint8_t)modem->ysf_generation) return;
+        if (command == HF_CMD_YSF_RX) {
+            if (status == HF_CALL_RX_END && length == HF_YSF_TOKEN_SIZE) {
+                modem->ysf_source[0] = 0;
+            } else if (status == HF_CALL_RX_START && length == 3 + HF_YSF_CALL_SIZE && payload[2] <= 99) {
+                unsigned n = 0;
+                for (unsigned i = 0; i < HF_YSF_CALL_SIZE; ++i) {
+                    uint8_t c = payload[i + 3];
+                    if (c == ' ') continue;
+                    if (n != i || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-')) return;
+                    ++n;
+                }
+                memcpy(modem->ysf_source, payload + 3, n);
+                modem->ysf_source[n] = 0;
+                modem->ysf_dg = payload[2];
+                modem->ysf_rx_ms = now_ms;
+            }
+            return;
+        }
+        if (length != HF_YSF_TOKEN_SIZE) return;
     }
     if (command == HF_CMD_STOP_RX && length == 0 && status == HF_STATUS_OK) {
         if (frame[HF_DIRECTION] == HF_DIR_SLEEP) {
@@ -268,6 +298,10 @@ void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
     modem->quality_valid = false;
     modem->asleep = false;
     modem->rx_slot = 0;
+    modem->ysf_capable = false;
+    modem->ysf_tx_capable = false;
+    modem->ysf_radio_id = false;
+    modem->ysf_source[0] = 0;
     modem->stats.startup_sent = false;
     modem->call = (Hf6853Call){0};
     modem->events = (Hf6853Events){0};

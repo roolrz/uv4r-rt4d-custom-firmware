@@ -22,7 +22,7 @@ BSP := $(CMSIS)/device_support/system_at32f423.c $(addprefix $(DRIVERS)/src/at32
 APP_SOURCES := src/app/main.c src/app/hf_trace.c src/app/task_radio.c src/app/task_device.c src/app/task_input.c
 BOARD_SOURCES := src/board/startup.S src/board/board.c src/board/uart_rx.c src/board/keypad.c src/board/lcd.c
 PACKET_SOURCES := src/radio/mdc1200.c src/radio/aprs.c
-RADIO_SOURCES := $(PACKET_SOURCES) src/radio/packet_radio.c src/radio/hf6853.c src/radio/dmr.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
+RADIO_SOURCES := $(PACKET_SOURCES) src/radio/packet_radio.c src/radio/hf6853.c src/radio/dmr.c src/radio/ysf.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
 SERVICE_SOURCES := src/service/cps.c src/service/console.c
 STORAGE_SOURCES := src/storage/resume.c src/storage/power_store.c src/storage/packet_store.c src/storage/codeplug.c src/storage/sms.c src/storage/vfo_store.c
 UI_SOURCES := src/ui/task_ui.c src/ui/i18n.c src/ui/channels.c src/ui/editors.c src/ui/format.c \
@@ -43,7 +43,7 @@ objects = $(addprefix $(OBJECT_DIR)/,$(addsuffix .o,$(basename $(1))))
 APP_OBJECTS := $(call objects,$(SOURCES))
 KERNEL_OBJECTS := $(KERNEL:$(FREERTOS)/%.c=$(OBJECT_DIR)/freertos/%.o)
 BSP_OBJECTS := $(BSP:$(AT32)/%.c=$(OBJECT_DIR)/at32/%.o)
-SMOKE_SOURCES := tests/qemu/qemu-smoke.c src/board/startup.S src/radio/hf6853.c src/radio/dmr.c \
+SMOKE_SOURCES := tests/qemu/qemu-smoke.c src/board/startup.S src/radio/hf6853.c src/radio/dmr.c src/radio/ysf.c \
 	src/storage/codeplug.c src/radio/fm.c src/radio/fm_rx.c src/radio/tone.c
 SMOKE_OBJECTS := $(call objects,$(SMOKE_SOURCES))
 UI_SMOKE_OBJECTS := $(filter-out $(OBJECT_DIR)/src/board/board.o $(OBJECT_DIR)/src/board/uart_rx.o $(OBJECT_DIR)/src/board/lcd.o,$(APP_OBJECTS)) \
