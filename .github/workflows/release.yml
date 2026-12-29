@@ -143,6 +143,7 @@ jobs:
       - name: Build & test firmware (host + QEMU)
         env:
           FW_VERSION: ${{ steps.meta.outputs.tag }}
+          QEMU_TIMEOUT: "180"
         run: |
           make -C firmware all test
           if command -v qemu-system-arm >/dev/null 2>&1; then

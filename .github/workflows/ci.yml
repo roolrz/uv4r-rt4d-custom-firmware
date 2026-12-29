@@ -118,6 +118,9 @@ jobs:
           arm-none-eabi-gcc --version | head -n 1
 
       - name: Build & test firmware (host + QEMU)
+        env:
+          # The full panel simulation can exceed 90 s on shared runners.
+          QEMU_TIMEOUT: "180"
         run: |
           make -C firmware all test
           if command -v qemu-system-arm >/dev/null 2>&1; then
