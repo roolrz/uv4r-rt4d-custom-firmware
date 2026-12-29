@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(local.HF_PATCH if name == 'hf-delta.js' else root / name, work)
     # Optional offline acceptance fixtures. Never serve these over HTTP.
     data = {}
-    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2"):
+    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC"):
         if os.getenv(key):
             data[key] = base64.b64encode(Path(os.environ[key]).read_bytes()).decode()
     (work / "fixtures.js").write_text('const hfFixtures = ' + repr(data) + ';')

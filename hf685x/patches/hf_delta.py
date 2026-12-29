@@ -11,12 +11,23 @@ import zlib
 HASHES = {
     'stock': 'f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01',
     'v2': '1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072',
+    'sync': 'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e',
+    'readerSync': '1f6acca8fecc6527a72af428b0018c25aeee45c6ebc353623cfd05b722a9ecfc',
     'reader': '4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee',
     'reader2': '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
 }
 SECTOR = 4096
 FIRST, LAST = 0x11000, 0x185000
 APP = [*range(0x28000, 0xc5000, SECTOR), FIRST, LAST]
+
+# Chain the seven changed sectors onto 2.0.0.0 so its reader remains restorable.
+PATCHES = {
+    'v2': ('stock', APP),
+    'sync': ('v2', [0x36000, 0x51000, 0x56000, 0x5e000, 0x62000, 0xa1000, 0x185000]),
+    'readerSync': ('sync', [LAST, FIRST]),
+    'reader': ('stock', [LAST, FIRST]),
+    'reader2': ('v2', [LAST, FIRST]),
+}
 
 
 def build(images):
@@ -27,8 +38,8 @@ def build(images):
             raise ValueError(f'{key}: unexpected size or SHA-256')
         if key == 'stock':
             continue
-        base = images['v2' if key == 'reader2' else 'stock']
-        sectors = APP if key == 'v2' else [LAST, FIRST]
+        parent, sectors = PATCHES[key]
+        base = images[parent]
         delta = bytes(a ^ b for a, b in zip(base, data))
         blocks = {FIRST+i: delta[i:i+SECTOR] for i in range(0, len(delta), SECTOR)
                   if any(delta[i:i+SECTOR])}

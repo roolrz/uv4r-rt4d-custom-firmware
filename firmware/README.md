@@ -6,7 +6,7 @@ Run the build, test and local packaging commands from a **source checkout**. For
 
 The AT32F423 application starts at `0x08002800`. Its HEX file excludes the bootloader. See the [Flash map and protected regions](../docs/flash-layout.md) before flashing.
 
-**Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The controller communicates with the HF6853 over USART3. The [closed-source reconstruction 2.0.0.0](../hf685x/README.md) retains the factory AMBE vocoder and is delivered separately as a Web CPS delta. Building or flashing this controller over PTT leaves the baseband unchanged.
+**Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The controller communicates with the HF6853 over USART3. The [closed-source reconstruction 2.0.0.4](../hf685x/README.md) retains the factory AMBE vocoder and is delivered separately as a Web CPS delta. Building or flashing this controller over PTT leaves the baseband unchanged.
 
 The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.0) and the [Artery AT32F423 SDK](https://github.com/ArteryTek/AT32F423_Firmware_Library). The linker targets the 256 KiB Flash, 48 KiB SRAM variant and reserves the lowest 2 KiB of SRAM for boot handoff. Pin assignments were cross-checked against the factory firmware and the [RT‑4D pin map](https://github.com/OpenRTX/OpenRTX/blob/v0.4.5/platform/targets/RT-4D/pinmap.h). Some experimental RF features still need hardware validation.
 
@@ -178,7 +178,7 @@ python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2010 -c 'swd on' -
 | Command | Behavior |
 | --- | --- |
 | `help` | List commands and arguments. |
-| `version` | Show the running controller build and query HF6853. In `OK FW=v0.4.0 HF=02000000`, the baseband is 2.0.0.0. `HF=NA` means no fresh reply. |
+| `version` | Show the running controller build and query HF6853. In `OK FW=v0.4.2 HF=02000004`, the baseband is 2.0.0.4. `HF=NA` means no fresh reply. |
 | `status` | Show side, mode, slot, RX frequency, battery, HF6853 and UART drop counters. |
 | `lang [auto\|zh\|en]` | Query or change language. `auto` detects the Chinese font, `zh` selects Chinese and `en` selects English. Changes take effect immediately and persist. |
 | `led 13`, `led 14`, `led off` | Light PA13 or PA14 for two seconds without transmitting, or stop the test early. Unavailable while SWD owns the pins. |

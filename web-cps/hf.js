@@ -6,14 +6,17 @@ const HF = (() => {
   // Only the XOR mask is sparse. Program every sector in the application,
   // leaving the reset entry and RBL metadata until the body is complete.
   const deltaSectors=[...Array.from({length:157},(_,i)=>0x28000+i*sector),first,last];
+  const syncSectors=[0x36000, 0x51000, 0x56000, 0x5e000, 0x62000, 0xa1000, 0x185000];
   const update=[...Array.from({length:size/sector-2},(_,i)=>first+(i+1)*sector),first,last];
   const profiles={
     stock:['1.2.0.32',0x0294a822,'f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01'],
     v2:['2.0.0.0',0x30f52eb6,'1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072'],
+    sync:['2.0.0.4',0x2b41a16d,'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e'],
+    readerSync:['Reader / 2.0.0.4',0xea3859da,'1f6acca8fecc6527a72af428b0018c25aeee45c6ebc353623cfd05b722a9ecfc'],
     reader:['Reader / 1.2.0.32',0x5624a14a,'4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee'],
     reader2:['Reader / 2.0.0.0',0xd368a3e4,'9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa']
   };
-  const original={reader:'stock',reader2:'v2'};
+  const original={reader:'stock',reader2:'v2',readerSync:'sync'};
   const deviceCRC=data=>(~crc32(data))>>>0;
   const name=id=>profiles[id][0], digest=id=>profiles[id][2];
   function verify(id,data) {
@@ -43,6 +46,7 @@ const HF = (() => {
       t('缺少配套差分或浏览器不支持解压，请使用新版 Chrome / Edge。','Matching patches or decompression unavailable. Use recent Chrome / Edge.'));
     const images={stock:bytes};
     images.v2=await apply(bytes,'v2',deltaSectors,HF_DELTA.v2);
+    images.sync=await apply(images.v2,'sync',syncSectors,HF_DELTA.sync);
     for(const [id,parent] of Object.entries(original)) images[id]=await apply(images[parent],id,endpoints,HF_DELTA[id]);
     return images;
   }
@@ -75,9 +79,11 @@ const HF = (() => {
     // Every known reader state differs from its parent only in the two
     // endpoint sectors, both covered by the upgrade. Restore stays minimal.
     if(mode==='upgrade' && (id || partial.has(crc)))
-      return {target:'v2',addresses:update.slice(),upgrade:true};
-    if(mode==='backup' && (id==='stock'||id==='v2'))
-      return {target:id==='stock'?'reader':'reader2',addresses:endpoints.slice()};
+      return {target:'sync',addresses:update.slice(),upgrade:true};
+    if(mode==='backup') {
+      const reader=Object.keys(original).find(key=>original[key]===id);
+      if(reader) return {target:reader,addresses:endpoints.slice()};
+    }
     if(mode==='restore') {
       if(original[id]) return {target:original[id],addresses:endpoints.slice()};
       if(partial.has(crc)) return partial.get(crc);

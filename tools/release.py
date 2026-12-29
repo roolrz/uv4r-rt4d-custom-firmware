@@ -191,7 +191,7 @@ def main() -> None:
         "version": version,
         "builtAt": built_at,
         "note": ("This release pairs Web CPS with the AT32 controller and Dumper. "
-                 "Reconstructed HF6853 2.0.0.0 is a separate update distributed as a delta "
+                 "Reconstructed HF6853 2.0.0.4 is a separate update distributed as a delta "
                  "against the user-supplied FM100B 1.2.0.32 BIN. No complete baseband image is included."),
         "artifacts": {
             "firmware/dmuv4r-firmware.bin": {"bytes": len(fw_bytes), "sha256": sha256_bytes(fw_bytes)},

@@ -5,7 +5,7 @@
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
-**The DM-UV4R has separate controller and baseband firmware.** The AT32F423 controller runs this project’s FreeRTOS application. **HF6853 digital baseband firmware 2.0.0.0 is a reconstruction of factory FM100B 1.2.0.32** that retains the original AMBE vocoder. The controller communicates with the baseband over UART.
+**The DM-UV4R has separate controller and baseband firmware.** The AT32F423 controller runs this project’s FreeRTOS application. **HF6853 digital baseband firmware 2.0.0.4 is a reconstruction of factory FM100B 1.2.0.32** that retains the original AMBE vocoder. The controller communicates with the baseband over UART.
 
 > [!IMPORTANT]
 > **Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** Flashing the controller via PTT leaves the installed baseband unchanged.
@@ -35,7 +35,7 @@ The public repository provides the controller and baseband reader source, the Fl
 
 | Stage | Status | What to verify |
 | --- | --- | --- |
-| DMR reconstruction | 2.0.0.0 builds from private source | One radio has booted, reached digital receive standby and carried voice. Test two-way calls in direct and repeater modes separately, channel switching and long-term stability. |
+| DMR reconstruction | 2.0.0.4 builds from private source | 2.0.0.4 reduces sync search load. Digital standby and repeater PTT were checked on one radio. Two-way voice quality and long-term stability still need testing. |
 | Feasibility of other protocols | Pending evaluation | Consider candidates such as M17, D-STAR and System Fusion. Check access to baseband samples, modulation support, real-time processing capacity, memory and codec licensing for each. |
 | Receive and transmit prototypes | Depends on feasibility | Verify frame synchronization, decoding and audio output with known signals. Then check transmit timing and two-way interoperability with reference radios. |
 | Controller and Web CPS integration | Depends on hardware interoperability | Add channel modes, radio menus and programming options. Run regression tests for FM and DMR. |
@@ -61,7 +61,7 @@ Disconnect any programming session. Boot normally, open Settings → Serial cons
 Use a bridge-capable controller and follow the [baseband wizard](hf685x/README.md#applying-a-binary-patch). Select your factory BIN. CPS checks its SHA-256 and builds the images locally. Let CPS request the bridge, then hold the four-dot MENU key for two seconds when prompted on the radio.
 
 - **Backup** temporarily rewrites two baseband application sectors. Save the ZIP after two matching reads and follow the prompts to restore the pre-backup version. This restore operation only removes the temporary reader.
-- **Update to 2.0.0.0** rewrites all 373 baseband application sectors, including the unchanged vocoder. The delta reduces distribution size. Reinstalling the same version still rewrites the entire application. The baseband boot region, RF records and environment are preserved. Recovery after interruption of a full update remains unverified.
+- **Update to 2.0.0.4** rewrites all 373 baseband application sectors, including the unchanged vocoder. The delta reduces distribution size. Reinstalling the same version still rewrites the entire application. The baseband boot region, RF records and environment are preserved. Recovery after interruption of a full update remains unverified.
 
 ## Building & Testing from Source
 

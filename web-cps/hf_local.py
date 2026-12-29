@@ -10,19 +10,24 @@ ENDPOINTS = (LAST, FIRST)
 # All 373 application sectors, with reset entry and RBL metadata last.
 UPDATE = (*range(FIRST + SECTOR, LAST, SECTOR), FIRST, LAST)
 STOCK, V2, READER, READER2 = 0x0294a822, 0x30f52eb6, 0x5624a14a, 0xd368a3e4
+SYNC, READER_SYNC = 0x2b41a16d, 0xea3859da
 HASHES = {
+    SYNC: 'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e',
+    READER_SYNC: '1f6acca8fecc6527a72af428b0018c25aeee45c6ebc353623cfd05b722a9ecfc',
     STOCK: 'f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01',
     V2: '1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072',
     READER: '4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee',
     READER2: '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
 }
-PLANS = {(STOCK, READER): ENDPOINTS, (V2, READER2): ENDPOINTS,
+PLANS = {(SYNC, READER_SYNC): ENDPOINTS, (READER_SYNC, SYNC): ENDPOINTS,
+         (STOCK, READER): ENDPOINTS, (V2, READER2): ENDPOINTS,
          (READER, STOCK): ENDPOINTS, (READER2, V2): ENDPOINTS}
 # Upgrade rewrites both reader sectors as part of UPDATE. Keep this separate
-# from removal: READER2 -> V2 can mean a 2-sector restore or a 373-sector update.
-UPDATE_SOURCES = {STOCK, V2, READER, READER2}
+# from removal: READER_SYNC -> SYNC can mean a 2-sector restore or a 373-sector update.
+UPDATE_SOURCES = set(HASHES)
 # Exact CRC states at completed reader erase/write boundaries.
 for parent, states in [(STOCK, (0x59c1ea4b, 0xb84f45f8, 0xcbaad792, 0xb7aa0ef9, 0xecff4c90, 0x71713a48)),
+                       (SYNC, (0xbfccab80, 0xd5efd041, 0x1f39f243, 0x801b221b, 0x149628f6, 0xe197836f)),
                        (V2, (0xc11ff04f, 0xecbf2a7f, 0x2669087d, 0xfec879d4, 0x0f22a72d, 0xfa230cb4))]:
     for state, addresses in zip(states, ((LAST,), (LAST,), ENDPOINTS, ENDPOINTS, (FIRST,), (FIRST,))):
         PLANS[state, parent] = addresses
@@ -168,7 +173,7 @@ class Session:
         require(len(data) == SIZE and hashlib.sha256(data).hexdigest() == HASHES.get(self.target_crc),
                 '固件校验失败 / target SHA-256 mismatch')
         if update:
-            require(self.target_crc == V2 and self.current in UPDATE_SOURCES,
+            require(self.target_crc == SYNC and self.current in UPDATE_SOURCES,
                     '禁止对该镜像升级 / unsupported update pair')
             self.plan = UPDATE
         else:
@@ -249,7 +254,7 @@ class Session:
             return struct.pack('<I', crc)
         elif action == 'hf-finish' and self.phase in ('checked','verified'):
             self.finish()
-        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2):
+        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC):
             self.listen()
         elif action == 'hf-resume' and self.phase == 'console':
             self.sync()

@@ -1,8 +1,8 @@
-# HF6853 reconstructed baseband firmware 2.0.0.0
+# HF6853 reconstructed baseband firmware 2.0.0.4
 
 [English](README.md) · [中文说明](README_ZH.md)
 
-**2.0.0.0 is an HF6853 application reconstructed at the original addresses from factory FM100B 1.2.0.32.** Its layout comprises 1,960 code ranges built from source and runtime libraries, 1,118 typed data ranges and one AMBE vocoder. The 87,660 vocoder bytes come unchanged from the factory image. These counts describe the build. They do not establish behavioral equivalence across all paths.
+**2.0.0.4 is an HF6853 application reconstructed at the original addresses from factory FM100B 1.2.0.32.** Its layout comprises 1,960 code ranges built from source and runtime libraries, 1,118 typed data ranges and one AMBE vocoder. The 87,660 vocoder bytes come unchanged from the factory image. These counts describe the build. They do not establish behavioral equivalence across all paths.
 
 **Build and distribution are separate steps.** The application is compiled in a separate closed-source project. In this source tree, `patches/hf_delta.py` compares previously built images with pinned hashes to generate compressed sector XOR masks. `make release` copies the existing [hf-delta.js](../web-cps/hf-delta.js) into Web CPS. The browser applies the masks to your factory BIN and verifies the result. This directory provides buildable [reader source](dumper/). The complete baseband image and application source are excluded.
 
@@ -16,10 +16,13 @@ Boot normally, open Settings → Serial console and select **Firmware & Backup �
 | --- | --- | --- |
 | Factory FM100B 1.2.0.32 | `HF=01020032` | `0x0294A822` |
 | Reconstructed 2.0.0.0 | `HF=02000000` | `0x30F52EB6` |
+| Reconstructed 2.0.0.4 | `HF=02000004` | `0x2B41A16D` |
 
 `HF=NA` means no valid reply arrived for this query. Older controllers may expose only cached data. A version string cannot verify the application contents. The updater checks the device CRC independently.
 
-**Validation scope.** One DM-UV4R booted the reconstruction, reported its version and reached digital receive standby. The user reported working DMR voice. That installation wrote just the 159 changed sectors. Two-way calls in direct and repeater modes, long-term stability and the current full-application browser update still need separate hardware tests.
+**Validation scope**
+
+Version 2.0.0.4 optimizes DMR sync search to reduce command timeouts under sustained carrier activity. One DM-UV4R completed digital standby and repeater PTT checks. The last fully captured PTT sequence showed a 2 ms bias command response. Remote voice quality, long-term stability and the full browser update still need hardware validation.
 
 ## Flash map
 
@@ -68,14 +71,14 @@ The receiver checks frame CRCs, block order, device identity and two consecutive
 | SHA-256 | `f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01` |
 
 1. Use a controller build with `hf bridge flash` and `hf bridge rx`. Disconnect any codeplug session and open **Firmware & Backup → HF6853**. For macOS with a PL2303 cable, run `python3 web-cps/local.py` and select the serial port.
-2. Choose **Back up baseband** first, then **Update to 2.0.0.0** when ready. Each operation requires your own extracted factory BIN listed above. Web CPS checks the full size and SHA-256, applies the [compressed sector deltas](../web-cps/hf-delta.js) locally and verifies each result. The target 2.0.0.0 SHA-256 is `1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072`.
-3. Start normally, open Settings → Serial console, release all keys and click **Next** to request the bridge. Within 20 seconds of the prompt, hold four-dot MENU alone for 2 seconds. Once confirmed, click **Next** within 25 seconds. CPS checks the entire application CRC without querying the startup version. An update accepts the known factory and 2.0.0.0 images, both temporary readers and recognized two-sector installation or removal boundaries. After a failed backup, return to Serial console to update directly. This replaces the reader and discards the chance to finish the previous capture. Reinstalling 2.0.0.0 rewrites all 373 application sectors. Unknown CRCs stop the update. CPS checks the CRC again after programming. Keep power and cable connected.
+2. Choose **Back up baseband** first, then **Update to 2.0.0.4** when ready. Each operation requires your own extracted factory BIN listed above. Web CPS checks the full size and SHA-256, applies the [compressed sector deltas](../web-cps/hf-delta.js) locally and verifies each result. The target 2.0.0.4 SHA-256 is `a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e`.
+3. Start normally, open Settings → Serial console, release all keys and click **Next** to request the bridge. Within 20 seconds of the prompt, hold four-dot MENU alone for 2 seconds. Once confirmed, click **Next** within 25 seconds. CPS checks the entire application CRC without querying the startup version. An update accepts factory 1.2.0.32, 2.0.0.0, 2.0.0.4, all three temporary readers and recognized two-sector installation or removal boundaries. After a failed backup, return to Serial console to update directly. This replaces the reader and discards the chance to finish the previous capture. Reinstalling 2.0.0.4 rewrites all 373 application sectors. Unknown CRCs stop the update. CPS checks the CRC again after programming. Keep power and cable connected.
 4. Backup temporarily rewrites `0x185000` and `0x011000`. After two identical full passes, keep the ZIP private. It contains `nor-captured.bin` with the reader installed, `nor-derived.bin` with the two original sectors substituted, and both SHA-256 hashes in `manifest.json`. Never flash either file as an update.
 5. When prompted, hold red BACK for 2 seconds to leave RX. Request the bridge again and confirm on the radio to restore the pre-backup version, even if reading failed or was cancelled. If reading or bridge closure failed after installing the reader, return to Serial console first. Hold red BACK for 2 seconds if still in the bridge. Choose **Resume backup** with the same factory BIN for two fresh passes without reinstalling the reader. To remove the reader immediately, choose **Restore pre-backup version**. Recovery accepts only known reader images and specific completed erase or write states of those two sectors. It cannot roll back a regular upgrade. Restart normally when finished.
 
-Both readers completed two simulated QEMU passes. The reader based on 1.2.0.32 produced two identical 2 MiB captures on one radio, followed by restoration of its factory application. The 2.0.0.0 reader and browser backup workflow still need hardware validation.
+All three readers completed two simulated QEMU passes. The reader based on 1.2.0.32 produced two identical 2 MiB captures on one radio, followed by restoration of its factory application. The 2.0.0.0 and 2.0.0.4 readers and browser backup workflow still need hardware validation.
 
-**The patch is applied locally. Updates rewrite the entire application.** The V1.2.0.32 to 2.0.0.0 patch encodes changes to 159 sectors. CPS erases and programs all 373 sectors individually, starting with the 371 sectors at `0x012000–0x184FFF`, followed by the reset entry at `0x011000` and the RBL metadata sector at `0x185000`. All 24 sectors containing the vocoder are rewritten. The 87,660 vocoder bytes are identical to the factory data. Power loss can prevent startup. The two-sector backup restore cannot repair an interrupted full update. Recovery from such an interruption remains unverified.
+**The patch is applied locally. Updates rewrite the entire application.** CPS applies the 159-sector patch to factory V1.2.0.32 in memory, then applies a seven-sector patch to the resulting 2.0.0.0 image. It verifies SHA-256 and CRC at each step. Only 2.0.0.4 is installed. CPS erases and programs all 373 sectors individually, starting with the 371 sectors at `0x012000–0x184FFF`, followed by the reset entry at `0x011000` and the RBL metadata sector at `0x185000`. All 24 sectors containing the vocoder are rewritten. The 87,660 vocoder bytes are identical to the factory data. Power loss can prevent startup. The two-sector backup restore cannot repair an interrupted full update. Recovery from such an interruption remains unverified.
 
 ## Distribution and licensing
 

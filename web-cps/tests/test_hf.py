@@ -288,9 +288,11 @@ class TestHF(unittest.TestCase):
                 target[off:off+4096] = bytes(a^b for a, b in zip(image[off:off+4096], mask[4096*i:]))
             return bytes(target)
         v2 = patch_image(stock, 'v2', DELTA_SECTORS)
+        sync = patch_image(v2, 'sync', (0x36000, 0x51000, 0x56000, 0x5e000, 0x62000, 0xa1000, 0x185000))
+        reader_sync = patch_image(sync, 'readerSync', hf.ENDPOINTS)
         reader = patch_image(stock, 'reader', hf.ENDPOINTS)
         reader2 = patch_image(v2, 'reader2', hf.ENDPOINTS)
-        for parent, temp in ((stock, reader), (v2, reader2)):
+        for parent, temp in ((stock, reader), (v2, reader2), (sync, reader_sync)):
             for source, dest in ((parent,temp),(temp,parent)):
                 state = bytearray(source)
                 for addr in hf.ENDPOINTS:
@@ -301,7 +303,7 @@ class TestHF(unittest.TestCase):
                             before = zlib.crc32(state)^0xffffffff
                             after = zlib.crc32(parent)^0xffffffff
                             self.assertIn(before, hf.UPDATE_SOURCES)
-                            self.assertTrue(all(state[i:i+4096] == v2[i:i+4096] for i in range(0,hf.SIZE,4096)
+                            self.assertTrue(all(state[i:i+4096] == sync[i:i+4096] for i in range(0,hf.SIZE,4096)
                                                 if i+hf.FIRST not in DELTA_SECTORS))
                             self.assertEqual(hf.PLANS[before,after], tuple(a for a in hf.ENDPOINTS
                                 if state[a-hf.FIRST:a-hf.FIRST+4096] != parent[a-hf.FIRST:a-hf.FIRST+4096]))
@@ -319,11 +321,12 @@ class TestHF(unittest.TestCase):
                 self.assertEqual(response.status, 200, data[:80])
                 return data
             try:
-                # READER2 -> V2 must support both the minimal restore and a
+                # READER_SYNC -> SYNC must support both the minimal restore and a
                 # user-selected full differential upgrade.
                 for source,image,upgrade in ((stock,reader,False),(reader,stock,False),
-                        (stock,v2,True),(v2,v2,True),(v2,reader2,False),(reader2,v2,False),
-                        (reader,v2,True),(reader2,v2,True)):
+                        (stock,sync,True),(v2,sync,True),(v2,reader2,False),(reader2,v2,False),
+                        (reader,sync,True),(reader2,sync,True),(sync,sync,True),
+                        (sync,reader_sync,False),(reader_sync,sync,False),(reader_sync,sync,True)):
                     self.port.data = bytearray(source)
                     self.port.buf.extend(b'\xfd'*32)
                     self.port.writes.clear()
@@ -337,7 +340,7 @@ class TestHF(unittest.TestCase):
                     post('verify')
                     post('finish')
                     self.assertEqual(self.port.data, image)
-                    if image in (reader, reader2):
+                    if image in (reader, reader2, reader_sync):
                         post('rx')
                         self.assertEqual(post('data'), b'HFD1')
                     post('close')

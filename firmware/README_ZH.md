@@ -8,7 +8,7 @@
 
 硬件地址图与实机擦写保护边界见 [docs/flash-layout.md](../docs/flash-layout.md)。
 
-**本目录构建 AT32F423 主控应用。** 主控通过 USART3 与独立的 HF6853 通信。**从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。** [重构基带 2.0.0.0](../hf685x/README_ZH.md) 保留原厂 AMBE 声码器，应用源码闭源，通过 Web CPS 单独差分升级。编译或用 PTT 刷入本目录的固件都不会更新基带。
+**本目录构建 AT32F423 主控应用。** 主控通过 USART3 与独立的 HF6853 通信。**从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。** [重构基带 2.0.0.4](../hf685x/README_ZH.md) 保留原厂 AMBE 声码器，应用源码闭源，通过 Web CPS 单独差分升级。编译或用 PTT 刷入本目录的固件都不会更新基带。
 
 这是面向 AT32F423 的独立应用工程，使用 FreeRTOS Kernel V11.3.0 的 Cortex‑M4F 移植和 Artery 的 AT32F423 库。构建产物从原应用区 `0x08002800` 开始，Bootloader 区域不包含在 HEX 中。链接配置按 256 KiB Flash、48 KiB SRAM 的 AT32F423 变体建立，低 2 KiB SRAM 预留给启动交接。硬件引脚以原固件反汇编与 RT‑4D 板级资料交叉核对，部分实验性射频功能仍待实机全面验证。 [FreeRTOS Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.0) · [Artery SDK](https://github.com/ArteryTek/AT32F423_Firmware_Library) · [RT‑4D 引脚资料](https://github.com/OpenRTX/OpenRTX/blob/v0.4.5/platform/targets/RT-4D/pinmap.h)
 
@@ -179,7 +179,7 @@ python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2010 -c 'swd on' -
 | 命令 | 行为 |
 | --- | --- |
 | `help` | 显示命令和参数。 |
-| `version` | 读取正在运行的主控版本并实时查询 HF6853。回包 `OK FW=v0.4.0 HF=02000000` 表示基带版本为 2.0.0.0。未收到本次应答时返回 `HF=NA`。 |
+| `version` | 读取正在运行的主控版本并实时查询 HF6853。回包 `OK FW=v0.4.2 HF=02000004` 表示基带版本为 2.0.0.4。未收到本次应答时返回 `HF=NA`。 |
 | `status` | 显示工作区、模式、槽号、接收频率、电池、HF6853 和 UART 丢包计数。 |
 | `lang [auto\|zh\|en]` | 查询或切换机身界面语言（`auto` 自动检测中文字库，`zh` 中文，`en` 英文），修改立即生效并持久化。 |
 | `led 13`、`led 14`、`led off` | 无需发射，分别点亮 PA13、PA14 两秒或提前结束。SWD 占用时拒绝。 |

@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | PTT controller update or Dumper installation | AT32 application at `0x08002800–0x0803FFFF` | The controller Dumper reads the installed application and controller memories listed below |
 | Codeplug programming | Selected sectors on the controller SPI NOR | A CPS project contains codeplug data only |
-| HF6853 backup or update | Baseband NOR application at `0x011000–0x185FFF` | Separate HF6853 ZIP. Backup temporarily replaces two sectors. Installing reconstructed 2.0.0.0 rewrites all 373 application sectors |
+| HF6853 backup or update | Baseband NOR application at `0x011000–0x185FFF` | Separate HF6853 ZIP. Backup temporarily replaces two sectors. Installing reconstructed 2.0.0.4 rewrites all 373 application sectors |
 
 The HF6853 ZIP contains a capture with the reader installed and a derived image with those two sectors replaced from a known reference. Neither file is an update package. The baseband boot region, RF records and environment are outside the write range.
 
@@ -68,7 +68,7 @@ The controller Dumper reads the following regions when all are selected in Web C
 | --- | --- | --- |
 | PTT 升级主控或安装 Dumper | AT32 应用区 `0x08002800–0x0803FFFF` | 主控 Dumper 读取安装后的应用和下文列出的主控存储 |
 | 电脑写频 | 主控 SPI NOR 中选定的码表扇区 | CPS 项目仅含码表相关数据 |
-| HF6853 备份或升级 | 基带 NOR 应用区 `0x011000–0x185FFF` | 独立基带 ZIP。备份时临时替换两个扇区，升级重构版 2.0.0.0 时重写全部 373 个应用扇区 |
+| HF6853 备份或升级 | 基带 NOR 应用区 `0x011000–0x185FFF` | 独立基带 ZIP。备份时临时替换两个扇区，升级重构版 2.0.0.4 时重写全部 373 个应用扇区 |
 
 基带 ZIP 中的实读镜像包含临时读取程序，推导镜像用已知参考内容替换了这两个扇区。两者均不能作为升级包。基带引导区、RF 记录和环境区不在写入范围内。
 

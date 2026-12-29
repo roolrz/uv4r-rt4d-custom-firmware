@@ -75,8 +75,13 @@ async function testHF() {
   await rejects(()=>HF.plan('backup',0x12345678,empty));
   await rejects(()=>HF.plan('restore',0x0294a822,empty));
   for(const addr of [0,0x10000,0x11001,0x185fff,0x186000,0x1f0000]) await rejects(()=>HF.frames(addr,bad));
-  const repeat=HF.plan('upgrade',0x30f52eb6,empty);
-  check(repeat.target==='v2' && repeat.addresses.length===373 &&
+  const repeat=HF.plan('upgrade',0x2b41a16d,empty);
+  for(const [app,reader,id] of [[0x30f52eb6,0xd368a3e4,'v2'],[0x2b41a16d,0xea3859da,'sync']]) {
+    check(HF.plan('upgrade',app,empty).target==='sync','upgrade to 2.0.0.4');
+    check(HF.plan('restore',reader,empty).target===id,'restore matching version');
+    check(HF.original[HF.plan('backup',app,empty).target]===id,'matching reader');
+  }
+  check(repeat.target==='sync' && repeat.addresses.length===373 &&
     same(repeat.addresses,HF.plan('upgrade',0x0294a822,empty).addresses),'same-version reinstall');
   const expected=Array.from({length:373},(_,i)=>0x11000+i*4096);
   check(same([...repeat.addresses].sort((a,b)=>a-b),expected),'complete application, no duplicates or protected sectors');
@@ -99,6 +104,7 @@ async function testHF() {
   await delay(1);
   check(!busy && !$('#hfWizard'),'HF cancel releases page');
   for(const [reply,controller,baseband] of [
+    ['OK FW=v0.4.2 HF=02000004','v0.4.2','2.0.0.4'],
     ['OK FW=v0.4.0 HF=02000000','v0.4.0','2.0.0.0'],
     ['OK FW=dev HF=NA','dev','未收到版本'],
     ['ERR unknown command or arguments; use help','旧版不支持查询','1.2.0.32（主控缓存）']
@@ -118,7 +124,7 @@ async function testHF() {
   if(!hfFixtures.HF_STOCK) return;
   const stock=decodeBase64(hfFixtures.HF_STOCK), imgs=await HF.prepare(stock);
   const partial=HF.recovery(imgs);
-  check(partial.size===12,'partial reader states');
+  check(partial.size===18,'partial reader states');
   for(const [crc,plan] of partial) {
     check(HF.plan('restore',crc,partial)===plan,'restore state');
     check(HF.plan('upgrade',crc,partial).addresses.length===373,'reader interruption -> upgrade');
@@ -144,7 +150,7 @@ async function testHF() {
   }
   async function run(id,mode,stream) {
     const resume=mode==='Resume';
-    port.bytes=imgs[resume?(id==='v2'?'reader2':'reader'):id].slice();
+    port.bytes=imgs[resume?Object.keys(HF.original).find(key=>HF.original[key]===id):id].slice();
     port.writes=[];
     port.erased=null;
     $('#hf'+mode).click();
@@ -165,7 +171,7 @@ async function testHF() {
       await grant();
     }
     await wait(()=>$('#hfStatus').className==='maint-ok' && !$('#hfCancel').hidden);
-    check(same(port.bytes,stream?imgs[id]:imgs.v2),'final device image');
+    check(same(port.bytes,stream?imgs[id]:imgs.sync),'final device image');
     check(same(port.writes,resume?[0x185000,0x11000]:stream?[0x185000,0x11000,0x185000,0x11000]:
       [...expected.slice(1,-1),0x11000,0x185000]),'sector write order');
     $('#hfCancel').click();
@@ -173,6 +179,8 @@ async function testHF() {
   }
   await run('stock','Upgrade');
   await run('v2','Upgrade');
+  await run('sync','Upgrade');
+  await run('readerSync','Upgrade');
   await run('reader','Upgrade');
   await run('reader2','Upgrade');
   if(hfFixtures.HF_STREAM && hfFixtures.HF_STREAM2) {
@@ -181,7 +189,12 @@ async function testHF() {
     await run('stock','Backup',hfFixtures.HF_STREAM);
     await run('v2','Backup',hfFixtures.HF_STREAM2);
     await run('v2','Resume',hfFixtures.HF_STREAM2);
+    if(hfFixtures.HF_STREAM_SYNC) {
+      await run('sync','Backup',hfFixtures.HF_STREAM_SYNC);
+      await run('sync','Resume',hfFixtures.HF_STREAM_SYNC);
+    }
     downloadBlob=download;
-    check(port.requests===9 && port.handshakes===9,'fresh confirmation for each restore');
+    const confirmations=hfFixtures.HF_STREAM_SYNC?14:11;
+    check(port.requests===confirmations && port.handshakes===confirmations,'fresh confirmation for each restore');
   }
 }

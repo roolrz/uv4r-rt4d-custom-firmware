@@ -201,7 +201,7 @@ jobs:
           - **Web CPS** — bilingual codeplug editor, version query, controller and baseband maintenance, optional local serial bridge.
           - **AT32F423 主控 / Controller** — \`firmware/dmuv4r-firmware.bin\` and HEX. PTT updates only the controller. 按 PTT 开机刷主控，基带版本保持不变。
           - **主控转储器 / Controller Dumper** — \`dumper/dmuv4r-dumper.bin\` and HEX. Installing via PTT replaces the controller application. 主控备份不含安装前被覆盖的应用或 HF6853 基带。
-          - **HF6853 重构基带 / Reconstructed baseband 2.0.0.0** — separate closed-source application distributed through \`web-cps/hf-delta.js\`. 自备原厂 \`FM100B_V1.2.0.32_20260130.bin\`，由 CPS 在本机合成。原厂 AMBE 声码器保持原样。
+          - **HF6853 重构基带 / Reconstructed baseband 2.0.0.4** — separate closed-source application distributed through \`web-cps/hf-delta.js\`. 自备原厂 \`FM100B_V1.2.0.32_20260130.bin\`，由 CPS 在本机合成。原厂 AMBE 声码器保持原样。
           - **Guides / 操作说明** — \`README.md\`, \`README_ZH.md\`, \`hf685x/README.md\`, \`hf685x/README_ZH.md\`, \`docs/flash-layout.md\`.
 
           ### Before updating / 升级前

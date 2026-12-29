@@ -2,9 +2,9 @@
 
 本地静态网页，使用原生 HTML、CSS 和 JavaScript，无需安装前端依赖。支持浏览器 [Web Serial](https://developer.chrome.com/docs/capabilities/serial) 和 Python 本机串口代理。项目、原厂文件和备份均在本机处理。
 
-**主控和基带分别升级。** 发行包的 `release-bundle.js` 内置配套的 [AT32 主控应用](../firmware/README_ZH.md)和主控 Dumper。`hf-delta.js` 单独提供 [HF6853 重构基带 2.0.0.0](../hf685x/README_ZH.md) 及临时读取程序的差分。基带应用源码闭源，需用户自备指定原厂 BIN。详见[存储保护范围](../docs/flash-layout.md#中文)。
+**主控和基带分别升级。** 发行包的 `release-bundle.js` 内置配套的 [AT32 主控应用](../firmware/README_ZH.md)和主控 Dumper。`hf-delta.js` 单独提供 [HF6853 重构基带 2.0.0.4](../hf685x/README_ZH.md) 及临时读取程序的差分。基带应用源码闭源，需用户自备指定原厂 BIN。详见[存储保护范围](../docs/flash-layout.md#中文)。
 
-The release embeds the [AT32 controller](../firmware/README.md) and controller Dumper. [Reconstructed HF6853 firmware 2.0.0.0](../hf685x/README.md) is a separate closed-source application delivered as a delta against your factory BIN. Updating the controller leaves the baseband unchanged.
+The release embeds the [AT32 controller](../firmware/README.md) and controller Dumper. [Reconstructed HF6853 firmware 2.0.0.4](../hf685x/README.md) is a separate closed-source application delivered as a delta against your factory BIN. Updating the controller leaves the baseband unchanged.
 
 > **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。**
 >
@@ -65,7 +65,7 @@ Step 1 replaces the controller application with the Dumper. Keep a complete appl
 
 断开普通写频连接，在「固件与备份 → HF6853」选择操作。需自备原厂包内的 `FM100B_V1.2.0.32_20260130.bin`。网页在打开串口前核对长度和完整 SHA-256，并校验本机合成的目标。电台正常开机，进入「设置 → 串口调试」，根据向导长按四点菜单键确认。升级前后独立检查设备应用区 CRC，不以版本字符串判断是否跳过升级。每次都逐个擦写全部 373 个应用扇区（`0x011000–0x185FFF`），包括内容不变的声码器，保留擦写前后的整段应用 CRC 校验。备份会临时改写两个基带应用扇区，读完或中止后仍须恢复。若安装后中断，先回到串口调试页，点「继续备份」从头读取两遍，免去重复安装。若放弃备份，回到串口调试页即可直接差分升级，升级会覆盖临时读取程序。首次连接先排空残留数据，串口持续输出时只等待，不会发送刷写命令。macOS 本机代理在首次发命令前检测到持续重复字节时，可对匹配的 PL2303 重连一次。只读代理禁止这些操作。
 
-Disconnect normal CPS first. Choose HF6853 in Firmware & Backup and select the extracted factory BIN. CPS verifies the file and all patched images locally before opening serial. Start normally, enter Settings → Serial console and follow the MENU prompt. The updater checks the application CRC before and after writing and rewrites all 373 application sectors (`0x011000–0x185FFF`), including the unchanged vocoder, even when reinstalling 2.0.0.0. Backup temporarily writes two baseband sectors. Complete the restore even if the read fails. If interrupted after installation, return to Serial console and select Resume backup to start two new passes without reinstalling the reader. To abandon the backup, return to Serial console and run the update directly. This overwrites the temporary reader. The read-only bridge disables these operations.
+Disconnect normal CPS first. Choose HF6853 in Firmware & Backup and select the extracted factory BIN. CPS verifies the file and all patched images locally before opening serial. Start normally, enter Settings → Serial console and follow the MENU prompt. The updater checks the application CRC before and after writing and rewrites all 373 application sectors (`0x011000–0x185FFF`), including the unchanged vocoder, even when reinstalling 2.0.0.4. Backup temporarily writes two baseband sectors. Complete the restore even if the read fails. If interrupted after installation, return to Serial console and select Resume backup to start two new passes without reinstalling the reader. To abandon the backup, return to Serial console and run the update directly. This overwrites the temporary reader. The read-only bridge disables these operations.
 
 源码仓库以 `hf685x/patches/hf-delta.js` 为唯一差分源，`web-cps/hf-delta.js` 为相对符号链接。发行包会将其复制成普通文件。若 Git 未还原符号链接，请使用发行包或本机代理。
 
