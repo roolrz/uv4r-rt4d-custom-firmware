@@ -41,6 +41,9 @@ int main(void)
         }
     }
 
+    assert(strcmp(ui_str_for(UI_LANG_ZH, STR_HF_SHORTCUT), "长按菜单升级基带") == 0);
+    assert(strcmp(ui_str_for(UI_LANG_EN, STR_HF_SHORTCUT), "Hold MENU for BB") == 0);
+
     /* Key/value setting rows (left x=2, right x=126) must leave at least 5 px gap. */
     static const UiStr pairs[][2] = {
         {STR_LIGHT_TIME, STR_ALWAYS_ON},

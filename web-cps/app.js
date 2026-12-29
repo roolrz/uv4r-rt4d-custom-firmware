@@ -750,7 +750,8 @@ async function refreshPorts(auto=false) {
   try {
     const response=await fetch('ports');
     check(response.ok,t('请重启本机 CPS 服务以加载串口选择功能。','Restart local CPS server to enable serial port selection.'));
-    const {ports,fixed}=await response.json();
+    const {ports,fixed,readonly}=await response.json();
+    select.dataset.readonly=String(!!readonly);
     select.replaceChildren(new Option(ports.length?t('请选择串口','Select serial port'):t('未找到串口','No serial ports found'),''));
     for (const path of ports) select.add(new Option(path,path));
     select.value=fixed || (ports.includes(previous)?previous:'');

@@ -142,9 +142,6 @@ jobs:
             echo "Skipping dumper QEMU fault test: qemu-system-arm is not installed in this unprivileged container"
           fi
 
-      - name: Run HF685x offline unit tests
-        run: make -C hf685x test
-
       - name: Run Web CPS local & headless browser tests
         run: |
           python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py' -v

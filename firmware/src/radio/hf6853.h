@@ -24,6 +24,7 @@ typedef struct {
     uint32_t invalid_frames;
     uint32_t timeouts;
     uint32_t write_errors;
+    uint32_t version_replies;
     uint8_t version[4];
     bool version_received;
     bool startup_sent;

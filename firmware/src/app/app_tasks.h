@@ -60,6 +60,9 @@ void task_input_start(void);
 
 typedef enum { HF_CONTROL_NONE, HF_VERSION, HF_QUALITY, HF_RESTART } HfControl;
 bool radio_hf_control(HfControl action);
+bool radio_console_version(uint8_t version[4]);
+bool radio_bridge_acquire(void);
+void radio_bridge_release(void);
 /* Return the number of programming UART bytes received inside the copy. */
 uint32_t radio_set_request(const RadioRequest *request);
 RadioStatus radio_read_status(void);

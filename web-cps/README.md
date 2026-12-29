@@ -1,18 +1,33 @@
 # DM-UV4R Web CPS
 
-原生 HTML、CSS 和 JavaScript，可使用浏览器的 [Web Serial](https://developer.chrome.com/docs/capabilities/serial) 直接连接电台，也可选用 Python 本机串口。无需安装前端依赖，不上传数据。配套固件见 [firmware](../firmware/)。网页兼容 Web CPS v1、v2 和 v3（读写数字联系人和接收组需 v2+ 固件，读写区域管理需 v3 固件），并内置**「固件与备份」**向导（支持刷写 Dumper、全量读取备份 ZIP、PTT 刷写/恢复固件及从 `spi-nor.bin` 安全恢复码表）。
+本地静态网页，使用原生 HTML、CSS 和 JavaScript，无需安装前端依赖。支持浏览器 [Web Serial](https://developer.chrome.com/docs/capabilities/serial) 和 Python 本机串口代理。项目、原厂文件和备份均在本机处理。
 
-> **发布包版本匹配说明**：正式发布压缩包内会随 Web CPS 附带同一版本构建的自定义固件和 Dumper（由 `release-bundle.js` 提供并做 SHA-256 校验），仅保证同版本匹配，不承诺跨版本兼容。刷机与存储保护规则详见 [Flash 地址图与保护规则](../docs/flash-layout.md)。
+**主控和基带分别升级。** 发行包的 `release-bundle.js` 内置配套的 [AT32 主控应用](../firmware/README_ZH.md)和主控 Dumper。`hf-delta.js` 单独提供 [HF6853 重构基带 2.0.0.0](../hf685x/README_ZH.md) 及临时读取程序的差分。基带应用源码闭源，需用户自备指定原厂 BIN。详见[存储保护范围](../docs/flash-layout.md#中文)。
+
+The release embeds the [AT32 controller](../firmware/README.md) and controller Dumper. [Reconstructed HF6853 firmware 2.0.0.0](../hf685x/README.md) is a separate closed-source application delivered as a delta against your factory BIN. Updating the controller leaves the baseband unchanged.
+
+> **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。**
+>
+> Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.
+
+| 操作 / Operation | 电台入口 / Radio mode | 使用范围 / Scope |
+| --- | --- | --- |
+| 写频 / Codeplug | 电脑写频或电脑备份 / PC programming or PC backup | 设置、信道、区域和通讯录 / Settings, channels, zones and DMR directory |
+| 读取当前固件版本 / Read current firmware versions | 串口调试 / Serial console | 主控和 HF6853，只读 / Both chips, read-only |
+| 主控维护 / Controller maintenance | 按 PTT 开机刷写，正常重启读 Dumper / PTT to flash, normal startup to read | 主控及主控 SPI NOR / Controller and its SPI NOR |
+| 基带备份与升级 / Baseband backup and update | 串口调试，按向导确认 / Serial console, follow wizard | HF6853 独立 NOR / Separate baseband NOR |
+
+写频协议 v1/v2/v3 与两颗芯片的软件版本无关。数字联系人和接收组读写需要 v2 及以上，区域管理需要 v3。切换到维护操作前请断开写频连接。
 
 ## 本机串口
 
-在电台上进入「设置 → 电脑写频」或「电脑备份」，关闭占用编程线的程序。macOS 可双击 `web-cps/reconnect.command`。也可以在仓库根目录用 Python 3 启动。
+按上表选择电台模式，关闭占用编程线的程序。macOS 可双击 `web-cps/reconnect.command`。也可以在仓库根目录用 Python 3 启动。
 
 ```sh
 python3 -B web-cps/local.py
 ```
 
-在网页右上角选择串口，再点击「读取本机串口」。插拔编程线后可点击「刷新串口」。换线前先点「断开」。终端窗口在操作期间须保持打开，结束后按 Control-C 退出。macOS 只列出 `cu.*`，避免同一串口同时显示 tty 和 cu 两个名称。
+在网页右上角选择串口。写频时点「读取本机串口」，查版本或升级时直接进入「固件与备份」。插拔编程线后可点击「刷新串口」。换线前先点「断开」。终端窗口在操作期间须保持打开，结束后按 Control-C 退出。macOS 只列出 `cu.*`，避免同一串口同时显示 tty 和 cu 两个名称。
 
 可加 `--read-only` 强制只读。若需固定到指定设备，使用 `--port 设备路径`，配合 `--connect` 可在打开网页时自动读取。macOS 的 PL2303 故障恢复需要 Apple 命令行开发工具。
 
@@ -32,12 +47,34 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory web-cps
 4. 点击「写入电台」核对差异。写入期间保持供电和连接，回读校验通过后重启。若中途报错，请重新读取核对，多个扇区之间没有断电回滚。
 5. 继续离线工作时，打开此前导出的项目再连接电台。只有读取的数据与项目原始数据完全一致时才能直接写入修改。JSON 不提供任意二进制覆盖或整机恢复。
 
+## 读取当前固件版本 / Read current firmware versions
+
+断开写频连接。电台正常开机，进入「设置 → 串口调试」。在 CPS 的「固件与备份」点击「读取当前固件版本」，一次读取主控和 HF6853 基带版本。无需原厂文件或长按菜单键，只读代理也支持。旧主控可能只能提供基带缓存，页面会注明。新版主控若未收到基带应答，仍会显示主控版本。
+
+Disconnect the programming session and start the radio normally. Open Settings → Serial console, then choose Firmware & Backup → Read current firmware versions in CPS. The query works with a read-only bridge and requires no firmware file or MENU hold. Older controllers may only expose cached HF6853 data, which CPS labels as cached. New controllers report their build even if HF6853 does not reply.
+
+## 主控备份与刷写 / Controller backup and flashing
+
+步骤 1 通过 PTT 安装主控 Dumper，会覆盖原主控应用。请先另存可恢复的完整应用文件。步骤 2 的 ZIP 只含已勾选的主控侧区域和清单。步骤 3 刷入主控应用。步骤 4 从 `spi-nor.bin` 提取码表，按当前协议核对后写回。上述操作不更新基带。
+
+Step 1 replaces the controller application with the Dumper. Keep a complete application file for recovery first. Step 2 saves only the selected controller regions and a manifest. Step 3 installs a controller application. Step 4 extracts codeplug data from `spi-nor.bin` for review. All four steps leave the HF6853 unchanged.
+
+## HF6853 基带备份与差分升级 / Baseband backup and update
+
+[中文操作说明](../hf685x/README_ZH.md#如何使用差分补丁) · [English instructions](../hf685x/README.md#applying-a-binary-patch)
+
+断开普通写频连接，在「固件与备份 → HF6853」选择操作。需自备原厂包内的 `FM100B_V1.2.0.32_20260130.bin`。网页在打开串口前核对长度和完整 SHA-256，并校验本机合成的目标。电台正常开机，进入「设置 → 串口调试」，根据向导长按四点菜单键确认。升级前后独立检查设备应用区 CRC，不以版本字符串判断是否跳过升级。每次都逐个擦写全部 373 个应用扇区（`0x011000–0x185FFF`），包括内容不变的声码器，保留擦写前后的整段应用 CRC 校验。备份会临时改写两个基带应用扇区，读完或中止后仍须恢复。若安装后中断，先回到串口调试页，点「继续备份」从头读取两遍，免去重复安装。若放弃备份，回到串口调试页即可直接差分升级，升级会覆盖临时读取程序。首次连接先排空残留数据，串口持续输出时只等待，不会发送刷写命令。macOS 本机代理在首次发命令前检测到持续重复字节时，可对匹配的 PL2303 重连一次。只读代理禁止这些操作。
+
+Disconnect normal CPS first. Choose HF6853 in Firmware & Backup and select the extracted factory BIN. CPS verifies the file and all patched images locally before opening serial. Start normally, enter Settings → Serial console and follow the MENU prompt. The updater checks the application CRC before and after writing and rewrites all 373 application sectors (`0x011000–0x185FFF`), including the unchanged vocoder, even when reinstalling 2.0.0.0. Backup temporarily writes two baseband sectors. Complete the restore even if the read fails. If interrupted after installation, return to Serial console and select Resume backup to start two new passes without reinstalling the reader. To abandon the backup, return to Serial console and run the update directly. This overwrites the temporary reader. The read-only bridge disables these operations.
+
+源码仓库以 `hf685x/patches/hf-delta.js` 为唯一差分源，`web-cps/hf-delta.js` 为相对符号链接。发行包会将其复制成普通文件。若 Git 未还原符号链接，请使用发行包或本机代理。
+
 ## 支持范围
 
 - 原厂 1024 个信道槽，每条 48 字节。名称使用 GBK，最多 16 字节。新建占用第一个全 FF 的空槽，默认只收。支持 136–174 MHz 和 400–480 MHz，步进精度 10 Hz。电台仍执行原有禁发限制。
-- FM 支持宽窄带、CTCSS 和正反 DCS。DMR 支持色码、时隙、信道 ID、数字联系人、接收组。v1 固件只能填写已有的序号。已有信道可切换 FM / DMR。v3 固件支持在「区域管理」页编辑 250 个原厂区域（`Z1–Z250`，每区最多 250 条成员信道，名称使用 GBK 最多 16 字节）。
+- FM 支持宽窄带、CTCSS 和正反 DCS。DMR 支持色码、时隙、信道 ID、数字联系人、接收组。写频协议 v1 只能填写已有的序号。已有信道可切换 FM / DMR。写频协议 v3 支持在「区域管理」页编辑 250 个原厂区域（`Z1–Z250`，每区最多 250 条成员信道，名称使用 GBK 最多 16 字节）。
 - 设备设置提供本机与功率、屏幕与按键、FM 模拟和 DMR 数字四组参数。FM 存储信道各自选择数据模式。扫描时暂停，结束扫描或切台后恢复。DMR 与 VFO 不套用存储信道的数据模式。
-- v1 处理外置 NOR 主设置扇区 `0x002000–0x002FFF` 和信道区 `0x004000–0x00FFFF`。v2 增加联系人区 `0x05E000–0x091FFF` 和接收组区 `0x0C6000–0x0CAFFF`。v3 增加区域区 `0x01E000–0x03DFFF`（32 个扇区，128 块），保留尾部未用字节。网页不写主控程序、Bootloader、字库、校准区或备用设置。修改一个字段仍需擦写其所在的整个 4 KiB 扇区。
+- v1 处理外置 NOR 主设置扇区 `0x002000–0x002FFF` 和信道区 `0x004000–0x00FFFF`。v2 增加联系人区 `0x05E000–0x091FFF` 和接收组区 `0x0C6000–0x0CAFFF`。v3 增加区域表 `0x01E000–0x03DFFF`（32 个扇区，128 块），保留尾部未用字节。常规写频不写主控程序、Bootloader、字库、校准区或备用设置。修改一个字段仍需擦写其所在的整个 4 KiB 扇区。
 - 主设置区的 `0x002EF8–0x002F7F` 存储 MDC 信道开关，`0x002F80–0x002FFF` 存储本机 ID 和 APRS 参数。前者为 UV4M v1，6 字节头后接 128 字节位图（信道 1 对应首字节最低位），末尾附小端 CRC-16/X.25。本机样本中这段为空，其他版本用途未知。仅允许初始化全 FF 或更新已识别的 UV4M v1 或 UV4X v1 记录。原厂 CPS 写回整块设置可能清除扩展。遇到未知格式或校验错误时，网页锁定并原样保留该段。
 
 ## 切换信道制式
@@ -76,7 +113,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory web-cps
 
 ## 区域管理
 
-在「区域管理」页可新建、编辑、删除 `Z1–Z250` 区域（每条 520 字节：前 4 字节为 A/B 记忆槽位、16 字节 GBK 名称、250 个成员信道索引）。右侧支持按编号或名称筛选全部可用信道，勾选加入或移除成员；「固件与备份」中的 `spi-nor.bin` 安全恢复也会一并恢复区域表（需 v3 固件）。
+在「区域管理」页可新建、编辑、删除 `Z1–Z250` 区域（每条 520 字节：前 4 字节为 A/B 记忆槽位、16 字节 GBK 名称、250 个成员信道索引）。右侧支持按编号或名称筛选全部可用信道，勾选加入或移除成员；「固件与备份」中的 `spi-nor.bin` 安全恢复也会一并恢复区域表（需写频协议 v3）。
 
 ## 设备设置
 
@@ -112,6 +149,8 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory web-cps
 串口 115200 8N1，每帧带八位累加和。连接后使用 0x34 控制帧协商 Web CPS 版本和写权限。读取使用 0x52 与绝对块号。开始写前重新比对所有变更扇区。每个扇区先用子命令 0x12 提交 CRC，再用 0x90（设置）、0x91（信道）、0x93（区域，v3）、0x94（联系人）或 0x95（接收组）提交连续四个 1 KiB 相对块。CRC 使用反射多项式 0x8408，初值为 0xFFFF 异或 NOR 物理扇区编号，结果取反。固件校验通过后才擦写，逐页验证，网页随后重新读取整个扇区比对。
 
 在仓库根目录运行 `python3 web-cps/tests/run.py`，可用环境变量 `CHROME` 指定浏览器可执行文件。测试在临时目录打开同一页面，用模拟串口检查交互、写入保护和回读异常，无需连接电台。
+
+运行 `python3 -B -m unittest discover -s web-cps/tests` 检查本机代理。给两套测试设置环境变量 `HF_STOCK` 指向本地原厂 BIN 后，可验证差分和模拟升级。浏览器测试可另外设置 `HF_STREAM` 和 `HF_STREAM2`，分别指向两个版本读取程序的双遍模拟串口记录，验证备份和恢复。测试不需要实机，勿提交这些文件。
 
 ## 排查连接
 

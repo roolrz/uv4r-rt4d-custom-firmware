@@ -1,5 +1,10 @@
 # Private Web CPS projects and generated release bundles
 DM-UV4R-*.json
+HF6853-*-backup*.zip
+FM100B*.bin
+HF6853*.rbl
+nor-captured.bin
+nor-derived.bin
 /dist/
 /web-cps/release-bundle.js
 
@@ -9,13 +14,22 @@ DM-UV4R-*.json
 __pycache__/
 *.py[cod]
 
-# Keep vendor images, extracted firmware and disassembly private.
-/hf685x/vendor/
-/hf685x/*.bin
-/hf685x/*.exe
-/hf685x/*.elf
-/hf685x/*.asm
-/hf685x/*.il
-/hf685x/*.log
-
-/hf685x/build/
+# Public HF6853 documentation, reviewed deltas and standalone reader sources only.
+/hf685x/*
+!/hf685x/README.md
+!/hf685x/README_ZH.md
+!/hf685x/patches/
+/hf685x/patches/*
+!/hf685x/patches/hf_delta.py
+!/hf685x/patches/hf-delta.js
+!/hf685x/dumper/
+/hf685x/dumper/*
+!/hf685x/dumper/Makefile
+!/hf685x/dumper/dump.c
+!/hf685x/dumper/fixture.c
+!/hf685x/dumper/start.S
+!/hf685x/dumper/reader.ld
+!/hf685x/dumper/check.py
+!/hf685x/dumper/listen.py
+!/hf685x/dumper/receive.py
+!/hf685x/dumper/test_listen.py

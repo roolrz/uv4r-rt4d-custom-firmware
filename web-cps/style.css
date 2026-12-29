@@ -219,3 +219,12 @@ summary{cursor:pointer;padding:6px;font-weight:560;overflow-wrap:anywhere}
 .cellEdit{width:100%;min-width:78px;max-width:160px;padding:3px 5px;font-size:13px}
 .sharedRx{text-decoration:underline dotted #b27825;text-underline-offset:4px}
 #zoneNav button.dropHere,tr.dropHere{box-shadow:inset 0 3px var(--blue);background:#d8eaff}
+
+.hf-card{border-left:4px solid var(--blue)}
+.hf-card .actions,#hfWizard .actions{flex-wrap:wrap}
+#hfWizard{width:min(570px,94vw);line-height:1.55;overflow-wrap:anywhere}
+#hfWizard h3{margin:6px 0 12px}
+#hfWizard small{display:block;color:#526785}
+#hfWizard label,#hfWizard small,#hfWizard .actions,#hfStatus{margin-top:14px}
+#hfWizard #hfText,#hfStatus{white-space:pre-line}
+#hfWizard progress{width:100%;accent-color:var(--blue)}

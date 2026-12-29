@@ -729,6 +729,8 @@ async function tests() {
 
   $('[data-page=maintenance]').click();
   check(!$('#maintenance').hidden && $('#editor').hidden,'maintenance page visible');
+  const keepVirtualClock=setInterval(()=>{},10);
+  try { await testHF(); } finally { clearInterval(keepVirtualClock); }
   maintState.customFirmware=parsedBin;
   renderMaintenance();
   check($('#flashFirmware').disabled,'disclaimer required before flash');
@@ -741,7 +743,8 @@ async function tests() {
   check($('[data-page=zones]').textContent==='Zones' &&
     $('[data-page=maintenance]').textContent==='Firmware & Backup' &&
     $('#maintenance').textContent.includes('Disclaimer & Flash Protection Boundaries') &&
-    $('#flashFirmware').textContent==='Step 3: Flash / Restore Firmware','English maintenance UI');
+    $('#hfVersions').textContent==='Read current firmware versions' &&
+    $('#hfBackup').textContent==='Back up baseband' && $('#flashFirmware').textContent==='Step 3: Flash / Restore Firmware','English maintenance UI');
   $('[data-page=channels]').click();
   check($('th[data-i18n="th.power"]').textContent==='Power' && $('#write').textContent==='Write to Radio','English channels UI');
   $('#langToggle').click();
@@ -750,5 +753,5 @@ async function tests() {
   return btoa(String.fromCharCode(...port.flash.slice(0,0x204),...record(port.flash,2),
     ...entryBytes(port.flash,'C3'),...entryBytes(port.flash,'G2')));
 }
-tests().then(profile=>document.body.textContent='PASS Web CPS · UI, FM, DMR, MDC, APRS, CRC, serial, write guards, readback, maintenance\nPROFILE '+profile)
+tests().then(profile=>document.body.textContent='PASS Web CPS · UI, FM, DMR, MDC, APRS, CRC, serial, write guards, readback, maintenance, HF6853 '+(hfFixtures.HF_STOCK?'with factory fixture':'guards')+'\nPROFILE '+profile)
   .catch(e=>document.body.textContent='FAIL '+e.stack+' '+$('#notice').textContent);

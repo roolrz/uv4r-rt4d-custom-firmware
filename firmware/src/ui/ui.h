@@ -123,7 +123,7 @@ typedef struct {
 
 typedef FmEditor DmrEditor;
 
-typedef enum { CONSOLE_CONTINUE, CONSOLE_EXIT, CONSOLE_CHANNEL_STORED } ConsoleResult;
+typedef enum { CONSOLE_CONTINUE, CONSOLE_EXIT, CONSOLE_FLASH_REQUEST, CONSOLE_CHANNEL_STORED } ConsoleResult;
 
 typedef struct {
     char text[144];

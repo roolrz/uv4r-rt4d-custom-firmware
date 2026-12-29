@@ -153,8 +153,8 @@ function parseIntelHex(text) {
   segments.sort((a, b) => a.addr - b.addr);
   if (segments[0].addr === 0x08000000) {
     throw Error(t(
-      '拒绝含 Bootloader（0x08000000）的全片 HEX。请使用从 0x08002800 开始的应用镜像（如 restore-app.hex 或原厂应用 HEX）。',
-      'Rejected full-chip HEX starting at Bootloader 0x08000000. Use an application image starting at 0x08002800 (e.g. restore-app.hex or stock application HEX).'
+      '拒绝含 Bootloader（0x08000000）的全片 HEX。请使用从 0x08002800 开始的应用镜像（如完整的原厂应用 HEX）。',
+      'Rejected full-chip HEX starting at Bootloader 0x08000000. Use a complete application image starting at 0x08002800.'
     ));
   }
   check(segments[0].addr === PTT_APP_BASE,
@@ -756,8 +756,8 @@ function renderMaintenance() {
 
   root.innerHTML = en ? `
     <div class="tools">
-      <h2>Firmware Flashing, Full Backup & Restore</h2>
-      <small>${hasBundle ? 'Release bundle: ' + bundle.version + ' (firmware & Web CPS version-matched)' : 'Source mode (run make release for bundled binaries, or pick local .bin / .hex files)'}</small>
+      <h2>Controller and Baseband Maintenance</h2>
+      <small>${hasBundle ? 'Release bundle: ' + bundle.version + ' (controller & Web CPS version-matched)' : 'Source mode (run make release for bundled binaries, or pick local .bin / .hex files)'}</small>
     </div>
     <div class="maint-body">
       <div class="maint-card warning-card">
@@ -769,7 +769,7 @@ function renderMaintenance() {
           <li><strong>Important:</strong> Flashing the Dumper via PTT upgrade mode overwrites the MCU application area (<code>0x08002800–0x0803FFFF</code>). Keep your own stock V3.16 application <code>.hex</code> if you want to restore stock firmware later (this project does not distribute vendor firmware).</li>
         </ul>
         <div class="backup-summary">
-          <strong>What the Dumper backs up (per-block CRC-32 verified):</strong>
+          <strong>Controller Dumper backup (CRC-32 per block, excludes HF6853):</strong>
           <ol>
             <li><code>spi-nor.bin</code> (typically 16 MiB): <strong>Critical!</strong> Per-unit factory RF calibration, GBK fonts, pinyin tables, voice prompts, channels, contacts, and settings.</li>
             <li><code>mcu-flash.bin</code> (256 KiB): Internal MCU Flash preserving your 10 KiB factory Bootloader (<code>0x08000000–0x080027FF</code>).</li>
@@ -811,7 +811,7 @@ function renderMaintenance() {
         </div>
 
         <div class="maint-card">
-          <h3>Step 2 · Boot Normally & Read Full Backup</h3>
+          <h3>Step 2 · Boot Normally & Read Controller Backup</h3>
           <ol class="guide">
             <li>After Step 1 finishes, <strong>power off and power back on normally (do NOT hold PTT)</strong>.</li>
             <li>Verify the <strong>green LED blinks briefly</strong> (screen stays blank — this is expected in Dumper mode).</li>
@@ -830,7 +830,7 @@ function renderMaintenance() {
         </div>
 
         <div class="maint-card">
-          <h3>Step 3 · Flash Custom Firmware / Restore Stock App</h3>
+          <h3>Step 3 · Flash or Restore the Controller Application</h3>
           <ol class="guide">
             <li>After saving your backup, <strong>power off → hold PTT and power on → release PTT when green LED lights</strong>.</li>
             <li>Use the bundled matching firmware, or pick a local <code>.bin/.hex</code> (including your own stock V3.16 app <code>.hex</code>; full-chip HEX starting at <code>0x08000000</code> is rejected).</li>
@@ -849,7 +849,7 @@ function renderMaintenance() {
         <div class="maint-card">
           <h3>Step 4 · Safely Restore Codeplug from SPI NOR Backup</h3>
           <ol class="guide">
-            <li>Extract settings, 1024 channels, DMR contacts, and RX groups from an unzipped <code>spi-nor.bin</code>.</li>
+            <li>Extract settings, 1024 channels, zones (v3), DMR contacts and RX groups from an unzipped <code>spi-nor.bin</code>.</li>
             <li><strong>Safety guard:</strong> Only writable codeplug sectors are extracted; factory RF calibration (<code>0x000000–0x001FFF</code>) and fonts (<code>0x164000–0x251FFF</code>) are never modified.</li>
             <li>Connect & Read your radio first (Settings → PC programming), then import <code>spi-nor.bin</code> to review diffs and Write to Radio.</li>
           </ol>
@@ -860,8 +860,8 @@ function renderMaintenance() {
       </div>
     </div>` : `
     <div class="tools">
-      <h2>固件刷写、完整备份与恢复</h2>
-      <small>${hasBundle ? '当前发布包版本：' + bundle.version + '（固件与 Web CPS 版本严格匹配）' : '当前为源码模式（请运行 make release 生成配套包，或手动选择 .bin / .hex）'}</small>
+      <h2>主控与基带固件维护</h2>
+      <small>${hasBundle ? '当前发布包版本：' + bundle.version + '（主控与 Web CPS 配套版本）' : '当前为源码模式（请运行 make release 生成配套包，或手动选择 .bin / .hex）'}</small>
     </div>
     <div class="maint-body">
       <div class="maint-card warning-card">
@@ -873,7 +873,7 @@ function renderMaintenance() {
           <li><strong>重要提示：</strong>通过 PTT 升级模式刷入 Dumper 会覆盖主控应用区（<code>0x08002800–0x0803FFFF</code>）。若日后需要恢复原厂系统，请自行保存好原厂 V3.16 应用 <code>.hex</code>（本项目不分发原厂镜像）。</li>
         </ul>
         <div class="backup-summary">
-          <strong>主要备份内容（经由 Dumper 逐块 CRC-32 校验读取）：</strong>
+          <strong>主控 Dumper 备份（逐块校验 CRC-32，不含 HF6853 基带）：</strong>
           <ol>
             <li><code>spi-nor.bin</code>（常见 16 MiB）：<strong>最关键！</strong>包含本机唯一出厂射频校准、GBK 点阵字库、拼音表、提示语音、信道、联系人与设置。</li>
             <li><code>mcu-flash.bin</code>（256 KiB）：主控内部 Flash，完整保留 10 KiB 本机 Bootloader（<code>0x08000000–0x080027FF</code>）。</li>
@@ -915,7 +915,7 @@ function renderMaintenance() {
         </div>
 
         <div class="maint-card">
-          <h3>步骤 2 · 正常开机并读取完整备份</h3>
+          <h3>步骤 2 · 正常开机并读取主控备份</h3>
           <ol class="guide">
             <li>步骤 1 完成后，<strong>关闭电台，再正常开机（不要按 PTT）</strong>。</li>
             <li>观察到<strong>绿灯短闪一下</strong>即表示 Dumper 已就绪（此时屏幕黑屏属正常现象）。</li>
@@ -934,7 +934,7 @@ function renderMaintenance() {
         </div>
 
         <div class="maint-card">
-          <h3>步骤 3 · 刷写自定义固件 / 恢复原厂应用</h3>
+          <h3>步骤 3 · 刷写或恢复主控应用</h3>
           <ol class="guide">
             <li>确认已妥善保存备份后，<strong>关机 → 按住 PTT 开机 → 绿灯亮起后松开 PTT</strong> 进入 PTT 升级模式。</li>
             <li>使用本版本配套构建固件，或点击「选择本地固件」载入自编 <code>.bin/.hex</code> 或原厂 V3.16 应用 <code>.hex</code>（自动拒绝含 Bootloader 的全片 HEX）。</li>
@@ -953,7 +953,7 @@ function renderMaintenance() {
         <div class="maint-card">
           <h3>步骤 4 · 从 SPI NOR 备份安全恢复码表</h3>
           <ol class="guide">
-            <li>支持从备份包解压出的 <code>spi-nor.bin</code> 提取设置、1024 信道、数字联系人与接收组。</li>
+            <li>支持从备份包解压出的 <code>spi-nor.bin</code> 提取设置、1024 信道、区域（v3）、数字联系人与接收组。</li>
             <li><strong>安全保护：</strong>仅提取可写码表扇区，绝不触碰出厂校准（<code>0x000000–0x001FFF</code>）和字库（<code>0x164000–0x251FFF</code>）。</li>
             <li>先在顶部「连接并读取」当前电台（固件进入「设置 → 电脑写频」），再导入 <code>spi-nor.bin</code> 核对差异后点击顶部「写入电台」。</li>
           </ol>
@@ -964,6 +964,7 @@ function renderMaintenance() {
       </div>
     </div>`;
 
+  mountHF(!canDump || portBlocked);
   $('#maintAck').onchange = e => { maintState.acked = e.target.checked; renderMaintenance(); };
   if (localPort) {
     const adapter = $('#adapter');
@@ -1040,8 +1041,8 @@ function renderMaintenance() {
       activeFirmware,
       t('确认刷写 / 恢复应用固件', 'Confirm Flashing / Restoring Application Firmware'),
       t(
-        '请确认已完成完整备份，且电台当前处于 PTT 升级模式（按住 PTT 开机，绿灯亮起后已松开 PTT）。\n传输期间请勿断电或拔线。',
-        'Verify your backup is saved and the radio is in PTT upgrade mode (hold PTT at power-on, release when green LED lights).\nDo not power off or disconnect during flashing.'
+        '请确认已保存主控备份，且电台当前处于 PTT 升级模式（按住 PTT 开机，绿灯亮起后已松开 PTT）。\n传输期间请勿断电或拔线。',
+        'Verify your controller backup is saved and the radio is in PTT upgrade mode (hold PTT at power-on, release when green LED lights).\nDo not power off or disconnect during flashing.'
       ),
       () => runMaintTask(async () => {
         const flasher = await acquireMaintenanceClient('ptt');

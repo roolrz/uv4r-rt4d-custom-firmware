@@ -1,77 +1,80 @@
-# DM‑UV4R 自定义固件、Web CPS 与工具链
+# DM-UV4R 主控固件、HF6853 重构基带与 Web CPS
 
 [English](README.md) · [中文说明](README_ZH.md)
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
-面向 **DM‑UV4R** 手持对讲机（AT32F423 + BK4819 + HF6853 + 16 MiB 外置 SPI NOR）的源码公开 FreeRTOS 固件、本地静态网页写频与刷机/备份工具（Web CPS）、只读 Flash 转储器，以及 HF685x 数字模块离线研究工程。
+**DM-UV4R 现在有两套独立的固件。** AT32F423 主控运行本项目的 FreeRTOS 应用。**HF6853 数字基带的 2.0.0.0 是基于原厂 FM100B 1.2.0.32 重构的固件**，保留原厂 AMBE 声码器。主控通过 UART 与基带通信。
 
-![DM-UV4R 自定义固件界面预览（中文）](docs/images/ui-preview-zh.png)
+> [!IMPORTANT]
+> **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。** 通过 PTT 刷写主控不会同步更新基带。
 
-*128×64 实机渲染预览（上排：DMR 信道待机与 11 格 S1–S9+20 / dBm S 表、FM VFO 待机、独立 DMR 来话界面；下排：图标轮播主菜单、DMR 呼叫目标拨号页、屏幕与按键 / 语言设置）。*
+**当前基带固件仅支持 DMR，暂不支持其他数字语音协议。** 我们已将 DMR 协议处理逻辑重构为可编译的源码。MDC1200 和 APRS 由主控在模拟 FM 模式下处理。
+
+| 组件 | 交付内容 | 如何安装 |
+| --- | --- | --- |
+| [AT32F423 主控](firmware/README_ZH.md) | `firmware/` 提供源码。发行包提供 `dmuv4r-firmware.bin` 和 HEX | 按住 PTT 开机，在 Web CPS 的「固件与备份」刷写主控应用 |
+| [HF6853 重构基带](hf685x/README_ZH.md) | 应用源码闭源。发行包只含二进制差分，用户自备原厂 `FM100B_V1.2.0.32_20260130.bin` | 正常开机进入「设置 → 串口调试」，在「固件与备份 → HF6853」单独升级 |
+| [Web CPS](web-cps/README.md) | 中英文静态网页，支持 Web Serial 和 Python 本机代理 | 在电脑上运行。写频、读取版本、主控维护和基带维护使用不同入口 |
+
+![DM-UV4R 中文界面预览](docs/images/ui-preview-zh.png)
+
+主控提供中英文界面、FM 和 DMR 信道与 VFO、通话记录、短信浏览、MDC1200、APRS、功率设置和断电选台恢复。Web CPS 可编辑 1024 个信道、250 个区域、数字联系人、接收组及设备设置。
 
 > [!WARNING]
-> **开发状态与免责声明 — 刷机前请务必阅读**
->
-> - **开发进行中**：本仓库全部四个子工程目前均**尚未全部完工**。实验性 DMR 超低功率、部分边角场景及不同硬件批次兼容性仍需更多实机验证。
-> - **先备份再刷机**：刷写固件存在硬件风险（断电、USB 转串口线不稳定、硬件批次差异等）。**刷写任何自定义固件前，请务必先完整备份外置 SPI NOR（尤其是出厂射频校准 `0x000000–0x001FFF` 与字库 `0x164000–0x251FFF`）和本机 Bootloader。** 详见 [Flash 地址图与保护规则](docs/flash-layout.md)。
-> - **无担保与合规声明**：本项目采用 **MITNC-1.0**（`LicenseRef-MITNC-1.0`，MIT + No Claude 源码可用协议），按“原样”提供，不附带任何明示或暗示担保。请严格遵守当地业余无线电法律法规（频段、功率、数字/数据包发射许可等）。
-> - **不含原厂闭源资源**：本源码仓库**不包含**任何原厂固件镜像、实机转储备份、声码器二进制或反汇编输出。
-> - **发布包版本严格匹配**：GitHub Release 发布的压缩包内同时打包了**同一版本匹配**的 Web CPS（写频 + Dumper 备份 + 固件刷写/恢复）与编译好的自定义固件、Dumper 二进制。不同版本之间不保证跨版本兼容，请配套使用。
+> **刷写前先区分主控与基带。** 两者的存储、备份和恢复流程相互独立。项目仍在开发中，不同硬件批次、超低功率和断电恢复尚未充分验证。请保持供电与串口连接稳定，遵守当地无线电规定。项目按原样提供，不附带担保。
 
-## 仓库结构
+## 为什么暂不公开 HF6853 基带源码
 
-| 目录 | 说明 | 状态 |
+我们从原厂固件的行为和二进制布局出发重构了 DMR 实现。重构工程包含从原厂镜像还原的数据表，构建时还会原样保留 AMBE 声码器。我们尚未确认哪些还原内容可以公开再分发，也未完成语音编码相关的专利和许可审查。基于这些考虑，暂时将基带应用源码保留在私有工程中。
+
+公开仓库提供主控源码、基带读取程序源码、Flash 地址图和二进制差分。Web CPS 在用户电脑上利用自备的原厂文件合成升级镜像，避免直接分发完整原厂镜像和声码器。差分本身仍需单独审查。详见[基带分发方式与授权](hf685x/README_ZH.md#分发方式与授权)。
+
+## 数字语音协议路线图
+
+| 阶段 | 当前状态 | 验证目标 |
 | --- | --- | --- |
-| [`firmware/`](firmware/) | 面向 AT32F423（`0x08002800` 启动）的独立 FreeRTOS V11.3.0 固件，支持模拟 FM、DMR（HF6853，支持信道与 VFO 数字模式）、目录化中/英文 i18n 语言包、128×64 标准主屏（11 格 S1–S9+20 信号条 + dBm RSSI、左右软键条与独立来话/发射通话界面）、带数字直达键的图标轮播主菜单、单选设置页和模拟信令选择、断电恢复信道与语言偏好、三级/全局功率、实机验证的 1200 baud Bell 202 APRS 收发（Mic-E 坐标解析、八重洲风格弹窗、台站列表与消息列表）、MDC1200、缓存加速 DMR 呼叫记录、DMR 短信浏览、USART6 调试终端和 PTT 烧录工具。 | 开发中 |
-| [`web-cps/`](web-cps/) | 零前端依赖中英双语静态网页写频工具（支持浏览器 Web Serial 及 Python 本机串口代理 `local.py`，兼容 Web CPS v1/v2/v3）。支持 FM/DMR 信道、区域管理（`Z1–Z250`）、数字联系人、接收组、设备设置、MDC1200/APRS 配置，并内置**「固件与备份」**向导（刷入 Dumper → 读取全量 ZIP 备份 → 刷写/恢复固件 → 从 `spi-nor.bin` 安全恢复码表）。 | 开发中 |
-| [`dumper-restorer/`](dumper-restorer/) | 仅占 2 KiB（`0x08002800–0x08002FFF`）的只读转储固件与 Python 备份/合并工具，用于读取主控 Flash（含 10 KiB Bootloader）、AT32 系统启动区、用户系统数据与整片外置 SPI NOR。 | 可用 |
-| [`hf685x/`](hf685x/) | 配套 HF685x（FM100B V1.2.0.32）数字模块的离线拆解、模块化重建与 M17 基带实验。**仅供离线研究与 QEMU 仿真，严禁直接刷机。** | 离线研究 WIP |
-| [`docs/flash-layout.md`](docs/flash-layout.md) | 已核对的 AT32F423 与外置 SPI NOR 存储布局、只读保护边界和备份清单说明。 | 参考文档 |
-| [`tools/release.py`](tools/release.py) | 从源码编译自定义固件与 Dumper，并打包版本匹配的独立发布包（含 Web CPS）。 | 发布工具 |
+| DMR 重构 | 2.0.0.0 已可从私有源码构建 | 一台样机已验证启动、数字监听和 DMR 语音。下一步分别测试直通和中继的双向通话、切台及长时间运行。 |
+| 其他协议可行性 | 待评估 | 以 M17、D-STAR 和 System Fusion 等为候选，逐项核对基带采样接口、调制能力、实时算力、内存和声码器许可要求。 |
+| 接收与发射原型 | 取决于评估结果 | 先用已知信号验证帧同步、解码与音频输出，再验证发射时序和与参考设备的双向互通。 |
+| 主控与 Web CPS 集成 | 取决于实机互通结果 | 增加信道模式、机身菜单和写频配置，回归测试现有 FM 与 DMR 功能。 |
+
+候选协议仅用于可行性研究，尚未确定实现顺序或发布时间。
 
 ## 使用发布包（推荐普通用户）
 
-每次发布生成的压缩包（`dmuv4r-<version>.zip`）内置同一版本匹配的：
-- `web-cps/`：静态网页写频与刷机工具，已预装匹配版本的自定义固件与 Dumper（自动校验 SHA‑256）。
-- `firmware/` 与 `dumper/`：原始 `.bin`/`.hex` 产物与 `SHA256SUMS.txt`。
-- `docs/flash-layout.md` 与 `LICENSE`。
+解压 `dmuv4r-<版本>.zip`，用桌面 Chrome 或 Edge 打开 `web-cps/index.html`。macOS 使用 PL2303 编程线时，双击 `web-cps/reconnect.command` 或运行 `python3 web-cps/local.py`，再选择串口。建议使用同一发行包中的主控、Web CPS 和代理。包内 `manifest.json` 与 `SHA256SUMS.txt` 列出主要产物及校验值。
 
-操作流程：
-1. 在桌面 Chrome / Edge 打开 `web-cps/index.html`；**macOS + PL2303 编程线用户请直接双击 `web-cps/reconnect.command` 或运行 `python3 web-cps/local.py`**（Chrome Web Serial 在 macOS 上调用 `IOSSIOSPEED` 会导致内置 PL2303 驱动波特率错乱假死，`local.py` 使用标准 POSIX `termios` 且自动恢复 PL2303）。
-2. 切换到**「固件与备份」**页，仔细阅读免责声明与备份内容说明。
-3. 按三步向导操作：
-   - **步骤 1（刷写 Dumper）**：关机 → 按住 PTT 开机 → 绿灯亮起后松开 PTT → 点击刷写配套 Dumper。
-   - **步骤 2（读取备份）**：关机后正常开机（不按 PTT）→ 确认绿灯短闪（黑屏正常）→ 连接 Dumper 读取并下载完整 `.zip` 备份包（含 `backup.json`、`mcu-flash.bin`、`at32-boot-memory.bin`、`at32-user-data.bin`、`spi-nor.bin`）。
-   - **步骤 3（刷写/恢复固件）**：再次进入 PTT 升级模式 → 刷写配套构建的自定义固件；或选择本地 `.bin`/`.hex`（如自行准备的原厂 V3.16 应用 `.hex` 恢复原厂系统）。
+### 查看电台实际运行的版本
 
-> [!IMPORTANT]
-> 切勿刷入从 `0x08000000` 起始的全片 HEX（如 `mcu-rebuilt.hex`）。Web CPS 在刷写前会强制校验应用地址为 `0x08002800`、长度不超过 246 KiB、且初始 MSP 严格小于 `0x2000C000`。
+断开普通写频连接，电台正常开机进入「设置 → 串口调试」，在「固件与备份」点击「读取当前固件版本」。同时显示主控构建版本和 HF6853 的实时应答，无需选择文件或长按菜单键。旧版主控可能只能提供基带缓存，页面会注明。发行包版本、写频协议 v1/v2/v3 和基带版本各自独立。
+
+### 主控备份与刷写
+
+1. 先保存可恢复的主控应用，例如原厂 V3.16 应用 HEX。**通过 PTT 安装 Dumper 会覆盖整个 246 KiB 主控应用区**，之后的备份只能读到安装后的状态。
+2. 需要主控备份时，在「固件与备份」按步骤 1 和 2 操作。关机，按住 PTT 开机，绿灯亮后松开，刷入 Dumper。正常重启后读取并保存 ZIP。选全所有区域可备份主控 Bootloader、系统启动区、用户数据和整片主控 SPI NOR，含校准与字库。**此 ZIP 不含基带。**
+3. 在 PTT 升级模式下用步骤 3 刷入配套主控或自备的完整应用文件。仅使用从 `0x08002800` 开始的应用，禁止刷入含 Bootloader 的全片 HEX。步骤 4 可从 `spi-nor.bin` 提取码表，核对后按需写回。详见[存储布局与保护范围](docs/flash-layout.md#中文)。
+
+### 基带备份与升级（可选）
+
+使用支持透传的主控，按[基带向导](hf685x/README_ZH.md#如何使用差分补丁)操作。选择自备的原厂 BIN，CPS 校验 SHA-256 后在本地合成镜像。先让 CPS 请求透传，看到电台提示后再长按四点菜单键 2 秒。
+
+- **备份**会临时改写两个基带应用扇区。读取两遍并保存 ZIP 后，按向导恢复备份前版本。该恢复操作只用于移除临时读取程序。
+- **升级到 2.0.0.0** 会重写全部 373 个基带应用扇区，包括原样写回的声码器。差分只用于分发，同版本重装也会全刷应用区。基带引导区、RF 记录和环境区保留。全刷中断后的恢复尚未验证。
 
 ## 从源码编译与测试
 
-环境依赖：**Arm GNU Toolchain**（`arm-none-eabi-gcc`）、**GNU Make**、**Python 3**、**QEMU**（`qemu-system-arm`），运行 Web CPS 浏览器测试需 **Chrome / Chromium**。
+需要 GNU Make、主机 C 编译器、Arm GNU Toolchain、Python 3、QEMU 和 Chrome 或 Chromium。首次构建会下载固定版本的 FreeRTOS 与 AT32 SDK，离线构建见[主控文档](firmware/README_ZH.md#构建和验证)。
 
 ```sh
-# 编译并测试主控固件（主机单测 + QEMU 冒烟与 UI 测试）
-make -C firmware all test qemu-smoke
-
-# 编译并测试只读 Dumper
-make -C dumper-restorer all test
-
-# 运行 Web CPS 本机串口测试与无头浏览器测试
-python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py'
-python3 -B web-cps/tests/run.py
-
-# 运行 HF685x 容器与边界单元测试（无需原厂包）
-make -C hf685x test
-
-# 在 dist/ 构建完整且版本匹配的发布包
-make release
+make                         # AT32 主控和主控 Dumper
+make test                    # 主控、Dumper、Web CPS 与模拟串口
+make -C hf685x/dumper test   # 独立的 HF6853 读取程序
+make release                 # 在 dist/ 生成配套发行包
 ```
 
-首次编译 `firmware` 会自动拉取固定提交的 [FreeRTOS Kernel V11.3.0](https://github.com/FreeRTOS/FreeRTOS-Kernel) 与 [Artery AT32F423 固件库](https://github.com/ArteryTek/AT32F423_Firmware_Library)。离线编译可传入 `FREERTOS=/路径/FreeRTOS-Kernel AT32=/路径/AT32F423_Firmware_Library`。
+[`dumper-restorer/`](dumper-restorer/README.md) 提供主控转储与合并工具。`make release` 将现有差分复制到 `web-cps/hf-delta.js`，不会编译闭源基带应用。发行包不含实机备份或可直接刷入的完整基带镜像。
 
 ## 许可证与第三方声明
 

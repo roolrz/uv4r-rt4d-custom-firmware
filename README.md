@@ -1,77 +1,80 @@
-# DM-UV4R Custom Firmware, Web CPS & Tools
+# DM-UV4R controller firmware, reconstructed HF6853 baseband and Web CPS
 
 [English](README.md) · [中文说明](README_ZH.md)
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
-Source-available FreeRTOS firmware, browser-based Web CPS (with guided backup, firmware flashing, and restore), read-only Flash dumper, and offline HF685x digital module research for the **DM-UV4R** handheld transceiver (AT32F423 + BK4819 + HF6853 + 16 MiB SPI NOR).
+**The DM-UV4R has separate controller and baseband firmware.** The AT32F423 controller runs this project’s FreeRTOS application. **HF6853 digital baseband firmware 2.0.0.0 is a reconstruction of factory FM100B 1.2.0.32** that retains the original AMBE vocoder. The controller communicates with the baseband over UART.
 
-![DM-UV4R Custom Firmware UI Preview (English)](docs/images/ui-preview-en.png)
+> [!IMPORTANT]
+> **Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** Flashing the controller via PTT leaves the installed baseband unchanged.
 
-*Pixel-exact 128×64 LCD renders (top: DMR channel standby with 11-bar S1–S9+20 S-meter & dBm RSSI, FM VFO standby, dedicated DMR incoming call view; bottom: icon carousel menu, DMR call target dialer, Display & keys / Language settings).*
+**DMR is the only digital voice protocol the current baseband firmware supports.** We have reconstructed its protocol logic as buildable source code. The controller handles MDC1200 and APRS in analog FM mode.
+
+| Component | Distribution | Installation |
+| --- | --- | --- |
+| [AT32F423 controller](firmware/README.md) | Source in `firmware/`. Releases include `dmuv4r-firmware.bin` and HEX | Hold PTT at power-on and use Firmware & Backup in Web CPS |
+| [Reconstructed HF6853 baseband](hf685x/README.md) | Closed-source application distributed as a binary delta. Supply your own `FM100B_V1.2.0.32_20260130.bin` | Boot normally, open Settings → Serial console and use Firmware & Backup → HF6853 |
+| [Web CPS](web-cps/README.md) | Bilingual static web app with Web Serial and an optional local Python bridge | Run on a computer. Programming, version queries and each firmware update have separate workflows |
+
+![DM-UV4R English UI preview](docs/images/ui-preview-en.png)
+
+The controller supports English and Chinese menus, FM and DMR channels and VFO, call history, SMS browsing, MDC1200, APRS, power settings and channel resume. Web CPS edits 1,024 channels, 250 zones, DMR contacts, RX groups and device settings.
 
 > [!WARNING]
-> **Work in Progress & Disclaimer — Read Before Flashing**
->
-> - **Experimental status**: All four components in this repository are **under active development and not yet complete**. Features such as experimental DMR ultra-low power, some DMR/APRS edge cases, and multi-revision hardware compatibility still require broader real-hardware testing.
-> - **Back up before flashing**: Flashing firmware carries inherent risk (power loss, unstable USB-serial cables, hardware revision differences). **Always back up your radio's SPI NOR (especially factory RF calibration at `0x000000–0x001FFF` and fonts at `0x164000–0x251FFF`) and Bootloader before flashing.** See [Flash Memory Layout & Protection Rules](docs/flash-layout.md).
-> - **No warranty & RF compliance**: Licensed under **MITNC-1.0** (`LicenseRef-MITNC-1.0`, MIT + No Claude source-available license; `AS IS`, without warranty of any kind). You are solely responsible for complying with local amateur radio regulations regarding frequency bands, power limits, and digital/packet transmissions.
-> - **No proprietary vendor files**: This repository contains **source code only** and distributes no vendor firmware, factory dumps, or vocoder binaries.
-> - **Release bundles are version-matched**: Published release archives bundle the matching Web CPS (codeplug editor + dumper backup + firmware flasher/restorer) together with the pre-built custom firmware and dumper binaries from the same version. Cross-version compatibility between releases is not guaranteed.
+> **Identify which chip you are updating first.** The two chips have separate storage, backup and recovery procedures. Hardware revisions, ultra-low power and recovery after power loss still need wider testing. Keep power and the serial connection stable. Follow local radio regulations. This work in progress is provided as is, without warranty.
 
-## Repository Overview
+## Why the HF6853 application source remains private
 
-| Directory | Description | Status |
+We reconstructed the DMR implementation from the behavior and binary layout of the factory firmware. The project includes data tables recovered from the factory image, and the build retains the original AMBE vocoder. We have yet to establish which recovered material we can redistribute or complete our review of voice codec patents and licensing. For these reasons, we are keeping the baseband application source private for now.
+
+The public repository provides the controller and baseband reader source, the Flash map and binary deltas. Web CPS assembles the update locally using your copy of the factory file. This avoids distributing a complete factory image or the vocoder directly. The deltas still require separate review. See [baseband distribution and licensing](hf685x/README.md#distribution-and-licensing).
+
+## Digital voice protocol roadmap
+
+| Stage | Status | What to verify |
 | --- | --- | --- |
-| [`firmware/`](firmware/) | Standalone FreeRTOS V11.3.0 application for AT32F423 (`0x08002800`), supporting analog FM, DMR via HF6853 (memory & VFO DMR), bilingual EN/ZH catalog i18n, 128×64 standard S-meter (11-bar S1–S9+20 + dBm RSSI) home screen with softkeys & dedicated RX/TX call view, icon carousel menu with numeric shortcuts, radio button settings and an FM signaling selector, power-off channel/language resume, 3-level/global power, hardware-verified 1200 baud Bell 202 APRS TX/RX (Mic-E decoding, Yaesu-style pop-up, Station List & Message List), MDC1200, cached DMR call log, DMR SMS browser, USART6 debug console, and PTT flashing tools. | Active WIP |
-| [`web-cps/`](web-cps/) | Zero-dependency bilingual (EN/ZH) static HTML/CSS/JS Web CPS (Web Serial + optional Python local serial bridge `local.py`, protocol v1/v2/v3). Edits FM/DMR channels, zones (`Z1–Z250`), contacts, RX groups, device settings, MDC1200/APRS, and includes a guided **Firmware & Backup** workflow (flash Dumper → full backup ZIP → flash/restore firmware → safe codeplug restore from `spi-nor.bin`). | Active WIP |
-| [`dumper-restorer/`](dumper-restorer/) | Read-only 2 KiB dumper (`0x08002800–0x08002FFF`) and Python backup/merge CLI for dumping MCU Flash (including the 10 KiB Bootloader), AT32 system boot memory, user option bytes, and external SPI NOR. | Functional |
-| [`hf685x/`](hf685x/) | Offline modular reconstruction, C adapter verification, and M17 baseband experiments for the HF685x (FM100B V1.2.0.32) digital module. **Research & QEMU simulation only — DO NOT flash to a radio.** | Research WIP |
-| [`docs/flash-layout.md`](docs/flash-layout.md) | Verified AT32F423 & SPI NOR memory map, mandatory read-only protection boundaries, and backup contents. | Reference |
-| [`tools/release.py`](tools/release.py) | Builds the custom firmware + dumper and packages a self-contained, version-matched release archive with Web CPS. | Tooling |
+| DMR reconstruction | 2.0.0.0 builds from private source | One radio has booted, reached digital receive standby and carried voice. Test two-way calls in direct and repeater modes separately, channel switching and long-term stability. |
+| Feasibility of other protocols | Pending evaluation | Consider candidates such as M17, D-STAR and System Fusion. Check access to baseband samples, modulation support, real-time processing capacity, memory and codec licensing for each. |
+| Receive and transmit prototypes | Depends on feasibility | Verify frame synchronization, decoding and audio output with known signals. Then check transmit timing and two-way interoperability with reference radios. |
+| Controller and Web CPS integration | Depends on hardware interoperability | Add channel modes, radio menus and programming options. Run regression tests for FM and DMR. |
+
+These candidates are exploratory. We have set no implementation order or release dates.
 
 ## Using a Release Package (Recommended for End Users)
 
-Each GitHub Release provides a version-matched archive (`dmuv4r-<version>.zip`) containing:
-- `web-cps/` — Static Web CPS with the **matching pre-built custom firmware and dumper** pre-loaded and SHA-256 verified.
-- `firmware/` & `dumper/` — Raw `.bin` and `.hex` binaries + `SHA256SUMS.txt`.
-- `docs/flash-layout.md` & `LICENSE`.
+Extract `dmuv4r-<version>.zip` and open `web-cps/index.html` in desktop Chrome or Edge. On macOS with a PL2303 cable, double-click `web-cps/reconnect.command` or run `python3 web-cps/local.py`, then select your port. Use the controller, CPS and bridge from the same release. See `manifest.json` and `SHA256SUMS.txt` in the archive for key artifacts and checksums.
 
-Quick start:
-1. Open `web-cps/index.html` in desktop Chrome/Edge — **or on macOS with a PL2303 cable, double-click `web-cps/reconnect.command` / run `python3 web-cps/local.py`** (required because Chrome Web Serial's `IOSSIOSPEED` ioctl wedges macOS's built-in PL2303 driver; `local.py` uses standard POSIX `termios` and auto-recovers PL2303).
-2. Switch to the **固件与备份 (Firmware & Backup)** tab and read the disclaimer.
-3. Follow the guided 3-step workflow:
-   - **Step 1 (Flash Dumper)**: Power off → hold PTT and power on → release PTT when green LED lights → flash the bundled Dumper.
-   - **Step 2 (Read Full Backup)**: Power cycle normally (no PTT) → verify green LED blinks briefly → connect Dumper and download the verified `.zip` backup (`backup.json`, `mcu-flash.bin`, `at32-boot-memory.bin`, `at32-user-data.bin`, `spi-nor.bin`).
-   - **Step 3 (Flash / Restore Firmware)**: Enter PTT upgrade mode again → flash the bundled custom firmware, or select your own `.bin`/`.hex` (such as a stock V3.16 application `.hex` to restore stock firmware).
+### Check the installed versions
 
-> [!IMPORTANT]
-> Never flash a full-chip HEX starting at `0x08000000` (such as `mcu-rebuilt.hex`). The PTT flasher validates that application images start at `0x08002800`, fit within 246 KiB, and have a valid initial MSP below `0x2000C000`.
+Disconnect any programming session. Boot normally, open Settings → Serial console and choose **Firmware & Backup → Read current firmware versions**. CPS displays the controller build and the live HF6853 reply. No file or MENU hold is required. Older controllers may only expose a cached baseband version, which CPS labels. The release tag, codeplug protocol v1/v2/v3 and baseband version are independent.
+
+### Back up and flash the controller
+
+1. Keep a restorable controller application such as your own factory V3.16 application HEX. **Installing the Dumper via PTT overwrites the entire 246 KiB controller application area.** A subsequent capture reflects that installation.
+2. For a controller backup, follow steps 1 and 2 in Firmware & Backup. Power off, hold PTT at startup, release it when the green LED lights and flash the Dumper. Restart normally and save the ZIP. Selecting all regions captures the controller bootloader, system boot memory, user data and controller SPI NOR including calibration and fonts. **This ZIP excludes the baseband.**
+3. Enter PTT mode and use step 3 to install the bundled controller firmware or your own complete application. Use only applications starting at `0x08002800`. Never flash a full-chip HEX containing the bootloader. Step 4 can extract the codeplug from `spi-nor.bin` for review and writing. See the [Flash map and protected regions](docs/flash-layout.md#english).
+
+### Back up or update the baseband (optional)
+
+Use a bridge-capable controller and follow the [baseband wizard](hf685x/README.md#applying-a-binary-patch). Select your factory BIN. CPS checks its SHA-256 and builds the images locally. Let CPS request the bridge, then hold the four-dot MENU key for two seconds when prompted on the radio.
+
+- **Backup** temporarily rewrites two baseband application sectors. Save the ZIP after two matching reads and follow the prompts to restore the pre-backup version. This restore operation only removes the temporary reader.
+- **Update to 2.0.0.0** rewrites all 373 baseband application sectors, including the unchanged vocoder. The delta reduces distribution size. Reinstalling the same version still rewrites the entire application. The baseband boot region, RF records and environment are preserved. Recovery after interruption of a full update remains unverified.
 
 ## Building & Testing from Source
 
-Prerequisites: **Arm GNU Toolchain** (`arm-none-eabi-gcc`), **GNU Make**, **Python 3**, **QEMU** (`qemu-system-arm`), and **Chrome/Chromium** (for Web CPS browser tests).
+Install GNU Make, a host C compiler, Arm GNU Toolchain, Python 3, QEMU and Chrome or Chromium. The first build downloads pinned FreeRTOS and AT32 SDK sources. See the [controller build guide](firmware/README.md#build-and-test) for offline builds.
 
 ```sh
-# Build & test main MCU firmware (host unit tests + QEMU smoke & UI tests)
-make -C firmware all test qemu-smoke
-
-# Build & test read-only dumper
-make -C dumper-restorer all test
-
-# Run Web CPS local transport tests & headless browser tests
-python3 -B -m unittest discover -s web-cps/tests -p 'test_*.py'
-python3 -B web-cps/tests/run.py
-
-# Run HF685x container & boundary unit tests (no vendor image required)
-make -C hf685x test
-
-# Build a complete version-matched release bundle in dist/
-make release
+make                         # AT32 application and controller Dumper
+make test                    # Controller, Dumper, Web CPS and mock serial tests
+make -C hf685x/dumper test   # Separate HF6853 reader
+make release                 # Assemble a matching archive in dist/
 ```
 
-The first `firmware` build fetches pinned commits of [FreeRTOS Kernel V11.3.0](https://github.com/FreeRTOS/FreeRTOS-Kernel) and [Artery AT32F423 Firmware Library](https://github.com/ArteryTek/AT32F423_Firmware_Library). For offline builds, pass `FREERTOS=/path/to/FreeRTOS-Kernel AT32=/path/to/AT32F423_Firmware_Library`.
+[`dumper-restorer/`](dumper-restorer/README.md) provides the controller backup and merge tools. `make release` copies the existing deltas to `web-cps/hf-delta.js`. The closed-source baseband application is built separately. The release excludes radio dumps and complete flashable baseband images.
 
 ## License & Third-Party Notices
 

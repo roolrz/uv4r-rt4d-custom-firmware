@@ -1,54 +1,86 @@
-# HF685x 数字模块 / HF685x Digital Module (WIP Research)
+# HF6853 reconstructed baseband firmware 2.0.0.0
 
-> **Disclaimer / 免责声明**
->
-> 本子工程尚处于开发与研究阶段，仅用于互操作性分析、模块化重建研究与离线 QEMU 仿真。仓库**不包含**任何原厂固件、声码器二进制或反汇编输出。构建产物**严禁直接刷入实机**——模块引导程序未随原厂升级包提供，启动校验与故障恢复机制尚未确认，盲目刷写可能导致数字模块永久变砖。
->
-> This subproject is an **incomplete work-in-progress** intended strictly for interoperability research and offline QEMU simulation. No proprietary vendor firmware, vocoder binaries, or disassemblies are included. **Never flash any build output from this directory to a physical radio**—the module bootloader is unavailable and recovery is unverified.
+[English](README.md) · [中文说明](README_ZH.md)
 
-本工程用于离线研究 DM-UV4R 配套的 FM100B V1.2.0.32。应用按原地址拆成 34 个对象。声码器、共享表和未替换的代码沿用本地原厂二进制。采样、任务队列、串口接收和帧校验可单独切换为 C 实现。
+**2.0.0.0 is an HF6853 application reconstructed at the original addresses from factory FM100B 1.2.0.32.** Its layout comprises 1,960 code ranges built from source and runtime libraries, 1,118 typed data ranges and one AMBE vocoder. The 87,660 vocoder bytes come unchanged from the factory image. These counts describe the build. They do not establish behavioral equivalence across all paths.
 
-## 从模块构建开始
+**Build and distribution are separate steps.** The application is compiled in a separate closed-source project. In this source tree, `patches/hf_delta.py` compares previously built images with pinned hashes to generate compressed sector XOR masks. `make release` copies the existing [hf-delta.js](../web-cps/hf-delta.js) into Web CPS. The browser applies the masks to your factory BIN and verifies the result. This directory provides buildable [reader source](dumper/). The complete baseband image and application source are excluded.
 
-运行 `make -C hf685x help` 可查看常用目标，`make -C hf685x test` 可在没有原厂文件的情况下测试容器和模块边界。
+**Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The factory BIN serves as input for local patching. PTT updates only the [AT32 controller](../firmware/README.md). Its [backup](../docs/flash-layout.md#english) contains the controller’s `spi-nor.bin` and excludes the baseband NOR.
 
-需要 Python 3、Make、Arm GNU Toolchain，运行对照测试另需 QEMU。将自行合法获取的原厂包放在 `hf685x/vendor/FM100B_V1.2.0.32_20260130.bin`（该目录由 Git 忽略），也可在首次构建时指定 `IMAGE=/绝对路径/FM100B_V1.2.0.32_20260130.bin`。从仓库根目录运行下列命令。
+## Identify the installed version
+
+Boot normally, open Settings → Serial console and select **Firmware & Backup → Read current firmware versions** in Web CPS. Alternatively, send `version` on the controller console. Reading versions leaves the bridge closed and writes no Flash. The device CRC used by the updater covers the physical application region.
+
+| HF6853 application | Live controller reply field | Device application CRC |
+| --- | --- | --- |
+| Factory FM100B 1.2.0.32 | `HF=01020032` | `0x0294A822` |
+| Reconstructed 2.0.0.0 | `HF=02000000` | `0x30F52EB6` |
+
+`HF=NA` means no valid reply arrived for this query. Older controllers may expose only cached data. A version string cannot verify the application contents. The updater checks the device CRC independently.
+
+**Validation scope.** One DM-UV4R booted the reconstruction, reported its version and reached digital receive standby. The user reported working DMR voice. That installation wrote just the 159 changed sectors. Two-way calls in direct and repeater modes, long-term stability and the current full-application browser update still need separate hardware tests.
+
+## Flash map
+
+We checked two identical reads from one DM-UV4R against the FM100B V1.2.0.32 update. Its external baseband NOR reports JEDEC ID `0xC84015` and holds 512 sectors of 4 KiB each, totalling 2 MiB. Both endpoints are inclusive physical byte offsets from the start of the NOR. Other hardware revisions and firmware versions require separate verification.
+
+| Physical range | Size | Contents | Baseband update policy |
+| --- | ---: | --- | --- |
+| `0x000000–0x00FFFF` | 64 KiB | Bootloader, boot metadata and reserved space | Preserve |
+| `0x010000–0x010FFF` | 4 KiB | Device records labelled `RF Firmware` in the partition table | Preserve device contents |
+| `0x011000–0x185FFF` | 1,492 KiB | Application, AMBE vocoder, record checksums, padding and RBL metadata | Erase and program all 373 sectors on update |
+| `0x186000–0x1EFFFF` | 424 KiB | All `0xFF` on the sample, purpose unknown | Preserve |
+| `0x1F0000–0x1FEFFF` | 60 KiB | Environment and configuration | Preserve device contents |
+| `0x1FF000–0x1FFFFF` | 4 KiB | Last environment sector, labelled `NET info` | Preserve device contents |
+
+The factory update spans 373 sectors. Package offset `0` maps to NOR offset `0x011000`. Each 32-byte application record has two additional checksum bytes. The RBL metadata occupies `0x185F9A–0x185FFF`. Never use decoded program addresses as physical erase or write offsets.
+
+## Read-only dumper
+
+The [ARM reader](dumper/dump.c) queries the JEDEC ID and reads sequential blocks from the baseband NOR. It sends frames on UART2 at 115200 8N1. The [host receiver](dumper/listen.py) listens passively. Neither component implements voice coding, Flash erase or programming. The reader excludes internal ROM, OTP and main controller storage.
+
+> **Read-only describes the running reader.** Installing it on the test radio changed two application sectors. A capture includes whatever was present during collection, including the installed reader. It cannot certify the pre-install contents. Web CPS installs and removes the temporary reader using the supplied factory BIN and bundled deltas. Never send the raw `reader.bin` to a firmware updater or Web CPS.
+
+Build from the repository root with GNU Make and the Arm GNU bare-metal toolchain. Tests require Python 3.9+ on a POSIX system and QEMU with `qemu-system-arm`. They use synthetic Flash data and a pseudo-terminal. No radio or factory package is needed.
 
 ```sh
-# 重组原厂应用，核对全部字节
-make -C hf685x modules-stock
-
-# 只用 C 替换串口接收和任务队列
-make -C hf685x modules MODULES_C="uart workers"
-
-# 验证 16 种组合和声码器 C 接口
-make -C hf685x modules-check
+make -C hf685x/dumper
+make -C hf685x/dumper test
 ```
 
-[模块构建说明](modules/README.md)列出了地址、接口、依赖和测试范围。构建结果放在 `hf685x/build/modules/`。**这里的 app.bin 仅供分析和仿真，不能直接刷入。** 模块引导程序未随升级包提供，启动校验和故障恢复仍待确认。详见[原厂文件与升级边界](docs/image.md)。
+The output is `hf685x/dumper/build/reader.bin`. The reference build is 836 bytes. The following alternatives require an authorized device **already streaming reader frames** on a dedicated receive port, or a binary UART recording starting at block zero. A stock radio does not emit these frames. Use a new output directory each time.
 
-## 代码导航
+```sh
+cd hf685x/dumper
+python3 -B listen.py --port "$HF_DEDICATED_RX" build/private/live
+python3 -B receive.py /path/to/recording.raw build/private/recorded
+```
 
-| 目录 | 内容 |
-|---|---|
-| [modules/](modules/) | 原厂切片、地址布局、混合链接及组合验证 |
-| [src/](src/) | ARM 入口、硬件适配、DSP 和[声码器接口](src/vocoder.h) |
-| [src/at/](src/at/) | AT 命令、请求、事件和通知 |
-| [src/session/](src/session/) | 信道、呼叫、扫描、提示音及设置 |
-| [src/tasks/](src/tasks/) | 消息路由、CCL、APP、MSGPROC、定时器及外设控制模型 |
-| [src/nv/](src/nv/) 和 [src/kernel/](src/kernel/) | 非易失存储和 RTOS |
-| [tools/](tools/) 和 [lift/](lift/) | 固件容器、分析索引、QEMU 工具及寄存器级 C 转换 |
-| [mk/](mk/) 和 [tests/](tests/) | 分组构建规则及测试程序 |
-| [experiments/](experiments/) | [M17 离线实验](docs/baseband.md)，通过单独的 m17 目标启用 |
+The receiver checks frame CRCs, block order, device identity and two consecutive full passes before saving `nor.bin` and `manifest.json` with a SHA-256 digest. Keep both private. A dump can contain factory software and device-specific settings.
 
-## 深入分析
+## Applying a binary patch
 
-[完整升级包重建](docs/reproduction.md)使用单独的本地汇编导入流程。首次运行 `make -C hf685x import`，再使用下列目标。原厂文件和生成的二进制、汇编及常量表仅保留在本地。
+| Base file | Expected value |
+| --- | --- |
+| Factory update | `FM100B_V1.2.0.32_20260130.bin` |
+| File size | 1,527,808 bytes |
+| SHA-256 | `f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01` |
 
-| Make 目标 | 用途 |
-|---|---|
-| `verify` | 按字节对照重新生成的完整升级包 |
-| `business` | 生成[业务索引](build/business.tsv)、[SP 入口](build/sp-handlers.tsv)和[下游服务](build/service-boundaries.tsv)，见[业务对照说明](docs/business.md) |
-| `standalone` | 生成并测试[独立主机 C 工程](docs/lift.md) |
-| `check` | 运行基线、指令、内核和业务回归，详见[应用拆解](docs/application.md)和[内核记录](docs/kernel.md) |
-| `reproduce` | 在两个临时目录重建并对比原包和生成源码 |
+1. Use a controller build with `hf bridge flash` and `hf bridge rx`. Disconnect any codeplug session and open **Firmware & Backup → HF6853**. For macOS with a PL2303 cable, run `python3 web-cps/local.py` and select the serial port.
+2. Choose **Back up baseband** first, then **Update to 2.0.0.0** when ready. Each operation requires your own extracted factory BIN listed above. Web CPS checks the full size and SHA-256, applies the [compressed sector deltas](../web-cps/hf-delta.js) locally and verifies each result. The target 2.0.0.0 SHA-256 is `1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072`.
+3. Start normally, open Settings → Serial console, release all keys and click **Next** to request the bridge. Within 20 seconds of the prompt, hold four-dot MENU alone for 2 seconds. Once confirmed, click **Next** within 25 seconds. CPS checks the entire application CRC without querying the startup version. An update accepts the known factory and 2.0.0.0 images, both temporary readers and recognized two-sector installation or removal boundaries. After a failed backup, return to Serial console to update directly. This replaces the reader and discards the chance to finish the previous capture. Reinstalling 2.0.0.0 rewrites all 373 application sectors. Unknown CRCs stop the update. CPS checks the CRC again after programming. Keep power and cable connected.
+4. Backup temporarily rewrites `0x185000` and `0x011000`. After two identical full passes, keep the ZIP private. It contains `nor-captured.bin` with the reader installed, `nor-derived.bin` with the two original sectors substituted, and both SHA-256 hashes in `manifest.json`. Never flash either file as an update.
+5. When prompted, hold red BACK for 2 seconds to leave RX. Request the bridge again and confirm on the radio to restore the pre-backup version, even if reading failed or was cancelled. If reading or bridge closure failed after installing the reader, return to Serial console first. Hold red BACK for 2 seconds if still in the bridge. Choose **Resume backup** with the same factory BIN for two fresh passes without reinstalling the reader. To remove the reader immediately, choose **Restore pre-backup version**. Recovery accepts only known reader images and specific completed erase or write states of those two sectors. It cannot roll back a regular upgrade. Restart normally when finished.
+
+Both readers completed two simulated QEMU passes. The reader based on 1.2.0.32 produced two identical 2 MiB captures on one radio, followed by restoration of its factory application. The 2.0.0.0 reader and browser backup workflow still need hardware validation.
+
+**The patch is applied locally. Updates rewrite the entire application.** The V1.2.0.32 to 2.0.0.0 patch encodes changes to 159 sectors. CPS erases and programs all 373 sectors individually, starting with the 371 sectors at `0x012000–0x184FFF`, followed by the reset entry at `0x011000` and the RBL metadata sector at `0x185000`. All 24 sectors containing the vocoder are rewritten. The 87,660 vocoder bytes are identical to the factory data. Power loss can prevent startup. The two-sector backup restore cannot repair an interrupted full update. Recovery from such an interruption remains unverified.
+
+## Distribution and licensing
+
+**Copyright.** A complete update would redistribute factory code and third-party components. We have not confirmed redistribution rights for them. Applying a patch locally lets users reuse their own authorized copy. The repository license gives no rights to third-party components. Patch contents still require review. See the [WIPO copyright FAQ](https://www.wipo.int/en/web/copyright/faq-copyright).
+
+**Backups.** Use the reader only where authorized. Permission to make a personal backup does not imply permission to share it or circumvent access controls. For example, see [China's Software Protection Regulations, Article 16](https://www.cac.gov.cn/2013-02/08/c_126468744.htm) and [Copyright Law, Articles 49–50](https://wb.flk.npc.gov.cn/flfg/PDF/3d00c03d87cf4863878081a3e1b54638.pdf#page=8).
+
+**Patents.** Voice coding technologies such as AMBE may involve patents. Applicable rights depend on jurisdiction, patent status, claims and licenses. Preserving the original vocoder and distributing only differences does not grant a patent license. No jurisdiction-specific patent clearance has been performed. See the [WIPO patent FAQ](https://www.wipo.int/en/web/patents/faq_patents).

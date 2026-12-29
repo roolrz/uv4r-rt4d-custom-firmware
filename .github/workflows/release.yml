@@ -141,6 +141,8 @@ jobs:
           arm-none-eabi-gcc --version | head -n 1
 
       - name: Build & test firmware (host + QEMU)
+        env:
+          FW_VERSION: ${{ steps.meta.outputs.tag }}
         run: |
           make -C firmware all test
           if command -v qemu-system-arm >/dev/null 2>&1; then
@@ -164,9 +166,6 @@ jobs:
             python3 -B dumper-restorer/tests/test_backup.py dumper-restorer/build/mock-dumper
             echo "Skipping dumper QEMU fault test: qemu-system-arm is not installed in this unprivileged container"
           fi
-
-      - name: Run HF685x offline unit tests
-        run: make -C hf685x test
 
       - name: Run Web CPS local & headless browser tests
         run: |
@@ -198,19 +197,17 @@ jobs:
           > **Draft Release / 草稿发布** — Built from commit \`${COMMIT}\`. Review artifacts and checksums before publishing.
 
           ### Included in \`dmuv4r-${TAG}.zip\` / 发布包内容
-          - **Web CPS (\`web-cps/\`)**: Bilingual (中文 / English) static HTML/JS codeplug editor + guided Dumper backup + PTT firmware flasher/restorer + standalone Python local serial bridge (\`local.py\`).
-          - **Matched Pre-built Custom Binaries / 版本匹配的自定义固件产物**:
-            - \`firmware/dmuv4r-firmware.bin\` & \`.hex\` (pre-embedded in Web CPS)
-            - \`dumper/dmuv4r-dumper.bin\` & \`.hex\` (pre-embedded in Web CPS)
-          - **Docs & License**: \`README.md\`, \`README_ZH.md\`, \`docs/flash-layout.md\`, \`LICENSE\` (\`MITNC-1.0\` / \`LicenseRef-MITNC-1.0\`).
+          - **Web CPS** — bilingual codeplug editor, version query, controller and baseband maintenance, optional local serial bridge.
+          - **AT32F423 主控 / Controller** — \`firmware/dmuv4r-firmware.bin\` and HEX. PTT updates only the controller. 按 PTT 开机刷主控，基带版本保持不变。
+          - **主控转储器 / Controller Dumper** — \`dumper/dmuv4r-dumper.bin\` and HEX. Installing via PTT replaces the controller application. 主控备份不含安装前被覆盖的应用或 HF6853 基带。
+          - **HF6853 重构基带 / Reconstructed baseband 2.0.0.0** — separate closed-source application distributed through \`web-cps/hf-delta.js\`. 自备原厂 \`FM100B_V1.2.0.32_20260130.bin\`，由 CPS 在本机合成。原厂 AMBE 声码器保持原样。
+          - **Guides / 操作说明** — \`README.md\`, \`README_ZH.md\`, \`hf685x/README.md\`, \`hf685x/README_ZH.md\`, \`docs/flash-layout.md\`.
 
-          ### Versioning & Web CPS Compatibility (\`a.b.c\`) / 版本号与 Web CPS 兼容规则
-          - **\`a\` or \`b\` changed** (e.g. \`v0.1.x\` → \`v0.2.0\`): Protocol or feature-level change — **you MUST upgrade and use the new Web CPS bundled in this release**.
-          - **Only \`c\` changed** (e.g. \`v0.2.0\` → \`v0.2.1\`, \`a.b\` unchanged): Bugfix release — **no Web CPS upgrade required**; existing Web CPS from the same \`a.b\` series remains compatible.
-
-          ### Important Notices / 重要提示
-          - **Back up first / 先备份再刷机**: Open \`web-cps/index.html\` (or run \`python3 web-cps/local.py\`), switch to **Firmware & Backup / 固件与备份**, flash the bundled Dumper, and save your full \`.zip\` backup (especially \`spi-nor.bin\` RF calibration & fonts and \`mcu-flash.bin\` Bootloader) before flashing firmware.
-          - **No proprietary vendor files / 不含原厂固件**: Restore stock firmware using your own stock V3.16 application \`.hex\` via PTT mode.
+          ### Before updating / 升级前
+          - **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。** Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.
+          - Use the bundled Web CPS and controller together. Read both installed versions under Firmware & Backup with the radio on Serial console. 主控发行标签与基带版本相互独立。
+          - Keep a complete controller application for recovery. Back up each chip separately. 主控和基带分别备份，基带备份会临时替换两个扇区，完成后需恢复。
+          - The HF6853 update rewrites all 373 application sectors, including the unchanged vocoder. 基带全刷中断后的恢复尚未验证。
           - **License / Disclaimer**: MITNC-1.0 (\`LicenseRef-MITNC-1.0\`, MIT + No Claude source-available license; see \`LICENSE\`), work-in-progress, provided AS IS without warranty.
 
           ### SHA-256 Checksums

@@ -12,6 +12,8 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import hf_local
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / 'firmware' / 'tools'))
 from cps_check import HELLO, VERSION, EXIT, checked, exchange, open_serial
@@ -22,8 +24,14 @@ from flash import (ACK, BLOCK_COUNT, BLOCK_SIZE, ERASE_APP, InitialHandshakeFail
 DUMPER_HEADER = struct.Struct('<4sIHBB')
 DUMPER_WORD = struct.Struct('<I')
 
+# A source checkout can have symlinks disabled. Releases are self-contained.
+HF_PATCH = ROOT.parent / 'hf685x/patches/hf-delta.js'
+if not HF_PATCH.is_file():
+    HF_PATCH = ROOT / 'hf-delta.js'
+
 ASSETS = {'index.html': 'text/html', 'style.css': 'text/css', 'i18n.js': 'text/javascript',
           'directory.js': 'text/javascript', 'editing.js': 'text/javascript', 'bulk.js': 'text/javascript', 'workspace.js': 'text/javascript', 'app.js': 'text/javascript', 'serial.js': 'text/javascript',
+          'hf.js': 'text/javascript', 'hf-delta.js': 'text/javascript', 'hf-wizard.js': 'text/javascript',
           'maintenance.js': 'text/javascript', 'local.js': 'text/javascript',
           'codeplug.js': 'text/javascript', 'release-bundle.js': 'text/javascript'}
 
@@ -45,7 +53,8 @@ class Cable:
         self.stream = None
         self.link = None
         self.owner = None
-        self.mode = None  # 'cps' | 'dumper' | 'ptt'
+        self.mode = None  # 'cps' | 'dumper' | 'ptt' | 'hf'
+        self.hf = None
         self.last = 0
         self.ptt_erased = False
         self.ptt_next = 0
@@ -56,7 +65,7 @@ class Cable:
                 self.link.send(EXIT, time.monotonic()+1)
                 time.sleep(.05)
         finally:
-            self.link = self.owner = self.mode = None
+            self.link = self.owner = self.mode = self.hf = None
             self.ptt_erased = False
             self.ptt_next = 0
             if self.stream:
@@ -216,6 +225,51 @@ class Cable:
             self.close()
             raise
 
+    def _open_hf(self, owner):
+        stream = open_serial(self.port)
+        link = stream.__enter__()
+        self.stream, self.link, self.owner, self.mode = stream, link, owner, 'hf'
+        self.hf = hf_local.Session(link)
+
+    def handle_hf(self, owner, action, payload, port=None):
+        query = action == 'hf-versions'
+        if query and (self.mode or payload):
+            raise ValueError('请先断开当前连接 / disconnect first')
+        if self.readonly and not query:
+            raise ValueError('只读模式禁止基带擦写 / HF operations require write access')
+        if self.mode and (self.mode != 'hf' or owner != self.owner or (port or self.fixed) != self.port):
+            raise ValueError('串口会话冲突 / serial session conflict')
+        self.last = time.monotonic()
+        try:
+            if action == 'hf-close' and not payload:
+                self.close()
+                return b''
+            if query or (action == 'hf-open' and not payload and not self.link):
+                self.port = self._require_port(port)
+                self._open_hf(owner)
+                if not query:
+                    return b''
+            if self.hf is None:
+                raise ValueError('基带串口未连接 / HF serial session closed')
+            try:
+                return self.hf.handle(action, payload)
+            except hf_local.StuckInput:
+                # Only a pre-sync idle fault can re-enumerate a PL2303.
+                # Never replay a request once any command has been sent.
+                if self.hf.phase != 'console' or not mac_serial_paths(self.port):
+                    raise
+                self.close()
+                reconnect_pl2303(self.port, print)
+                time.sleep(.5)
+                self._open_hf(owner)
+                return self.hf.handle(action, payload)
+        except Exception:
+            self.close()
+            raise
+        finally:
+            if query and self.hf:
+                self.close()
+
     def handle_ptt(self, owner, action, payload, port=None):
         if self.readonly:
             raise ValueError('当前为 --read-only 只读模式，禁止刷写固件')
@@ -315,11 +369,12 @@ class Handler(BaseHTTPRequestHandler):
         asset = self.path[len(self.server.prefix):] or 'index.html'
         if self.valid() and asset == 'ports':
             cable = self.server.cable
-            body = json.dumps(dict(ports=cable.ports(), fixed=cable.fixed)).encode()
+            body = json.dumps(dict(ports=cable.ports(), fixed=cable.fixed, readonly=cable.readonly)).encode()
             return self.respond(200, body, 'application/json')
-        if not self.valid() or asset not in ASSETS or not (ROOT / asset).is_file():
+        source = HF_PATCH if asset == 'hf-delta.js' else ROOT / asset
+        if not self.valid() or asset not in ASSETS or not source.is_file():
             return self.send_error(404)
-        body = (ROOT / asset).read_bytes()
+        body = source.read_bytes()
         if asset == 'index.html':
             body = body.replace(b"connect-src 'none'", b"connect-src 'self'")
             inject = b'<script src="local.js"></script>'
@@ -332,16 +387,16 @@ class Handler(BaseHTTPRequestHandler):
         owner = self.headers.get('X-CPS-Session', '')
         action = self.path[len(self.server.prefix):] if self.valid() else ''
         allowed = ('frame', 'dumper-open', 'dumper-req', 'dumper-close',
-                   'ptt-open', 'ptt-erase', 'ptt-block', 'ptt-close')
+                   'ptt-open', 'ptt-erase', 'ptt-block', 'ptt-close') + hf_local.ACTIONS
         if (not self.valid() or action not in allowed or
                 self.headers.get('Origin') != 'http://'+self.server.host or len(owner) != 36):
             return self.send_error(403)
         size = self.headers.get('Content-Length', '')
-        max_size = 1028
+        max_size = hf_local.SIZE if action in ('hf-target','hf-update-full') else 1028
         min_size = 4 if action == 'frame' else 0
         if not size.isdigit() or not min_size <= int(size) <= max_size:
             return self.send_error(400)
-        self.connection.settimeout(50 if action in ('ptt-open', 'ptt-erase') else 30 if action == 'dumper-req' else 10)
+        self.connection.settimeout(50 if action in ('ptt-open', 'ptt-erase', 'hf-request', 'hf-resume', 'hf-versions') else 30 if action in ('dumper-req', 'hf-grant', 'hf-identify', 'hf-finish') else 10)
         data = self.rfile.read(int(size))
         if len(data) != int(size):
             return self.send_error(400)
@@ -350,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
                 port = unquote(self.headers.get('X-CPS-Port', ''))
                 if action == 'frame':
                     result = self.server.cable.handle(owner, data, port)
+                elif action in hf_local.ACTIONS:
+                    result = self.server.cable.handle_hf(owner, action, data, port)
                 elif action.startswith('dumper-'):
                     result = self.server.cable.handle_dumper(owner, action, data, port)
                 else:

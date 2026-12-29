@@ -1,6 +1,10 @@
-# DM‑UV4R Flash 备份与恢复
+# DM-UV4R AT32 主控与 SPI NOR 备份及恢复
 
-`src/` 放转储固件，`tools/` 放主机备份、镜像解析和合并代码，`tests/` 放协议和 QEMU 测试。根目录的 `backup.py` 指向主机工具入口。
+**本工具只备份主控侧。** HF6853 有独立的基带 NOR，原厂 1.2.0.32 和重构版 2.0.0.0 的备份请使用 [Web CPS 基带向导](../hf685x/README_ZH.md#如何使用差分补丁)。两个 ZIP 的用途见[存储布局](../docs/flash-layout.md#中文)。
+
+**The controller Dumper excludes the HF6853 NOR.** Use the [separate baseband wizard](../hf685x/README.md#applying-a-binary-patch) for factory 1.2.0.32 or reconstructed 2.0.0.0. Installing the controller Dumper via PTT replaces the entire controller application before capture.
+
+以下编译和合并命令在源码工程中执行。`src/` 放转储固件，`tools/` 放主机备份、镜像解析和合并代码，`tests/` 放协议和 QEMU 测试。根目录的 `backup.py` 指向主机工具入口。
 
 独立应用从 `0x08002800` 启动，向量表使用与 V3.16 原厂应用相同的长度和初始栈地址。链接器限制占用一个 2 KiB 扇区，完整扇区在 V3.16 原厂 HEX 覆盖范围内。USART6 使用原写频口，115200、8N1。完成上电初始化后 PA14 绿色 LED 短闪，读到数据时约每半秒闪一次，停止收到读请求约一秒后熄灭并恢复 SWCLK。 [板级引脚](https://github.com/OpenRTX/OpenRTX/blob/34052ea7119339641ce64429cc3cf2626302a12a/platform/targets/RT-4D/pinmap.h) · [AT32F423 Flash 扇区表](https://www.arterychip.com/download/RM/RM_AT32F423_EN_V2.03.pdf#page=77)
 
@@ -12,7 +16,9 @@
 | `at32-user-data.bin` | `0x1FFFF800–0x1FFFF9FF` 的 512 字节用户系统数据。 |
 | `backup.json` | 设备 UID、JEDEC ID、各区长度、完成文件的 SHA‑256 和读取错误。 |
 
-只发送读取请求。Cortex‑M4 执行某条读取指令时若产生访问故障，该块返回错误，工具继续尝试其它区域。转储范围限于主控可读的地址与板上 SPI NOR。HF6853 模块内部 Flash 需要独立、已确认的读回协议，目前没有接入。 [AT32F423 内存布局](https://www.arterychip.com/download/RM/RM_AT32F423_EN_V2.03.pdf#page=77) · [Winbond 四字节读命令](https://docs.rs-online.com/b158/0900766b81703fb8.pdf#page=39)
+只发送读取请求。Cortex‑M4 执行某条读取指令时若产生访问故障，该块返回错误，工具继续尝试其它区域。转储范围限于主控可读的地址与板上 SPI NOR。 [AT32F423 内存布局](https://www.arterychip.com/download/RM/RM_AT32F423_EN_V2.03.pdf#page=77) · [Winbond 四字节读命令](https://docs.rs-online.com/b158/0900766b81703fb8.pdf#page=39)
+
+> **安装和读取的范围不同。** 读取程序运行时只读。Web CPS 通过 PTT 安装时会擦写全部 246 KiB 主控应用区，即使 Dumper 本身只占一个扇区。安装前请另存完整主控应用，安装后的 `mcu-flash.bin` 无法恢复被覆盖的原内容。
 
 ## 编译和读取
 
@@ -40,18 +46,20 @@ python3 -B dumper-restorer/tools/backup.py stock-spi --port /dev/cu.PL2303-USBto
   --mib 16 --output dumper-restorer/radio-backup/spi-nor.bin
 ```
 
+`stock-spi` 将 SHA-256 输出到终端，请随备份保存。该命令不会生成 `spi-nor.json`。若使用主控开发工具 `flash.py flash`，另见[本地刷机清单格式](../firmware/README_ZH.md#ptt-打包和烧录)。
+
 ## 用原厂 HEX 补回应用区
 
-将自行取得的原厂 V3.16 映像放在 `factory/firmware.hex`，本机转储存入 `radio-backup/`。这两个目录由 Git 忽略。生成的 `restore-app.hex` 是应用区恢复文件，`mcu-rebuilt.hex` 是含 Bootloader 的归档镜像。
+将自行取得的原厂 V3.16 映像放在 `factory/firmware.hex`，本机转储存入 `radio-backup/`。这两个目录由 Git 忽略。`restore-app.hex` 的覆盖范围取决于合并模式。`mcu-rebuilt.hex` 含 Bootloader，只用于归档。
 
-只有安装时确实限制在上述一个扇区，才使用 `--method sector`。工具比对转储起始处的 dumper 字节和原厂 HEX 在其它应用地址的内容，匹配后仅补回该扇区。结果中的 `restore-app.hex` 只包含要还原的扇区，可与供归档的全片 `mcu-rebuilt.bin` 和 `mcu-rebuilt.hex` 分开使用。原始转储文件留在输入目录。被覆盖扇区的原内容来自原厂 HEX，其它位置来自实机读取。
+只有安装时确实限制在上述一个扇区，才使用 `--method sector`。工具比对转储起始处的 dumper 字节和原厂 HEX 在其它应用地址的内容，匹配后仅补回该扇区。结果中的 `restore-app.hex` 只包含要还原的一个扇区，仅用于限定该扇区的调试器恢复，禁止交给 PTT 或 Web CPS 刷写。它可与供归档的全片 `mcu-rebuilt.bin` 和 `mcu-rebuilt.hex` 分开使用。原始转储文件留在输入目录。被覆盖扇区的原内容来自原厂 HEX，其它位置来自实机读取。
 
 ```sh
 python3 -B dumper-restorer/tools/backup.py merge --raw dumper-restorer/radio-backup/mcu-flash.bin \
   --method sector --output dumper-restorer/radio-backup/rebuilt-sector
 ```
 
-如果通过会覆盖整个应用区的原厂升级流程安装，使用 `--method stock-updater`。此模式将原厂 HEX 覆盖的部分与实机前 10 KiB 合并，结果标明 `0x08028758–0x0803FFFF` 的原有数据未知，不生成全片 BIN。需要完整备份时，安装前须保证这段尾部没有被擦写。
+通过 Web CPS 或原厂 PTT 流程安装时，使用 `--method stock-updater`。`restore-app.hex` 的内容来自自备原厂应用 HEX。此模式将原厂 HEX 覆盖的部分与实机前 10 KiB 合并，结果标明 `0x08028758–0x0803FFFF` 的原有数据未知，不生成全片 BIN。需要完整备份时，安装前须保证这段尾部没有被擦写。
 
 ## 验证
 

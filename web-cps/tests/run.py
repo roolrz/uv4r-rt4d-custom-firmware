@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import threading
 from unittest.mock import patch
 from test_local import MockLink, local
+from test_hf import FakeHF
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ chrome = os.getenv("CHROME") or shutil.which("chromium") or shutil.which("google
 def run(url, work):
     cmd = [chrome, "--headless", "--disable-gpu", "--disable-background-networking",
            "--no-first-run", "--user-data-dir=" + str(work / "profile"),
-           "--virtual-time-budget=30000", "--dump-dom"]
+           "--virtual-time-budget=180000" if os.getenv("HF_STOCK") else "--virtual-time-budget=30000", "--dump-dom"]
     if os.getenv("CI"):
         cmd.append("--no-sandbox")
     cmd.append(url)
@@ -39,9 +40,16 @@ def run(url, work):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    for name in ("i18n.js", "codeplug.js", "directory.js", "serial.js", "maintenance.js", "editing.js", "bulk.js", "workspace.js", "app.js", "style.css", "tests/browser.js"):
-        shutil.copy(root / name, work)
-    html = (root / "index.html").read_text().replace("</html>", '<script src="browser.js"></script></html>')
+    for name in ("i18n.js", "codeplug.js", "directory.js", "serial.js", "maintenance.js", "hf-delta.js", "hf.js", "hf-wizard.js", "editing.js", "bulk.js", "workspace.js", "app.js", "style.css", "tests/hf_browser.js", "tests/browser.js"):
+        shutil.copy(local.HF_PATCH if name == 'hf-delta.js' else root / name, work)
+    # Optional offline acceptance fixtures. Never serve these over HTTP.
+    data = {}
+    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2"):
+        if os.getenv(key):
+            data[key] = base64.b64encode(Path(os.environ[key]).read_bytes()).decode()
+    (work / "fixtures.js").write_text('const hfFixtures = ' + repr(data) + ';')
+    tests = ''.join(f'<script src="{f}.js"></script>' for f in ("fixtures", "hf_browser", "browser"))
+    html = (root / "index.html").read_text().replace("</html>", tests+'</html>')
     page = work / "index.html"
     page.write_text(html)
     run(page.as_uri(), work)
@@ -57,15 +65,17 @@ with tempfile.TemporaryDirectory() as tmp:
         respond(handler, code, body, mime)
 
     link = MockLink()
+    hf_device = FakeHF()
     link.version = 3
     with local.create(None, True) as server, patch.object(local.Handler, 'respond', inject), \
             patch.object(local, 'serial_ports', return_value=ports), \
-            patch.object(local, 'open_serial', return_value=nullcontext(link)) as opened:
+            patch.object(local, 'open_serial', side_effect=[nullcontext(link), nullcontext(hf_device)]) as opened:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             run('http://' + server.host + server.prefix, work)
-            opened.assert_called_once_with(ports[1])
+            assert opened.call_count == 2 and all(c.args == (ports[1],) for c in opened.call_args_list)
+            assert hf_device.commands == [b'\x15\r', b'version\r']
             assert link.closed == 1 and not link.writes
         finally:
             server.shutdown()

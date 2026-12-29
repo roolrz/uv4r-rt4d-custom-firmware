@@ -75,7 +75,9 @@ def main() -> None:
     parser.add_argument("--skip-build", action="store_true", help="package existing firmware/dumper build artifacts")
     args = parser.parse_args()
 
+    version = args.version or detect_version()
     if not args.skip_build:
+        os.environ["FW_VERSION"] = version
         run(["make", "-C", "firmware", "all"])
         run(["make", "-C", "dumper-restorer", "all"])
 
@@ -85,11 +87,12 @@ def main() -> None:
     dump_hex_src = ROOT / "dumper-restorer/build/dmuv4r-dumper.hex"
 
     fw_bytes = fw_bin_src.read_bytes()
+    if b'OK FW=' + version.encode() + b' HF=' not in fw_bytes:
+        raise ValueError('Controller version differs from release tag. Rebuild with FW_VERSION=' + version)
     dump_bytes = dump_bin_src.read_bytes()
     fw_msp, fw_reset = validate_app_bin(fw_bytes, "dmuv4r-firmware.bin", APP_SIZE)
     dump_msp, dump_reset = validate_app_bin(dump_bytes, "dmuv4r-dumper.bin", 2048)
 
-    version = args.version or detect_version()
     built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     stage_name = f"dmuv4r-{version}"
     stage = args.output / stage_name
@@ -110,10 +113,15 @@ def main() -> None:
     cps_dst.mkdir()
     cps_files = (
         "index.html", "style.css", "i18n.js", "codeplug.js", "directory.js", "serial.js",
-        "maintenance.js", "editing.js", "bulk.js", "workspace.js", "app.js", "local.js", "local.py", "reconnect.command", "README.md"
+        "maintenance.js", "hf.js", "hf-wizard.js", "hf_local.py",
+        "editing.js", "bulk.js", "workspace.js", "app.js", "local.js", "local.py",
+        "reconnect.command", "README.md",
     )
     for name in cps_files:
         shutil.copy2(ROOT / "web-cps" / name, cps_dst / name)
+
+    # Ship a regular file even on systems where Git checks out symlinks as text.
+    shutil.copy2(ROOT / "hf685x/patches/hf-delta.js", cps_dst / "hf-delta.js")
 
     # Embed version-matched firmware and dumper in release-bundle.js so Web CPS works offline even on file://
     bundle = {
@@ -164,6 +172,12 @@ def main() -> None:
     # 3. Copy documentation, UI preview images & MITNC-1.0 license
     for rel in (
         "LICENSE", "README.md", "README_ZH.md", "docs/flash-layout.md",
+        "firmware/README.md", "firmware/README_ZH.md", "dumper-restorer/README.md",
+        "hf685x/README.md", "hf685x/README_ZH.md",
+        # Keep the HF reader source-only. Never copy the build or capture tree.
+        "hf685x/dumper/Makefile", "hf685x/dumper/dump.c", "hf685x/dumper/start.S",
+        "hf685x/dumper/reader.ld", "hf685x/dumper/listen.py", "hf685x/dumper/receive.py",
+        "hf685x/dumper/check.py", "hf685x/dumper/fixture.c", "hf685x/dumper/test_listen.py",
         "docs/images/ui-preview-en.png", "docs/images/ui-preview-zh.png",
     ):
         dst = stage / rel
@@ -176,7 +190,9 @@ def main() -> None:
         "license": "LicenseRef-MITNC-1.0",
         "version": version,
         "builtAt": built_at,
-        "note": "Web CPS and pre-built custom binaries in this release are version-matched. No vendor firmware is included.",
+        "note": ("This release pairs Web CPS with the AT32 controller and Dumper. "
+                 "Reconstructed HF6853 2.0.0.0 is a separate update distributed as a delta "
+                 "against the user-supplied FM100B 1.2.0.32 BIN. No complete baseband image is included."),
         "artifacts": {
             "firmware/dmuv4r-firmware.bin": {"bytes": len(fw_bytes), "sha256": sha256_bytes(fw_bytes)},
             "firmware/dmuv4r-firmware.hex": {"bytes": (stage / "firmware/dmuv4r-firmware.hex").stat().st_size,
@@ -186,6 +202,9 @@ def main() -> None:
                                          "sha256": sha256_bytes((stage / "dumper/dmuv4r-dumper.hex").read_bytes())},
         },
     }
+    for name in ("hf-delta.js", "hf.js", "hf-wizard.js", "hf_local.py"):
+        data = (cps_dst / name).read_bytes()
+        manifest["artifacts"]["web-cps/" + name] = {"bytes": len(data), "sha256": sha256_bytes(data)}
     (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     sums = [f"{info['sha256']}  {path}" for path, info in manifest["artifacts"].items()]
     (stage / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")

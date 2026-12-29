@@ -23,7 +23,8 @@ static uint8_t mode_flash[4]={255,255,255,255};
 
 unsigned int system_core_clock = 16000000u;
 static StaticTask_t check_task;
-static StackType_t check_stack[544];
+/* The long UI scenario also calls nested checks and saves a FreeRTOS context. */
+static StackType_t check_stack[768];
 static uint32_t keys;
 static char lines[64][32];
 static uint32_t text_pixels[64][4];
@@ -53,6 +54,11 @@ static uint8_t hf_reply[HF6853_FRAME_OVERHEAD + 162];
 static size_t reply_at, reply_size;
 static bool reply_to_hf;
 static bool powered;
+static volatile BoardBridgeMode bridge;
+static volatile unsigned loader_requests;
+static volatile uint32_t bridge_host_count;
+static volatile BoardBridgePhase bridge_phase;
+static bool loader_online;
 static bool reject_profile;
 static bool drop_next_profile_ack;
 static volatile uint32_t hf_losses;
@@ -64,6 +70,8 @@ static unsigned leave_commands;
 static uint32_t hf_frequency_hz;
 static uint8_t hf_power;
 static unsigned hf_bias_writes;
+static bool drop_version_reply;
+static unsigned version_requests;
 static unsigned flash_writes;
 static unsigned battery_samples;
 static bool stall_next_frame;
@@ -145,7 +153,8 @@ static void command(const char *text, const char *expected)
 
 static void queue_hf_reply(uint8_t command, uint8_t status, const uint8_t *payload, size_t size)
 {
-    uint8_t direction = command == HF6853_RUNTIME_PA_BIAS ? 0 : 1;
+    uint8_t direction = (command == HF6853_RUNTIME_PA_BIAS || command == HF_CMD_VERSION)
+                        ? HF_DIRECTION_MODULE : 1;
     reply_size = hf6853_make_frame(hf_reply, sizeof hf_reply, command, direction, status, payload, size);
     CHECK(reply_size == HF6853_FRAME_OVERHEAD + size);
     reply_at = 0;
@@ -888,6 +897,17 @@ static void check_ui(void *argument)
     CHECK(stock_channel_decode(&saved, written_channel) && saved.rx_10hz == 14652000u &&
           saved.tx_10hz == 14652000u);
     command("codeplug record 1024\r", "OK DATA=40");
+    unsigned queries = version_requests;
+    command("version\r", "OK FW=");
+    CHECK(strstr(serial_output, " HF=02000000\r\n> ") && bridge == BRIDGE_OFF);
+    CHECK(version_requests == queries + 1);
+    drop_version_reply = true;
+    serial_input = "version\r";
+    serial_output[0] = '\0';
+    vTaskDelay(pdMS_TO_TICKS(750));
+    CHECK(strstr(serial_output, "OK FW=") && strstr(serial_output, " HF=NA\r\n> "));
+    CHECK(version_requests == queries + 2 && bridge == BRIDGE_OFF);
+    drop_version_reply = false;
     command("hf version\r", "ERR HF offline");
     command("hf on\r", "ERR select a DMR");
     command("channel select 4\r", "OK channel selected");
@@ -896,6 +916,8 @@ static void check_ui(void *argument)
     vTaskDelay(160);
     CHECK(cps_active && radio_read_status().dmr.phase == DMR_LISTENING && hf_frequency_hz == 438500000u);
     command("status\r", "RF=LIVE-RX");
+    command("hf bridge probe\r", "ERR run hf off first");
+    command("hf bridge lab\r", "ERR run hf off first");
     command("hf trace\r", "TX 683E");
     CHECK(strstr(serial_output, "RX 6882") && strstr(serial_output, "OK LOST=0"));
     command("hf clear\r", "OK trace cleared");
@@ -936,6 +958,130 @@ static void check_ui(void *argument)
     command("hf off\r", "OK HF live off");
     vTaskDelay(80);
     CHECK(!dmr_audio && radio_read_status().dmr.phase == DMR_IDLE);
+    command("hf bridge bogus\r", "ERR usage");
+#ifdef HF_BRIDGE_LAB
+    command("hf bridge info\r", "OK HF LAB 1");
+    serial_input = "hf bridge lab\r";
+    serial_output[0] = 0;
+    vTaskDelay(440);
+    CHECK(bridge == BRIDGE_DUPLEX && !powered && cps_active && !dmr_audio);
+    CHECK(strstr(serial_output, "OK HF BRIDGE LAB 115200\r\n"));
+    CHECK(!strstr(serial_output, "WAIT") && !strstr(serial_output, "> "));
+    serial_input = "hf bridge stop\r";
+    vTaskDelay(100);
+    CHECK(bridge == BRIDGE_DUPLEX && serial_input && *serial_input);
+    bridge_phase = BRIDGE_CONNECT;
+    ++bridge_host_count;
+    vTaskDelay(3200);
+    CHECK(bridge == BRIDGE_OFF && strstr(serial_output, "OK HF BRIDGE CLOSED\r\n> "));
+    serial_input = "hf bridge rx\r";
+    serial_output[0] = 0;
+    vTaskDelay(440);
+    CHECK(bridge == BRIDGE_RX && powered);
+    serial_input = "exit\rhf bridge lab\r";
+    vTaskDelay(100);
+    CHECK(bridge == BRIDGE_RX && serial_input && !*serial_input);
+    serial_input = "hf bridge stop\r";
+    vTaskDelay(160);
+    CHECK(bridge == BRIDGE_OFF && !powered && cps_active);
+    CHECK(strstr(serial_output, "OK HF BRIDGE CLOSED\r\n> "));
+#else
+    command("hf bridge lab\r", "ERR usage");
+    command("hf bridge info\r", "ERR usage");
+#endif
+    loader_online = true;
+    serial_input = "hf bridge probe\r\n";
+    serial_output[0] = 0;
+    vTaskDelay(440);
+    CHECK(strstr(serial_output, "OK HF BOOT ACK 040E0501E0FC0100\r\n> "));
+    CHECK(loader_requests == 1 && bridge == BRIDGE_OFF);
+    loader_online = false;
+    serial_input = "hf bridge probe\r";
+    serial_output[0] = 0;
+    vTaskDelay(1250);
+    CHECK(strstr(serial_output, "ERR HF BOOT no ACK") && loader_requests > 2);
+    serial_input = "hf bridge flash\r";
+    serial_output[0] = 0;
+    vTaskDelay(180);
+    CHECK(strstr(serial_output, "WAIT HF MENU") && bridge == BRIDGE_OFF);
+    tap(KEY_MENU);
+    keys = KEY_MENU | KEY_1;
+    vTaskDelay(80);
+    keys = KEY_MENU;
+    vTaskDelay(2250);
+    keys = 0;
+    vTaskDelay(80);
+    CHECK(bridge == BRIDGE_OFF && !strstr(serial_output, "OK HF BRIDGE"));
+    tap(KEY_BACK);
+    CHECK(cps_active && strstr(serial_output, "ERR HF confirmation cancelled"));
+    serial_input = "hf bridge flash\r";
+    serial_output[0] = 0;
+    vTaskDelay(20200);
+    CHECK(bridge == BRIDGE_OFF && strstr(serial_output, "ERR HF confirmation") && cps_active);
+
+    for (unsigned i = 0; i < 2; i++) {
+        serial_input = i ? "hf bridge flash\r\n" : "hf bridge rx\r";
+        serial_output[0] = 0;
+        vTaskDelay(420);
+        if (i) {
+            CHECK(bridge == BRIDGE_OFF && strstr(serial_output, "WAIT HF MENU"));
+            keys = KEY_MENU;
+            vTaskDelay(1800);
+            CHECK(bridge == BRIDGE_OFF);
+            vTaskDelay(600);
+            keys = 0;
+            vTaskDelay(80);
+            bridge_phase = BRIDGE_TRANSFER;
+            ++bridge_host_count;
+        }
+        CHECK(bridge == (i ? BRIDGE_DUPLEX : BRIDGE_RX));
+        CHECK(powered == (i == 0) && cps_active && !dmr_audio);
+        CHECK(strstr(serial_output, i ? "OK HF BRIDGE FLASH" : "OK HF BRIDGE RX"));
+        CHECK(!strstr(serial_output, "> "));
+        serial_input = "exit\r\003\025status\r";
+        tap(KEY_BACK);
+        CHECK(bridge != BRIDGE_OFF && !strstr(serial_output, "bye"));
+        keys = KEY_BACK;
+        if (i) {
+            vTaskDelay(1800);
+            ++bridge_host_count;
+            vTaskDelay(1500);
+            CHECK(bridge == BRIDGE_DUPLEX && !strstr(serial_output, "CLOSED"));
+            vTaskDelay(1700);
+        } else {
+            vTaskDelay(2200);
+        }
+        keys = 0;
+        vTaskDelay(80);
+        CHECK(bridge == BRIDGE_OFF && cps_active && !serial_input);
+        CHECK(strstr(serial_output, "OK HF BRIDGE CLOSED\r\n> "));
+    }
+    /* Local entry requires a fresh long press, with no PC command.
+     * Cover unattended exit before connect, after check, and after CRC. */
+    tap(KEY_MENU);
+    CHECK(bridge == BRIDGE_OFF && cps_active);
+    for (unsigned i = 0; i < 3; ++i) {
+        serial_output[0] = 0;
+        keys = KEY_MENU;
+        vTaskDelay(2450);
+        keys = 0;
+        CHECK(bridge == BRIDGE_DUPLEX && !powered && strstr(serial_output, "OK HF BRIDGE FLASH"));
+        if (i == 0) {
+            vTaskDelay(30200);
+        } else {
+            bridge_phase = i == 1 ? BRIDGE_CONNECT : BRIDGE_TRANSFER;
+            ++bridge_host_count;
+            if (i == 2) {
+                vTaskDelay(4200);
+                CHECK(bridge == BRIDGE_DUPLEX);
+                bridge_phase = BRIDGE_CRC_REPLY;
+            }
+            vTaskDelay(3200);
+        }
+        CHECK(bridge == BRIDGE_OFF && cps_active && strstr(serial_output, "OK HF BRIDGE CLOSED"));
+    }
+    vTaskDelay(1200);
+    command("status\r", "RF=SERVICE-OFF");
     command("channel select 1024\r", "OK channel selected");
     command("exit\r", "OK bye");
     CHECK(!cps_active && strcmp(lines[0], "设置2/3") == 0);
@@ -1307,6 +1453,18 @@ bool board_hf_read(uint8_t *byte)
 
 bool board_hf_write(const uint8_t *bytes, size_t size)
 {
+    if (size == 5) {
+        CHECK(powered && cps_active && bridge == BRIDGE_OFF);
+        CHECK(!memcmp(bytes, (uint8_t[]){1, 0xe0, 0xfc, 1, 0}, 5));
+        ++loader_requests;
+        static const uint8_t ack[] = {0xff, 4, 14, 5, 1, 0xe0, 0xfc, 1, 0};
+        memcpy(hf_reply, ack, sizeof ack);
+        reply_at = 0;
+        reply_size = sizeof ack;
+        if (!loader_online) hf_reply[sizeof ack-1] = 1;
+        return true;
+    }
+    CHECK(bridge == BRIDGE_OFF);
     CHECK(powered && size >= HF6853_FRAME_OVERHEAD);
     if (bytes[1] == 6) {
         CHECK(supply_voltage && hf_frequency_hz == 145500000u);
@@ -1333,6 +1491,12 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
         CHECK(bytes[7] == 5 && hf_power == 0 && hf_frequency_hz == 438500000u);
         CHECK(memcmp(bytes + 8, (const uint8_t[]){1, 1, 1, 1, 6}, 5) == 0);
         ++hf_bias_writes;
+    }
+    if (bytes[1] == HF_CMD_VERSION) {
+        ++version_requests;
+        if (drop_version_reply) return true;
+        queue_hf_reply(HF_CMD_VERSION, 0, (const uint8_t[]){2,0,0,0}, 4);
+        return true;
     }
     reply(bytes[1], bytes[1] == 0x82 && reject_profile ? 1 : 0);
     return true;
@@ -1494,6 +1658,19 @@ bool board_flash_erase_sector(const uint8_t id[3], uint32_t address)
     return false;
 }
 
+void board_uart_bridge(BoardBridgeMode mode)
+{
+    CHECK(cps_active && !dmr_audio && (mode == BRIDGE_OFF || !powered));
+    bridge = mode;
+    bridge_phase = BRIDGE_WAITING;
+}
+BoardBridgePhase board_bridge_phase(void) { return bridge_phase; }
+bool board_bridge_close(uint32_t count, BoardBridgePhase phase)
+{
+    if (count != bridge_host_count || phase != bridge_phase) return false;
+    board_uart_bridge(BRIDGE_OFF);
+    return true;
+}
 void board_service_uart_enable(bool enabled)
 {
     if (enabled) {
@@ -1526,7 +1703,7 @@ bool board_service_uart_write(const uint8_t *bytes, size_t size)
     serial_output[current + size] = '\0';
     return true;
 }
-uint32_t board_service_rx_count(void) { return 0; }
+uint32_t board_service_rx_count(void) { return bridge_host_count; }
 BoardUartStats board_service_uart_stats(void) { return (BoardUartStats){0}; }
 uint32_t board_service_rx_dropped(void) { return serial_losses; }
 void board_service_rx_flush(void) { serial_input = NULL; }

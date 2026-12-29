@@ -20,11 +20,11 @@ def receive(reader, ends, deadline, waiting_for_console=False):
     while True:
         remaining = deadline - monotonic()
         if remaining <= 0:
-            raise TimeoutError("open Tools > Serial console on the radio" if waiting_for_console else
+            raise TimeoutError("open Settings > Serial console on the radio" if waiting_for_console else
                                "timed out waiting for a console reply")
         block = reader.read_available(remaining)
         if not block:
-            raise TimeoutError("open Tools > Serial console on the radio" if waiting_for_console else
+            raise TimeoutError("open Settings > Serial console on the radio" if waiting_for_console else
                                "timed out waiting for a console reply")
         data.extend(block)
         if waiting_for_console:
@@ -39,12 +39,55 @@ def receive(reader, ends, deadline, waiting_for_console=False):
             raise ValueError("console reply exceeds 12 KiB")
 
 
+FLASH_WAIT = b"WAIT HF MENU 2s 20s\r\n"
+BRIDGE_CLOSED = b"OK HF BRIDGE CLOSED\r\n> "
+BRIDGE_BANNERS = {
+    "hf bridge lab": b"OK HF BRIDGE LAB 115200\r\n",
+    "hf bridge flash": b"OK HF BRIDGE FLASH 115200\r\n",
+    "hf bridge rx": b"OK HF BRIDGE RX 115200\r\n",
+}
+
+
+def bridge_banner(command):
+    return BRIDGE_BANNERS.get(" ".join(command.split()))
+
+
+def bridge_reply(reader, banner, deadline):
+    # The first modem byte can arrive in the same USB transfer as the banner.
+    # Read exactly to CRLF. Even a prompt or Ctrl-C in the binary is data.
+    line = bytearray()
+    waiting = banner == BRIDGE_BANNERS["hf bridge flash"]
+    while len(line) < 128:
+        line.extend(reader.read_exact(1, deadline))
+        if line.endswith(b"\r\n"):
+            if waiting and line == FLASH_WAIT:
+                print("Hold the four-dot MENU key for 2 s within 20 s. BACK cancels.",
+                      file=sys.stderr, flush=True)
+                deadline = monotonic() + 23
+                waiting = False
+                line.clear()
+                continue
+            if line == banner and waiting:
+                raise ValueError("older firmware entered raw mode without confirmation. "
+                                 "Hold BACK for 2 s to exit and update the MCU.")
+            if line == banner:
+                return bytes(line)
+            if line.startswith(b"ERR "):
+                receive(reader, (PROMPT,), deadline)
+                return bytes(line)
+            break
+    raise ValueError(f"unexpected HF bridge response {bytes(line[:96])!r}, check the radio display")
+
+
 def request(reader, command):
     encoded = command.strip().encode("ascii")
     if len(encoded) > 99 or any(byte != 9 and not 32 <= byte <= 126 for byte in encoded):
         raise ValueError("use one printable ASCII command of up to 99 characters")
     deadline = monotonic() + 5
     reader.send(encoded + b"\r", deadline)
+    banner = bridge_banner(command)
+    if banner:
+        return bridge_reply(reader, banner, deadline)
     return receive(reader, (PROMPT, BYE), deadline)
 
 
@@ -52,7 +95,47 @@ def execute(reader, command):
     reply = request(reader, command)
     sys.stdout.write(reply.decode("ascii", errors="replace").replace("\r\n", "\n"))
     sys.stdout.flush()
-    return reply.endswith(BYE), reply.startswith(b"ERR ")
+    return reply.endswith(BYE) or reply == bridge_banner(command), reply.startswith(b"ERR ")
+
+
+def check_bridge(reader, *, lab=False):
+    """Connect only, with no erase, write, baud switch or in-band exit."""
+    command = "hf bridge lab" if lab else "hf bridge flash"
+    reply = request(reader, command)
+    if reply != BRIDGE_BANNERS[command]:
+        raise ValueError(reply.decode("ascii", errors="replace").strip())
+    print("Testing HF link. Waiting for automatic return to the console.", flush=True)
+    connect = bytes.fromhex("01 e0 fc 01 00")
+    ack = bytes.fromhex("04 0e 05 01 e0 fc 01 00")
+    deadline = monotonic() + 1.0
+    cadence = 0.004 if lab else 0.008
+    received = bytearray()
+    while monotonic() < deadline:
+        reader.send(connect, deadline)
+        interval = min(deadline, monotonic() + cadence)
+        while (remaining := interval - monotonic()) > 0:
+            block = reader.read_available(remaining)
+            if not block:
+                break
+            received.extend(block)
+            if ack in received or BRIDGE_CLOSED in received:
+                break
+        if ack in received or BRIDGE_CLOSED in received:
+            break
+    acknowledged = ack in received
+    if acknowledged:
+        print("HF BOOT ACK " + ack.hex().upper(), flush=True)
+    deadline = monotonic() + 5
+    while BRIDGE_CLOSED not in received:
+        remaining = deadline - monotonic()
+        block = reader.read_available(remaining) if remaining > 0 else b""
+        if not block:
+            raise TimeoutError("no automatic console return, check the radio display")
+        received.extend(block)
+    if not acknowledged:
+        raise TimeoutError(f"no HF loader ACK before timeout, first 32: {received[:32].hex()}")
+    print("HF bridge closed")
+    return 0
 
 
 def watch(reader, seconds):
@@ -79,25 +162,56 @@ def watch(reader, seconds):
             sleep(0.08)
 
 
+def resync(reader):
+    # Ctrl-U cancels a partial command. In discard mode it is ignored, and
+    # only CR clears the bad line. Consume both prompts on a clean console.
+    clean = b"\r\n> > "
+    discarded = b"ERR invalid or overlong input\r\n> "
+    lost = b"ERR UART input lost; send newline to resync\r\n> "
+    for attempt in range(2):
+        deadline = monotonic() + 2
+        reader.send(b"\x15\r", deadline)
+        reply = bytearray()
+        while len(reply) < 128:
+            reply.extend(reader.read_exact(1, deadline))
+            if reply in (clean, discarded):
+                return
+            if reply == lost and attempt == 0:
+                break
+        else:
+            raise ValueError(f"unexpected console resync response {bytes(reply[:96])!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
     parser.add_argument("-c", "--command", action="append", help="send one command, repeat for multiple commands")
     parser.add_argument("--attach", action="store_true", help="reconnect to an already open console")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-lab", action="store_true",
+                        help="test loader connection without MENU on the temporary HF lab build")
+    checks.add_argument("--check-bridge", action="store_true",
+                        help="enter the HF bridge and send only loader connection requests")
     parser.add_argument("--watch", type=int, metavar="SECONDS", help="decode HF frames after commands, 0 until Ctrl-C")
     args = parser.parse_args()
+    if (args.check_lab or args.check_bridge) and (args.command or args.watch is not None):
+        parser.error("bridge checks cannot be combined with -c or --watch")
     if args.watch is not None and args.watch < 0:
         parser.error("--watch requires a nonnegative duration")
+
+    for index, command in enumerate(args.command or ()):
+        if bridge_banner(command) and (index + 1 < len(args.command) or args.watch is not None):
+            parser.error("raw HF bridge must be the last command and cannot be combined with --watch")
 
     with open_serial(args.port) as reader:
         if args.attach:
             reader.flush()
-            # Cancel an incomplete command before reconnecting.
-            reader.send(bytes([21]), monotonic() + 2)
-            receive(reader, (PROMPT,), monotonic() + 2)
+            resync(reader)
         else:
-            print("Waiting for Tools > Serial console on the radio", file=sys.stderr, flush=True)
+            print("Waiting for Settings > Serial console on the radio", file=sys.stderr, flush=True)
             receive(reader, (BANNER,), monotonic() + 45, waiting_for_console=True)
+        if args.check_bridge or args.check_lab:
+            return check_bridge(reader, lab=args.check_lab)
         if args.command:
             for command in args.command:
                 done, error = execute(reader, command)

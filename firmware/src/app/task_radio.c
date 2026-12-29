@@ -12,6 +12,30 @@ static RadioStatus status;
 static Hf6853 modem;
 static HfControl control;
 
+/* UI requests ownership, but only task_radio may relinquish the modem,
+ * between ticks and after both RF paths have fully stopped. */
+static volatile bool bridge_requested, bridge_owned;
+
+bool radio_bridge_acquire(void)
+{
+    taskENTER_CRITICAL();
+    bool idle = !request.ptt_enabled && !request.fm_enabled && !request.dmr_enabled &&
+                !request.hf_live && !status.fm.active && !status.fm.transmitting &&
+                status.dmr.phase == DMR_IDLE && control == HF_CONTROL_NONE &&
+                !bridge_requested && !bridge_owned;
+    if (idle) bridge_requested = true;
+    taskEXIT_CRITICAL();
+    if (!idle) return false;
+    while (!bridge_owned) vTaskDelay(1);
+    return true;
+}
+
+void radio_bridge_release(void)
+{
+    bridge_requested = false;
+    while (bridge_owned) vTaskDelay(1);
+}
+
 static bool hf_write(const uint8_t *frame, size_t size)
 {
     if (!board_hf_write(frame, size)) {
@@ -38,6 +62,40 @@ bool radio_hf_control(HfControl action)
     }
     taskEXIT_CRITICAL();
     return accept;
+}
+
+/* Called from the serial console with PTT disabled. Keep ownership of the
+ * modem in task_radio and wait for a new checksum-validated 0x25 reply. */
+bool radio_console_version(uint8_t version[4])
+{
+    /* Allow for a cold start. Once the command is queued, a missing
+     * response should not hold the console for an entire boot cycle. */
+    enum { STARTUP_WAIT_MS = 4500, VERSION_REPLY_MS = 600 };
+    TickType_t start = xTaskGetTickCount();
+    TickType_t wait = pdMS_TO_TICKS(STARTUP_WAIT_MS);
+    bool queued = false;
+    uint32_t before = 0;
+    while (xTaskGetTickCount() - start < wait) {
+        taskENTER_CRITICAL();
+        bool safe = !request.ptt_enabled && !request.fm_enabled &&
+                    !bridge_requested && !bridge_owned;
+        bool fresh = queued && status.hf_stats.version_replies != before;
+        if (fresh && safe) {
+            for (unsigned i = 0; i < 4; ++i) version[i] = status.hf_stats.version[i];
+        } else if (!queued && safe && control == HF_CONTROL_NONE &&
+                   status.hf_phase == HF6853_LISTEN &&
+                   (status.dmr.phase == DMR_IDLE || status.dmr.phase == DMR_LISTENING)) {
+            before = status.hf_stats.version_replies;
+            control = HF_VERSION;
+            start = xTaskGetTickCount();
+            wait = pdMS_TO_TICKS(VERSION_REPLY_MS);
+            queued = true;
+        }
+        taskEXIT_CRITICAL();
+        if (!safe || fresh) return safe && fresh;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    return false;
 }
 
 uint32_t radio_set_request(const RadioRequest *next)
@@ -96,6 +154,20 @@ static void task_radio(void *argument)
     modem.on_frame = hf_received;
 
     for (;;) {
+        if (bridge_requested) {
+            ptt_armed = false;
+            board_dmr_speaker(false);
+            board_hf_power(false);
+            device_set_led(BOARD_LED_OFF);
+            bridge_owned = true;
+            while (bridge_requested) vTaskDelay(pdMS_TO_TICKS(5));
+            hf6853_recover(&modem, xTaskGetTickCount());
+            board_hf_flush();
+            dropped = board_hf_dropped();
+            dmr = (DmrRadio){0};
+            dmr_tx_confirmed = own_activity = false;
+            bridge_owned = false;
+        }
         TickType_t now = xTaskGetTickCount();
         uint32_t losses = board_hf_dropped();
         if (losses != dropped) {

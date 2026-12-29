@@ -262,7 +262,11 @@ void draw_serial_console(bool ready, bool live)
 {
     draw_header_bar(TR(STR_SERIAL_CONSOLE), 1u, 1u);
     lcd_text(2, 16, ready ? "115200 8N1" : TR(STR_WAITING_FOR_RADIO));
-    lcd_text(2, 32, live ? TR(STR_DMR_RX_ONLY) : TR(STR_TYPE_HELP));
+#ifdef HF_BRIDGE_LAB
+    lcd_text(2, 32, live ? TR(STR_DMR_RX_ONLY) : ready ? "hf bridge lab" : TR(STR_TYPE_HELP));
+#else
+    lcd_text(2, 32, live ? TR(STR_DMR_RX_ONLY) : ready ? TR(STR_HF_SHORTCUT) : TR(STR_TYPE_HELP));
+#endif
     lcd_text(2, 49, TR(STR_BACK_TO_EXIT));
 }
 

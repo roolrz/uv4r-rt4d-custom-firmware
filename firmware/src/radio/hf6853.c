@@ -180,6 +180,7 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
     if (command == HF_CMD_VERSION && status == HF_STATUS_OK && length >= sizeof modem->stats.version) {
         memcpy(modem->stats.version, frame + HF6853_HEADER_SIZE, sizeof modem->stats.version);
         modem->stats.version_received = true;
+        ++modem->stats.version_replies;
     }
     if (modem->phase != HF6853_LISTEN) {
         return;

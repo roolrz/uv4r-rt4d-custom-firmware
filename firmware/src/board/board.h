@@ -63,5 +63,10 @@ uint32_t board_service_rx_dropped(void);
 uint32_t board_service_rx_count(void);
 BoardUartStats board_service_uart_stats(void);
 void board_service_rx_flush(void);
+typedef enum { BRIDGE_OFF, BRIDGE_RX, BRIDGE_DUPLEX } BoardBridgeMode;
+void board_uart_bridge(BoardBridgeMode mode);
+typedef enum { BRIDGE_WAITING, BRIDGE_CONNECT, BRIDGE_TRANSFER, BRIDGE_CRC_REPLY } BoardBridgePhase;
+BoardBridgePhase board_bridge_phase(void);
+bool board_bridge_close(uint32_t host_count, BoardBridgePhase phase);
 
 #endif

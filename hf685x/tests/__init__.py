@@ -1,1 +1,0 @@
-"""Offline firmware test harnesses."""

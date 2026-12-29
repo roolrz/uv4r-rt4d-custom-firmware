@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "panel_input.h"
+#include "hf_bridge.h"
 #include "task.h"
 
 #include <string.h>
@@ -166,6 +167,7 @@ static void task_ui(void *argument)
             last_activity = now;
         }
 
+        bool local_flash = false, request_flash = false;
         uint32_t pressed = actions.pressed;
         if (pressed) {
             dirty = true;
@@ -660,6 +662,9 @@ static void task_ui(void *argument)
                 if (!handle_sms_key(&sms, pressed)) {
                     screen = MENU;
                 }
+            } else if (screen == SERIAL_CONSOLE && service_ready && !console.hf_live &&
+                       input.pressed == KEY_MENU && input.held == KEY_MENU && !panel_keys.ambiguous) {
+                local_flash = true;
             } else if (screen == INFO && move) {
                 info_counters = !info_counters;
             } else if (back) {
@@ -697,7 +702,7 @@ static void task_ui(void *argument)
                 console_write("DM-UV4R CONSOLE 1\r\n> ");
             }
             uint8_t byte;
-            for (unsigned i = 0; service_ready && i < 96 && console_input_ready(&console, &console_losses) &&
+            for (unsigned i = 0; !local_flash && service_ready && i < 96 && console_input_ready(&console, &console_losses) &&
                                  board_service_uart_read(&byte); ++i) {
                 ConsoleEvent event = console_receive(&console, byte);
                 if (event == CONSOLE_BAD_LINE) {
@@ -710,7 +715,9 @@ static void task_ui(void *argument)
                     }
                     ConsoleResult result = console_command(&console, view, &fm, &dmr);
                     dirty = true;
-                    if (result == CONSOLE_EXIT) {
+                    if (result == CONSOLE_FLASH_REQUEST) {
+                        request_flash = true;
+                    } else if (result == CONSOLE_EXIT) {
                         set_service_uart(false);
                         service_ready = false;
                         screen = TOOLS;
@@ -725,6 +732,16 @@ static void task_ui(void *argument)
                     /* At most one completed command per UI cycle. */
                     break;
                 }
+            }
+            if (local_flash || request_flash) {
+                device_set_backlight((uint8_t)display.values[DISPLAY_BRIGHTNESS]);
+                hf_bridge_flash(local_flash, !input.held && !panel_keys.ambiguous);
+                device_set_backlight(light_level);
+                panel_keys = (PanelKeys){0};
+                console = (Console){0};
+                console_losses = board_service_rx_dropped();
+                now = last_activity = xTaskGetTickCount();
+                dirty = true;
             }
         }
         if (screen == CPS && !cps_restart) {

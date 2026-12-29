@@ -1,5 +1,7 @@
 #include "ui.h"
 #include "hf_trace.h"
+#include "hf_bridge.h"
+#include "build_version.h"
 #include "task.h"
 
 #include <string.h>
@@ -307,9 +309,13 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
     }
     if (count == 1 && !strcmp(args[0], "help")) {
         console_write("hf on|off|stats|uart|trace|clear|version|quality|restart\r\n"
+#ifdef HF_BRIDGE_LAB
+                      "hf bridge lab (direct duplex) | hf bridge stop (RX only)\r\n"
+#endif
+                      "hf bridge probe|rx|flash (115200, hold MENU 2s to flash)\r\n"
                       "packet | mdc id HEX4 | aprs call CALL-SSID\r\n"
                       "aprs pos DDMM.mmN/DDDMM.mmE- | aprs msg CALL TEXT\r\n"
-                      "help | status | lang [auto|zh|en] | led 13|14|off | swd [status|on|off] | exit\r\n"
+                      "help | version | status | lang [auto|zh|en] | led 13|14|off | swd [status|on|off] | exit\r\n"
                       "vfo set <MHz> | vfo fm|dmr | channel show|select|store <1-1024>\r\n"
                       "codeplug info | codeplug record <1-1024>\r\n");
     } else if (count <= 2 && !strcmp(args[0], "lang")) {
@@ -332,8 +338,27 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
         line_char(&reply, ui_i18n_zh_available() ? '1' : '0');
         line_text(&reply, "\r\n");
         console_write(reply.text);
+    } else if (count == 3 && !strcmp(args[0], "hf") && !strcmp(args[1], "bridge")) {
+        if (console->hf_live) console_write("ERR run hf off first\r\n");
+        else if (!strcmp(args[2], "flash")) return CONSOLE_FLASH_REQUEST;
+#ifdef HF_BRIDGE_LAB
+        else if (!strcmp(args[2], "lab")) hf_bridge_lab();
+        else if (!strcmp(args[2], "info")) console_write("OK HF LAB 1\r\n");
+#endif
+        else hf_bridge_read_only(args[2]);
     } else if (count == 2 && !strcmp(args[0], "hf")) {
         hf_command(console, view, args[1]);
+    } else if (count == 1 && !strcmp(args[0], "version")) {
+        uint8_t version[4];
+        Line reply = {0};
+        line_text(&reply, "OK FW=" FW_VERSION " HF=");
+        if (radio_console_version(version)) {
+            for (unsigned i = 0; i < sizeof version; ++i) line_hex(&reply, version[i]);
+        } else {
+            line_text(&reply, "NA");
+        }
+        line_text(&reply, "\r\n");
+        console_write(reply.text);
     } else if (count == 1 && !strcmp(args[0], "status")) {
         const FmSettings *settings = fm_settings(view);
         const char *rf = radio_is_dmr(view->mode) ? dmr_state(dmr) : fm_state(settings, fm);

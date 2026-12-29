@@ -1,145 +1,154 @@
-# DM‑UV4R FreeRTOS 开发固件
+# DM-UV4R AT32F423 controller firmware (FreeRTOS)
 
-硬件地址图与实机擦写保护边界见 [docs/flash-layout.md](../docs/flash-layout.md)。
+[English](README.md) · [中文说明](README_ZH.md)
 
-这是面向 AT32F423 的独立应用工程，使用 FreeRTOS Kernel V11.3.0 的 Cortex‑M4F 移植和 Artery 的 AT32F423 库。构建产物从原应用区 `0x08002800` 开始，Bootloader 区域不包含在 HEX 中。链接配置按 256 KiB Flash、48 KiB SRAM 的 AT32F423 变体建立，低 2 KiB SRAM 预留给启动交接。硬件引脚以原固件反汇编与 RT‑4D 板级资料交叉核对，部分实验性射频功能仍待实机全面验证。 [FreeRTOS Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.0) · [Artery SDK](https://github.com/ArteryTek/AT32F423_Firmware_Library) · [RT‑4D 引脚资料](https://github.com/OpenRTX/OpenRTX/blob/v0.4.5/platform/targets/RT-4D/pinmap.h)
+Run the build, test and local packaging commands from a **source checkout**. For a prebuilt release, see [Using a Release Package](../README.md#using-a-release-package-recommended-for-end-users).
 
-## 目录
+The AT32F423 application starts at `0x08002800`. Its HEX file excludes the bootloader. See the [Flash map and protected regions](../docs/flash-layout.md) before flashing.
 
-- `src/app/` 放启动入口和射频、设备、输入任务。
-- `src/board/` 放 AT32 板级驱动、键盘、LCD、启动汇编和链接布局。
-- `src/radio/` 放模拟 FM、DMR、HF6853 和亚音。
-- `src/storage/` 放码表格式、短信存储和 VFO 写回。
-- `src/service/` 放 CPS 帧和串口命令解析。
-- `src/ui/` 放 UI 任务、目录化 i18n 引擎与中/英文语言包（`i18n.c`、`locales/en.inc`、`locales/zh.inc`）、信道与区域、图标菜单与画面、编辑器、短信页和串口服务，内部接口在 `ui.h`。
-- `tools/` 放主机脚本，`tests/host/` 和 `tests/qemu/` 分别放主机和系统测试。根目录的 `ptt.py`、`console.py` 是原有命令入口。
+**Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The controller communicates with the HF6853 over USART3. The [closed-source reconstruction 2.0.0.0](../hf685x/README.md) retains the factory AMBE vocoder and is delivered separately as a Web CPS delta. Building or flashing this controller over PTT leaves the baseband unchanged.
 
-## 当前能力
+The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.0) and the [Artery AT32F423 SDK](https://github.com/ArteryTek/AT32F423_Firmware_Library). The linker targets the 256 KiB Flash, 48 KiB SRAM variant and reserves the lowest 2 KiB of SRAM for boot handoff. Pin assignments were cross-checked against the factory firmware and the [RT‑4D pin map](https://github.com/OpenRTX/OpenRTX/blob/v0.4.5/platform/targets/RT-4D/pinmap.h). Some experimental RF features still need hardware validation.
 
-- 诊断页显示电池 ADC 换算值、SPI Flash ID、HF6853 启动状态和串口统计。上下键切换两页。
-- 信道列表读取原厂码表，跳过空槽和当前无法配置的信道。列表显示原槽位、选中信道的制式和原厂码表中的 GBK 名称。无名称的槽位显示接收频率。主屏显示完整的 16 字节信道名。
-- FM 页提供 VFO、模拟收发、宽窄带、RSSI、静噪、监听和扫频。信道保留原厂 RX/TX 频率、功率档、发射限时及 CTCSS/DCS 设置。接收音频按载波和亚音匹配结果开关。
-- DMR 页使用原厂码表中的收发频率、色码、时隙、本机 ID、联系人和收组列表，提供普通语音呼入和 PTT 呼出。加密 DMR、AM/SSB、完整 PC 写频兼容性仍待验证或实现。
-- 短信页可浏览四类原厂记录、把预设另存为草稿，以及删除预设。正文使用原厂字库显示，两个侧键滚动正文，原始记录字节按原格式存储。HF6853 短信收发和文字编辑待接入。
-- 背光采用原厂设置中的亮度档和超时。按键和来话可唤醒背光。
-- CPS 页通过 USART6 提供原厂握手和 1 KiB 块读取。PA12 在该页用作串口 RX，退出后恢复 PTT。电脑备份入口为只读。电脑写频入口独立启用已知码表分区，攒齐四块后提交一扇区并回读。正常模式在 USART6 TX 输出状态。
+[Controls](#home-screen-calls-menus-and-keys) · [Serial console](#serial-console-and-swd) · [Build and test](#build-and-test) · [PTT flashing](#ptt-packaging-and-flashing)
 
-## FreeRTOS 任务
+## Directory layout
 
-四个任务均使用静态栈。FreeRTOS Tick 为 1 ms，优先级数字越大越高。
+- `src/app/` contains startup code and the radio, device and input tasks.
+- `src/board/` contains board drivers, keypad and LCD code, startup assembly and the linker script.
+- `src/radio/` handles analog FM, DMR, HF6853 communication and CTCSS/DCS.
+- `src/storage/` implements the codeplug format, SMS storage and VFO persistence.
+- `src/service/` parses CPS frames and console commands.
+- `src/ui/` contains the UI task, language catalogs (`i18n.c`, `locales/en.inc`, `locales/zh.inc`), channels, zones, icon menus, screens, editors, messages and serial services. Internal interfaces are in `ui.h`.
+- `tools/` holds host utilities. `tests/host/` and `tests/qemu/` cover host and system tests. `ptt.py` and `console.py` remain available in the firmware directory.
 
-| 任务 | 优先级 | 职责 |
+## Current features
+
+- **Diagnostics** shows battery voltage from the ADC, SPI Flash ID, HF6853 startup state and UART statistics. Use the arrows to switch pages.
+- **Channels** reads the factory codeplug, skipping empty or unusable slots. The list shows original slot numbers, the selected mode and GBK channel names. Unnamed channels display their RX frequency. The home screen displays the full 16-byte name.
+- **FM** supports VFO operation, voice RX/TX, wide and narrow bandwidths, RSSI, squelch, monitor and scanning. Channels retain factory RX/TX frequencies, power, timeout and CTCSS/DCS settings. Carrier detection and tone matching control speaker audio.
+- **DMR** uses the channel frequencies, color code, time slot, radio ID, contacts and RX groups from the codeplug. It supports incoming voice calls and PTT calls. Encrypted DMR, AM/SSB and full compatibility with factory PC programming software remain unimplemented or unverified.
+- **Messages** browses four types of factory records, saves presets as drafts and deletes presets. The side keys scroll text rendered with the factory font. Records retain their original format. HF6853 SMS transfer and text editing are pending.
+- **Backlight** uses the factory brightness and timeout. Keypresses and incoming calls wake the display.
+- **CPS** uses USART6 for the factory handshake and 1 KiB reads. PA12 switches from PTT to serial RX on service pages. PC backup is read-only. PC programming enables writes to known codeplug partitions, buffers four blocks, writes one sector and verifies it by reading it back. Normal operation reports status on USART6 TX.
+
+## FreeRTOS tasks
+
+All four tasks have static stacks. The tick period is 1 ms. Higher numbers indicate higher priority.
+
+| Task | Priority | Responsibilities |
 | --- | --- | --- |
-| `task_radio` | 4 | 独占 HF6853、BK4819、收发切换和通话音频路由。直接读 PTT，处理一轮后让出至少一个 Tick。 |
-| `task_device` | 3 | 每 500 ms 采样电池 ADC 并计算低压禁发状态，管理背光 PWM、指示灯和 SWD。 |
-| `task_input` | 2 | 每 10 ms 扫描实体按键，两次一致后确认，用 32 项静态队列保存变化及时间戳。 |
-| `task_ui` | 1 | 处理菜单、长按和连按、LCD、码表和 SPI NOR、编程口协议，通常每 20 ms 处理一轮。 |
+| `task_radio` | 4 | Owns the HF6853, BK4819, RX/TX transitions and call audio routing. Reads PTT directly and yields for at least one tick per iteration. |
+| `task_device` | 3 | Samples the battery ADC every 500 ms, determines the low-voltage TX inhibit state and manages backlight PWM, LEDs and SWD. |
+| `task_input` | 2 | Scans every 10 ms, accepts a key after two matching samples and queues timestamped changes in a 32-entry static queue. |
+| `task_ui` | 1 | Handles menus, long presses, key repeat, LCD, codeplug, SPI NOR and programming protocols, normally every 20 ms. |
 
-UI 一次提交完整的射频请求。射频任务读取电池快照，并发布接收、发射及故障状态。LCD 绘制和 SPI NOR 等待期间，高优先级任务仍可运行。松开 PTT 通过射频任务直接检测。DAC 提示音在当前固件中尚未接入。
+The UI submits a complete radio request in one operation. The radio task reads the battery snapshot, detects PTT release directly and publishes RX, TX and fault states. Higher-priority tasks continue while the UI draws the LCD or waits for SPI NOR. DAC prompt tones are pending.
 
-## 主屏、通话界面、菜单与按键
+## Home screen, calls, menus and keys
 
-主菜单保留图标轮播。下图的待机和来话底栏为早期示例。
+The main menu uses an icon carousel. The standby and incoming-call footers in this preview show an earlier layout.
 
-![DM-UV4R 固件 128×64 界面渲染预览](../docs/images/ui-preview-zh.png)
+![DM-UV4R firmware preview on the 128×64 LCD](../docs/images/ui-preview-en.png)
 
-LCD 为 128×64，支持目录化中/英文 i18n 切换（英文纯 ASCII、中文使用原厂 GBK 字库，缺失中文字库时自动安全回退英文）。
+The LCD supports English ASCII and Chinese using the factory GBK font. If the Chinese font is unavailable, the UI falls back to English.
 
-- **顶部状态栏**（全主屏与通话期间常驻不变）：左上角为标准 11 格业余 S 表（按 VHF/UHF IARU 标准 `S1..S9` `-141..-93 dBm`、`S9+10` `-83 dBm`、`S9+20` `-73 dBm` 分档），右侧紧跟实时 `dBm` RSSI 数值（FM 按 BK4819 `REG67` 换算 `rssi/2 - 160 dBm`，DMR 按 HF6853 信号质量换算，无有效读数时显示 `--dBm`）；右上角依次为功率档徽标（`L`/`H`/`U`，反白表示跟随全局）、锁键、扫描与电池图标。
-- **中间主区域**：
-  - **信道待机**：上方居中显示 16 字节信道名（英文 7×16、中文 14×16）；下方左侧反白显示 A/B 侧与 `Z<区号>/<信道号>`（全信道时显示 `ALL/<信道号>`），右侧显示 `DMR T<时隙>C<色码>` 或 FM 亚音 / `FM-N` / `FM-W`。
-  - **VFO 待机**：上方大字显示当前频率，下方左侧显示 A/B 侧与 `VFO S<静噪>`，右侧显示步进。
-  - **独立通话界面**（DMR 来话 / 呼出及 FM 发射）：顶栏状态栏保持不动，中间区域切换为纯粹的通话视图——DMR 大字居中显示主叫或目标 ID、下方显示来话/发射方向与时隙（呼出含组呼/单呼）；FM 发射大字显示发射频点与发射亚音。来话期间按四点 `MENU` 键仍可正常进入主菜单。
-- **底部软键与状态条**：待机时不再显示“守候”，左右分别对应面板绿键和红键功能——左侧为 `呼叫`（DMR）/ `信令`（FM），右侧为 `A/B`（扫频中显示 `停止`）；数字输入时为 `确认` / `取消`，锁键时显示 `长按*解锁`，发射时居中显示 `松开结束`；有监听、仅接收、异常、提示或 MDC/APRS 报文横幅时临时占用底栏显示。
-- **图标轮播主菜单**显示居中的 24×24 图标、左右箭头和底部标题。上下键循环切换，数字键 1–7 直达。主屏长按菜单键约 0.65 秒直达当前制式的参数列表，分别记忆两种制式在 VFO 和存储信道下最后选中的参数。确认参数后回主屏，编辑时按返回取消本次调整。功率等参数仍按原有规则保存。
-- **DMR 待机**时，底栏中间显示发射目标。组呼显示 TG、单呼显示 ID、全呼显示 ALL。扫描、锁键和状态提示优先。FM 存储信道待机时底栏显示接收频率和频差方向。
+- **Status bar.** The 11-segment S-meter uses `S1..S9` from `-141..-93 dBm`, `S9+10` at `-83 dBm` and `S9+20` at `-73 dBm`. The adjacent `dBm` reading comes from BK4819 `REG67` using `rssi/2 - 160 dBm` for FM or HF6853 signal quality for DMR. An invalid reading displays `--dBm`. The right side shows power (`L`/`H`/`U`, inverted when following global power), keypad lock, scan and battery icons.
+- **Memory mode.** The centered channel name uses 7×16 English or 14×16 Chinese glyphs. Below it, the left side shows A/B and `Z<zone>/<channel>` or `ALL/<channel>`. The right side shows `DMR T<slot>C<color code>`, the FM tone, `FM-N` or `FM-W`.
+- **VFO mode.** The frequency appears in large type above A/B, `VFO S<squelch>` and the tuning step.
+- **Calls.** The status bar stays visible. DMR shows the caller or destination ID, direction and slot, plus group or private call type on TX. FM TX shows transmit frequency and tone. The four-dot `MENU` key still opens the menu during incoming calls.
+- **Footer.** The green key selects `Call` in DMR or `Sig.` in FM. The red key selects `A/B` or `Stop` while scanning. Numeric input changes these to `OK` and `Cancel`. The footer displays `Hold * unlock` when locked and `Release PTT` on TX. Monitor, RX-only status, faults, notices and MDC/APRS banners temporarily take priority.
+- **Menu.** Use the arrows to cycle through centered 24×24 icons with captions, or press 1–7. Hold MENU for about 0.65 seconds on the home screen to edit the current mode. The radio remembers the last parameter separately for FM and DMR in VFO and memory modes. Confirm to return home or press BACK to cancel. Power settings follow the persistence rules below.
+- **Idle display.** The center of the DMR footer shows TG for a group, ID for a private call or ALL for all-call. Scanning, lock and notices take priority. FM memory mode shows RX frequency and offset direction.
 
-主菜单编号固定如下。
+The numbered menu shortcuts are fixed.
 
-  1. `联系人`（浏览 DMR 联系人，数字下确认设为目标，模拟下只读）
-  2. `区域`（区域切换与全部信道）
-  3. `信道列表`（直接选台）
-  4. `短消息`（数字模式进入短信，模拟模式进入数据收件箱）
-  5. `呼叫记录`（数字打开 DMR 通话记录，模拟打开 MDC 或 APRS 记录）
-  6. `编程 (模拟)` 或 `编程 (数字)`（通过主菜单进入时，返回键回主菜单）
-  7. `设置`（屏幕与按键[含语言置顶]、全局用户功率、指示灯、诊断、串口调试、电脑写频、电脑备份）
+1. `Contacts` lets you set a DMR destination. FM provides read-only browsing.
+2. `Zones` selects a zone or all channels.
+3. `Channels` selects a channel directly.
+4. `Messages` opens DMR SMS or the FM data inbox.
+5. `Call log` opens DMR, MDC or APRS history according to mode.
+6. `Program (FM)` or `Program (DMR)` opens mode settings. BACK returns to the main menu when opened from there.
+7. `Settings` includes Display & keys, Global power, LED, Diagnostics, Serial console, PC programming and PC backup.
 
-接收绿灯跟随 FM 载波或 DMR 通道活动，亚音不匹配时 FM 扬声器继续静音。PA13 为发射灯、PA14 为接收灯。数字异频信道按住 PTT 期间屏蔽下行活动对接收灯的请求，保留忙信道禁发判断。DMR 发送 PTT 请求后发射灯短亮最多 180 ms，基带确认发射后常亮，结束后熄灭。短亮本身不表示已经接通中继。PA13/PA14 在 SWD 模式下留给调试器。在 GPIO 模式下，待机时两路均主动拉低。
+The green RX LED follows the FM carrier or DMR channel activity. A mismatched FM tone keeps the speaker muted. PA13 drives TX and PA14 drives RX. While PTT is held on a split-frequency DMR channel, downlink activity cannot light the RX LED. Busy-channel lockout remains active. After a DMR PTT request the TX LED lights for up to 180 ms, then stays on once the baseband confirms TX. It goes out when TX ends. The initial flash alone does not confirm repeater access. SWD takes both pins while active. In GPIO mode both pins are driven low at idle.
 
-原厂面板顶部旋钮用于电源和音量。扬声器下方单独的四点键是菜单／确认 `MENU`。`▲ ▼` 同排最左的绿色折线键用于主屏左侧软键功能（DMR 主屏打开呼叫目标拨号页，FM 主屏打开信令）。同排最右的红橙色折线键对应返回 `BACK`（主屏空闲时切换 A/B）。方向键可连按或按住连跳。主屏的侧键读取原厂短按绑定，已支持功率切换和按住模拟监听。 [DM‑UV4R 面板照片](https://i.ebayimg.com/images/g/vqYAAeSwskloZJtE/s-l1200.jpg)
+The top knob controls power and volume. The separate four-dot key below the speaker is `MENU`/confirm. The green key to the left of `▲ ▼` opens the DMR dialer or FM signaling. The red-orange key on the right is `BACK` and switches A/B when idle. Tap or hold the arrows to repeat. The side keys use factory short-press assignments for power cycling and hold-to-monitor in FM. See the [front panel photo](https://i.ebayimg.com/images/g/vqYAAeSwskloZJtE/s-l1200.jpg).
 
-| 位置 | 操作 |
+| Screen | Controls |
 | --- | --- |
-| FM VFO 主屏 | 上下键调频。输入 8 位数字自动确认，例如 `14550625` 对应 145.50625 MHz。输入 6 或 7 位后也可按菜单键确认。短按 `*` 启停扫频。 |
-| FM 或 DMR 信道主屏 | `▲` 前往下一可用信道，`▼` 前往上一可用信道。输入原厂槽号后按菜单键确认，四位槽号自动确认。目标在当前区域外时，切入全信道模式并停在目标信道。读失败时保留当前信道，可再次尝试。DMR 错误时短按 `*` 重试。 |
-| 任意主屏 | 短按 `#` 切换 VFO / 存储信道，保留区域。长按 `#` 约 0.65 秒直接选区域。菜单键打开主菜单，长按直接调参。长按 `*` 锁定或解锁。绿键打开呼叫目标（DMR）或信令（FM）。红键取消输入、停止扫描，空闲时切换 A/B。 |
-| DMR 回呼 | 来话时及结束后约 8 秒内，绿键显示「回呼」时可打开目标选择。组呼可上下选择原通话组或单呼来源，单呼只提供来源。菜单键确认只改变当前发射目标，按 PTT 才发话。红键取消。切台或切换配置后清除回呼入口。 |
-| 主菜单 | 上下键移动，菜单键确认，返回键回主屏。数字键 1–7 直达，浏览时继续接收。 |
-| 编程菜单 | FM 提供模拟设置、信令、保存频率、保存为新信道与收发信息。DMR 提供数字设置与收发信息。VFO 下还有切换 FM / DMR 的入口。 |
-| 呼叫目标拨号页 | DMR 主屏按绿键或「编程 (数字) → 数字设置 → 目标」进入。顶部反白显示 `[组呼]` / `[单呼]`，`▲`/`▼` 切换类型，数字键输 ID，`#` 清空，菜单键确认、返回键取消。 |
-| 设置 | 「屏幕与按键」调整界面语言（自动 / 中文 / English，置顶第 1 项，实时预览并断电保存）、背光亮度、背光时间、对比度与自动锁键；其余依次为「全局用户功率」「指示灯」「诊断」「串口调试」「电脑写频」「电脑备份」。 |
-| 短消息（仅数字） | 菜单键切换文件夹，上下键选条目。预设中按 `#` 另存草稿，按 `*` 后用菜单键确认删除，返回键取消或退出。 |
-| 电脑备份 / 电脑写频 | 「设置 → 电脑备份」（只读）或「设置 → 电脑写频」。显示「等待连接」后连接 Web CPS，返回键退出。 |
+| FM VFO | Tune with the arrows. Eight digits confirm automatically, e.g. `14550625` selects 145.50625 MHz. MENU accepts six or seven digits. Tap `*` to start or stop scanning. |
+| FM or DMR memory | `▲` selects the next usable channel and `▼` the previous one. Enter the factory slot and press MENU, or enter four digits to confirm automatically. A slot outside the zone switches to all channels. A failed read keeps the current channel. Tap `*` to retry a DMR error. |
+| Any home screen | Tap `#` to toggle VFO/memory while retaining the zone. Hold `#` for about 0.65 seconds to select a zone. Tap MENU for the main menu or hold for parameters. Hold `*` to lock or unlock. Green opens Call or Signaling. Red cancels input, stops scanning or switches A/B when idle. |
+| DMR reply | During a call and for about 8 seconds afterward, press green when `Reply` appears. For group calls, select the talkgroup or the individual caller. Private calls offer the caller only. MENU sets the TX destination. Press PTT to transmit. Red cancels. Changing channel or configuration clears the shortcut. |
+| Main menu | Navigate with the arrows, confirm with MENU and return home with BACK. Keys 1–7 jump to entries. Reception continues while browsing. |
+| Programming | FM offers settings, signaling, Save VFO, Save as channel and radio information. DMR offers settings and radio information. VFO also allows switching between FM and DMR. |
+| Call dialer | Press green from DMR home or open Program (DMR) → DMR settings → Target. Use `▲`/`▼` to toggle the highlighted group/private type, enter the ID, clear with `#`, confirm with MENU or cancel with BACK. |
+| Settings | Display & keys puts language first (Auto, Chinese, English) with live preview and persistence. It also controls brightness, backlight timeout, contrast and auto-lock. Next come Global power, LED, Diagnostics, Serial console, PC programming and PC backup. |
+| DMR messages | MENU changes folders. Use the arrows to select a record. In presets, `#` saves a draft. Press `*` then MENU to delete. BACK cancels or exits. |
+| PC backup / PC programming | Open Settings → PC backup (read-only) or PC programming. Connect Web CPS when the waiting screen appears. BACK exits. |
 
-### 断电后恢复信道与语言偏好
+### Restoring the channel and language after power-off
 
-电台记住当前 A/B 侧、两侧各自的信道槽号、区域、VFO / 信道模式以及界面语言偏好（`CH1` 记录字节 3 bit 3..4，向下兼容旧记录）。开机时从最新码表重新加载对应信道。原区域已不存在或不再包含该信道时，尝试按全信道槽号恢复。VFO 频率仍通过「编程 (模拟) → 保存频率」单独保存。
+The radio remembers the active side, each side’s channel slot, zone and VFO/memory selection, and the language preference. The latter uses bits 3–4 in byte 3 of the backward-compatible `CH1` record. On boot the radio reloads channels from the latest codeplug. If the zone no longer exists or no longer contains the channel, it tries the slot in all channels. Save the VFO frequency separately via Program (FM) → Save VFO.
 
-切台成功并显示主屏后自动保存。扫描经过的临时信道、未完成的数字输入和失败的切台都不会覆盖记录。停止扫描后保存最终选择。发射、供电异常和电脑连接期间延后保存。刚切台就断电可能回到上一条已校验的记录。
+The radio saves after a successful change once the home screen is visible. Temporary scan stops, incomplete numeric input and failed changes leave the record intact. Stopping a scan saves the final selection. TX, unstable power and PC connections defer saving. Cutting power immediately after a change may restore the previous verified record.
 
-选台记录独立于原厂状态和码表。外置 NOR 的 `0x14A000–0x14BFFF` 在本机原厂备份中全为 FF。固件启动时检查这两个扇区，识别到其他格式时停止写入。每条 CH1 记录占 16 字节，带序号和 CRC-16/X.25，写后回读。每个扇区容纳 256 条，轮换时保留最新有效记录所在扇区。此功能需要在其他硬件版本上核验分区和掉电行为。
+The channel log is separate from factory state and the codeplug. Both external NOR sectors at `0x14A000–0x14BFFF` were all FF in the test radio’s original backup. The firmware checks them at startup and refuses writes if it finds another format. Each 16-byte CH1 record contains a sequence number and CRC-16/X.25 and is verified after writing. Each sector holds 256 records. Rotation preserves the sector with the newest valid record. Other hardware revisions still need partition and power-loss testing.
 
-### 选择与输入
+### Selecting and entering values
 
-功率、静噪、带宽、指示灯、语言、色码和时隙等选项用实心圆标出当前值，反白行表示光标。上下键移动光标，按菜单键确认，返回键放弃。语言和显示参数支持预览。选择 CTCSS 或 DCS 后再按菜单键进入数值输入框。
+For power, squelch, bandwidth, LEDs, language, color code and slot, a solid dot marks the active value. The highlighted row is the cursor. Use the arrows to move, MENU to confirm and BACK to discard. Language and display settings support live preview. After selecting CTCSS or DCS, press MENU again to enter a value.
 
-呼叫目标和发射频率在输入框中编辑。输入数字替换原值，星号逐位回删，井号清空新输入。发射频率输入 0 表示同频收发。
+For call destinations and TX frequencies, typing replaces the old value. The star key deletes one digit and the hash key clears the new input. A TX frequency of 0 selects simplex operation.
 
-### 信道功率与全局用户功率
+### Channel and global power
 
-主屏上的 `L`、`H`、`U` 分别表示低、高、超低功率。反白字母表示跟随全局。旧信道保留原有码表中的高低档，全局初始值为低。只收、禁发和发射限时仍然有效。
+`L`, `H` and `U` mean low, high and ultra-low power. An inverted badge follows global power. Existing channels keep their original high/low setting. The global default is low. RX-only mode, TX inhibit and transmit timeouts still apply.
 
-- 在「模拟设置」或「数字设置」中选中当前功率档进入编辑。按 `#` 切换信道独立和跟随全局，上下键调档，菜单键保存，返回键取消。跟随时保存会同时修改共享档位。
-- 「设置 → 全局用户功率」只调整共享档位，保持每个信道的跟随选择。FM、DMR 和 A/B 两侧按同一信道号共享设置。VFO 的功率独立。
-- 绑定功率的侧键会停止扫描并临时循环调档。独立信道只改变本信道，跟随信道改变共享档位。侧键不写 Flash，需要长期保存时进入相应菜单确认。
-- 机身只向空白位置追加带校验的记录，每次确认占 4 字节，可保存 316 次。用满时可在 Web CPS「设备设置 → 机身功率记录」选择「整理并保留当前功率」，应用后写回并重启。遇到未知格式或校验错误时禁止机身保存。
+- Open the current power entry under FM settings or DMR settings. Press `#` to switch between channel and global control. Select the level with the arrows, save with MENU or cancel with BACK. Saving in global mode also changes the shared level.
+- Settings → Global power changes only the shared level. Each channel keeps its own choice of whether to follow it. The same slot shares settings across FM, DMR and both sides. VFO power is independent.
+- A side key assigned to power stops scanning and cycles levels temporarily. It changes the channel level for an independent channel or the shared level for a following channel. The side key does not write Flash. Confirm in the menu to persist changes.
+- Each confirmation appends a verified 4-byte record to blank storage. Space allows 316 saves. When full, use the power record compaction option in Web CPS device settings to retain the current power, apply, write back and restart. Unknown formats or checksum failures disable on-radio saves.
 
-FM 超低档沿用原厂低功率偏置并将 BK4819 的两级发射驱动增益调至最低。原厂码表只支持高低两档，保存频率或新信道前需切回高档或低档。
+FM ultra-low power uses the factory low-power bias and the minimum gain on both BK4819 TX driver stages. The factory codeplug represents only high and low. Switch back to one of these before saving a frequency or creating a channel.
 
-DMR 的「数字设置 → 功率」和功率侧键支持实验超低档。再次选中该信道时，固件在发完频点及其余信道配置后下发 HF6853 的运行时偏置。每次 PTT 发射前再次下发，收到确认后才发送发射请求。模拟验证覆盖了通信顺序及拒绝和超时处理。天线口的功率和 PTT 期间能否保持该偏置仍待实测。
+DMR settings → Power and the power side key offer experimental ultra-low operation. When the channel is selected, the firmware sends the HF6853 runtime bias after the frequency and remaining channel configuration. It repeats the bias before each PTT request and waits for acknowledgment. Simulations cover sequencing, rejection and timeout. Antenna output power and bias retention during PTT still need measurement.
 
-菜单和码表名称从 GBK 排列的原厂 NOR 字库绘制。单字节字形从 `0x19C000` 读取，每列两字节、每字符 7 列。双字节字形从 `0x19E000` 读取，每字符 14 列。逻辑像素按每页低位到高位排列。原厂 LCD 命令例程 `0x080149DC` 从高位起发送，像素例程 `0x08014A64` 从低位起发送。新版在发送像素时逐字节反转位序，回归测试核对线上字节。开机对比度按原厂设置 `+0xE9` 加 13 计算。渲染只回刷有变化的页。
+### Display and tuning
 
-开发版覆盖 136–174 MHz 和 400–480 MHz。扫频在当前频段内循环，每个频点至少停留 180 ms，检测到符合静噪设置的信号时暂停，信号消失约 500 ms 后恢复。普通 VFO 的缺省频点是 438.500 MHz，开机优先恢复最近一次有效的选台记录。没有记录或信道已不可用时，回退到原厂保存的工作状态，缺少可用信道时进入 VFO。手动调频后 VFO 使用同频收发。临时参数保留在 RAM，明确保存的 VFO 频率与原厂格式参数会写回。
+The UI uses the factory NOR font in GBK order for menus and codeplug names. Single-byte glyphs start at `0x19C000` and use seven columns of two bytes each. Double-byte glyphs start at `0x19E000` and use 14 columns. Logical pixels run from low to high bits within each page. Factory LCD commands at `0x080149DC` go out most significant bit first, while pixels at `0x08014A64` go out least significant bit first. The driver reverses each pixel byte on transmission. Regression tests check the wire bytes. Startup contrast is the factory setting at `+0xE9` plus 13. Only changed pages refresh.
 
-## MDC1200 和 APRS 实验功能
+The development build covers 136–174 MHz and 400–480 MHz. Scanning wraps within the current band, spends at least 180 ms on each frequency, pauses on signals that open squelch and resumes about 500 ms after the signal disappears. The normal VFO default is 438.500 MHz. Boot prefers the newest valid channel selection, falls back to the factory operating state and enters VFO if no channel is usable. Manual tuning resets the VFO to simplex. Temporary parameters stay in RAM. Explicit saves write the VFO frequency and factory-format settings.
 
-从「编程 (模拟) → 信令」进入，或在 FM 主屏按绿键。实心圆表示当前生效的选项，反白表示光标。上下键移动，菜单键进入，返回键逐级退出。同一信道只能选择一种信令。切换光标或查看配置不会切换协议。
+## Experimental MDC1200 and APRS
 
-- 「无」恢复普通模拟话音。它不改变 CTCSS 或 DCS 亚音设置。
-- 「MDC1200」可设置本机 ID、查看最近接收的台号。选「启用信令」确认使用 MDC1200。
-- 「APRS」可设置本机呼号、固定位置、目标呼号和短信内容，也可查看接收记录。进入「工作模式」选择仅接收、发位置或发短信。未启用 APRS 时，光标默认停在仅接收。
+Open Program (FM) → Signaling or press green from FM home. A solid dot marks the active choice and a highlight marks the cursor. Use the arrows to move, MENU to enter and BACK to go up one level. Each channel can have one signaling protocol. Browsing settings leaves the active protocol unchanged.
 
-在存储信道上确认后，选择「临时使用」或「保存到当前信道」。保存「无」可取消信道关联。VFO 仅临时使用。实际发送需回主屏按 PTT。
+- **No signaling** restores analog voice and leaves CTCSS/DCS unchanged.
+- **MDC1200** lets you enter the local Radio ID and view the latest received ID. Select Enable to activate it.
+- **APRS** lets you set My call, Position, To call and Message, and browse received packets. Mode offers RX only, Position or Message. When APRS is inactive the cursor defaults to RX only.
 
-开机、切台、切 A/B 和结束扫描会重新加载当前信道的模式。信道列表右上角用 FM、MDC、POS、MSG、RX 标明普通话音、MDC1200、APRS 位置、短信、仅接收。APRS 按键发射模式不发话音。缺少必要参数时自动改为仅接收，主屏提示缺失项。配置 APRS 只接收时无需填写呼号。
+On a memory channel choose Use temporarily or Save to channel. Saving No signaling removes the association. VFO settings are temporary. Return home and press PTT to transmit.
 
-**长期保存本机通信参数请使用 [Web CPS](../web-cps/)。** 「保存到当前信道」只保存模式。机身和串口编辑的呼号、固定位置、短信、ID 仅本次开机有效，重启会使用 CPS 保存的值。接收记录也只保留在 RAM。
+Boot, channel changes, switching A/B and stopping a scan reload the channel mode. The channel list shows FM, MDC, POS, MSG or RX for ordinary voice, MDC1200, APRS position, message or receive-only. APRS sends data without voice. Missing TX parameters force RX-only mode and a home-screen warning. APRS reception alone requires no callsign.
 
-| 菜单项 | 操作 |
+**Use [Web CPS](../web-cps/) to persist station parameters.** Save to channel stores only the mode. Callsigns, coordinates, message text and IDs edited on the radio or console last until restart, when the CPS values return. Received history lives in RAM.
+
+| Menu item | Behavior |
 | --- | --- |
-| 无 | 恢复普通模拟话音 |
-| MDC1200 | 主屏显示收到的 PTT ID。设过本机 ID 后，按住 PTT 先发一组 ID，再转话音。0000 仅接收 |
-| APRS → 仅接收 | 接收位置与短信，PTT 禁发 |
-| APRS → 发位置 | 按住 PTT 发送一次手动位置，发完自动停发，松开再按才会重发 |
-| APRS → 发短信 | 按住 PTT 发送一条已编辑短信。与 POS 一样，提前松开会截断报文 |
-| 最近接收、接收记录 | 分别查看 MDC1200 台号或 APRS 台站和消息列表，长短信上下翻页 |
+| No signaling | Ordinary FM voice |
+| MDC1200 | Displays incoming PTT IDs. With a local ID set, holding PTT sends one ID burst before voice. 0000 is receive-only. |
+| APRS → RX only | Receives positions and messages. PTT is inhibited. |
+| APRS → Position | Hold PTT to send one manually entered position. TX stops automatically. Release and press again to repeat. |
+| APRS → Message | Hold PTT to send the edited message. Releasing early truncates the packet, as in position mode. |
+| Recent ID / Received | View the latest MDC1200 ID or browse APRS stations and messages. Use the arrows to page through long messages. |
 
-MDC1200 先在「本机 ID」输入四位十六进制台号。APRS 先在「本机呼号」设置本机呼号，可加 SSID 1–15，SSID 0 省略。发位置时，在「固定位置」输入纬度六位和经度七位，单位为度、分及百分之一分。上键切换 N/S，下键切换 E/W。比如 3112001213000 对应 31°12.00′N、121°30.00′E。发短信时，分别设置「目标呼号」和「短信内容」。保存后再选择收发模式。
+For MDC1200 enter four hexadecimal digits under Radio ID. For APRS set My call with an optional SSID of 1–15. Omit SSID 0. For a position, enter six latitude digits and seven longitude digits in degrees, minutes and hundredths of a minute. Up toggles N/S and down toggles E/W. For example, 3112001213000 represents 31°12.00′N, 121°30.00′E. To send a message, set To call and Message. Save the parameters before choosing the operating mode.
 
-呼号、位置和短信编辑框会带入当前值。本机 ID 显示原值，输入第一位后替换原值，字母模式下用 2 和 3 输入 A–F。用 # 在数字和字母之间切换，字母模式按 2–9 连击选字母，700 ms 后可输入同键下一个字母。1 输入连字符或标点，0 输入空格，星号回删。菜单确认，返回放弃。最近收到的台号或呼号在主屏显示约 10 秒。
+Editors start with the current callsign, position or message. The first digit replaces the displayed radio ID. In letter mode use 2 and 3 for A–F. Press # to change between digits and letters. Tap 2–9 repeatedly to select a letter and wait 700 ms before entering the next letter on the same key. Key 1 enters a hyphen or punctuation, 0 a space and star deletes. MENU confirms and BACK cancels. A newly received ID or callsign appears for about 10 seconds.
 
-也可在「设置 → 串口调试」输入下列命令。示例仅用于测试，请替换呼号、台号、位置和收件人。退出串口页后在机器菜单选择模式，串口命令不会直接发射。
+The following commands also work under Settings → Serial console. Replace the example ID, callsign, location and recipient. Exit the console and select the mode on the radio. These commands never key the transmitter.
 
     mdc id 1234
     aprs call N0CALL-7
@@ -148,94 +157,142 @@ MDC1200 先在「本机 ID」输入四位十六进制台号。APRS 先在「本�
     packet
     exit
 
-- MDC1200 支持单包 PTT ID、CRC、卷积校验、交织和单个错误符号纠正。接收不依赖 HF6853。
-- APRS 使用 AX.25 UI、HDLC、NRZI 和 FCS，支持未压缩位置（包括带时间戳的接收帧）及最多 67 字符的普通 ASCII 短信。设置本机呼号后只显示匹配该呼号及 SSID 的短信。CPS 可设置直发或最多两跳 AX.25 转发路径。短信无编号，不自动确认或重试。暂不解析 Mic-E 或压缩坐标。
-- APRS 发射通过 TMR7 以 1200 baud 切换 BK4819 音调发生器，目标为 1200/2200 Hz。接收使用 BK4819 的 1200/2400 Hz 解调档接收 2200 Hz 空号音，容差待实测。MDC1200 使用 1200/1800 Hz FFSK 档。两者互斥，共用原有 PTT、低压、只收、忙信道、校准、频段和发射限时检查。
-- 主机测试覆盖编码和错误帧，QEMU 模拟寄存器、FIFO、定时器完成通知及按键。首次台架测试需核对音调、频偏、FIFO 顺序、同步极性、PTT 释放及与独立接收机的互通。参考 [MDC1200 位序](https://github.com/OneOfEleven/uv-k5-firmware-custom/blob/main/mdc1200.c)、[BK4819 寄存器](https://github.com/OneOfEleven/uv-k5-firmware-custom/blob/main/driver/bk4819-regs.h) 和 [TA1JS 的 APRS 兼容性记录](https://github.com/bcanata/uv-k5-firmware-ta1js)。
+- MDC1200 supports single-packet PTT ID, CRC, convolutional checks, interleaving and single-symbol error correction. Reception runs independently of the HF6853.
+- APRS uses AX.25 UI, HDLC, NRZI and FCS. It supports uncompressed positions, timestamped position reception, Mic-E decoding and plain ASCII messages up to 67 characters. A message matching the local callsign and SSID is marked `->ME`. Other messages can still appear. Compressed coordinates fall back to the raw information field. CPS supports direct transmission or up to two AX.25 hops. Messages have no sequence number, automatic acknowledgment or retry.
+- TMR7 switches the BK4819 tone generator at 1200 baud for Bell 202 APRS TX at 1200/2200 Hz. MDC1200 uses 1200/1800 Hz FFSK. Both receive through the BK4819 1200/1800 Hz FFSK setting with de-emphasis and Tone2 disabled. Only one mode can run at a time. Both retain the usual PTT, low-voltage, RX-only, busy-channel, calibration, band and TX timeout checks.
+- Host tests cover encoding, Mic-E reception and malformed frames. QEMU models registers, FIFO, timer completion and keypresses. When testing another board, check tones, deviation, FIFO order, sync polarity, PTT release and interoperability with an independent receiver. See [MDC1200 bit order](https://github.com/OneOfEleven/uv-k5-firmware-custom/blob/main/mdc1200.c), [BK4819 registers](https://github.com/OneOfEleven/uv-k5-firmware-custom/blob/main/driver/bk4819-regs.h) and [TA1JS APRS compatibility notes](https://github.com/bcanata/uv-k5-firmware-ta1js).
 
-## 串口调试与 SWD
+## Serial console and SWD
 
-正常模式使用原机编程口的 PA11 TX，115200 baud、8N1。每秒、检测到新按键或射频状态变化时输出一行文本，包含当前页、工作模式、信道槽位、接收频率、HF6853 和射频状态、电压，以及按键事件的位掩码。`LED=` 读取 GPIO 实际输入电平，显示 PA13、PA14、BOTH、OFF 或 SWD。仅观察时连接适配器的 RX 和 GND。
+Normal operation outputs text on PA11 TX at 115200 baud, 8N1. Every second, on a new keypress or when RF status changes, a line reports the page, mode, slot, RX frequency, HF6853 and RF state, voltage and key event mask. `LED=` reports the actual GPIO input levels as PA13, PA14, BOTH, OFF or SWD. For passive monitoring connect only adapter RX and GND.
 
-启动时开放 SWD 10 秒。到期时若 `DHCSR.C_DEBUGEN` 已置位，保留 SWD，直到调试器清除该位。空闲到期后切到灯控 GPIO。本次开机期间由 Shell 的 `swd on` 再打开，保持到 `swd off` 或重启。判断依据是调试器打开了暂停调试功能，直接拔掉调试器时该位可能仍为 1。SWD 使用期间，红绿两路引脚交给调试器。 [ARM Cortex‑M 调试状态](https://support.lauterbach.com/kb/articles/arm-is-there-a-register-on-cortex-cores-that-can-be-used-by-the-target-program-to-detect-if-a-)
+SWD starts enabled for 10 seconds. If `DHCSR.C_DEBUGEN` is set at expiry, the pins stay assigned to the debugger until that bit clears. Unplugging the debugger can leave it set. Otherwise both pins switch to LED GPIO. During that boot, `swd on` restores SWD until `swd off` or a restart. See [Cortex‑M debug status](https://support.lauterbach.com/kb/articles/arm-is-there-a-register-on-cortex-cores-that-can-be-used-by-the-target-program-to-detect-if-a-).
 
-先启动电脑端脚本，再在电台打开「设置 → 串口调试」。出现 `DM-UV4R CONSOLE 1` 后输入命令。PA12 平时是物理 PTT，只有进入调试或 CPS 服务、收发通路停止后才接通 USART6 RX。退出页面后恢复 PTT。
+Run the host script from the repository root before opening Settings → Serial console on the radio. Enter commands after `DM-UV4R CONSOLE 1`. PA12 normally serves as PTT. It switches to USART6 RX only after entering the console or CPS service and stopping radio operation. Leaving the page restores PTT. Replace example port names with your own.
 
 ```sh
 python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2010
 python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2010 -c 'swd on' -c 'status' -c 'exit'
 ```
 
-| 命令 | 行为 |
+| Command | Behavior |
 | --- | --- |
-| `help` | 显示命令和参数。 |
-| `status` | 显示工作区、模式、槽号、接收频率、电池、HF6853 和 UART 丢包计数。 |
-| `lang [auto\|zh\|en]` | 查询或切换机身界面语言（`auto` 自动检测中文字库，`zh` 中文，`en` 英文），修改立即生效并持久化。 |
-| `led 13`、`led 14`、`led off` | 无需发射，分别点亮 PA13、PA14 两秒或提前结束。SWD 占用时拒绝。 |
-| `swd status`、`swd on`、`swd off` | 检查、开启或关闭调试复用。 |
-| `vfo set 146.52000` | 设置当前 A/B 工作区的模拟 VFO，同频收发，运行配置留在 RAM。 |
-| `channel show 26`、`channel select 26` | 查看原厂槽号的制式和收发频率，或选为当前信道。 |
-| `channel store 1024` | 将当前模拟工作参数写入空槽，回读核对内容。 |
-| `codeplug info`、`codeplug record 26` | 查询码表布局，或以十六进制读取一条完整的 48 字节记录。 |
-| `exit` | 返回设置菜单。也可按机身返回键退出。 |
+| `help` | List commands and arguments. |
+| `version` | Show the running controller build and query HF6853. In `OK FW=v0.4.0 HF=02000000`, the baseband is 2.0.0.0. `HF=NA` means no fresh reply. |
+| `status` | Show side, mode, slot, RX frequency, battery, HF6853 and UART drop counters. |
+| `lang [auto\|zh\|en]` | Query or change language. `auto` detects the Chinese font, `zh` selects Chinese and `en` selects English. Changes take effect immediately and persist. |
+| `led 13`, `led 14`, `led off` | Light PA13 or PA14 for two seconds without transmitting, or stop the test early. Unavailable while SWD owns the pins. |
+| `swd status`, `swd on`, `swd off` | Inspect, enable or disable the debug pin function. |
+| `vfo set 146.52000` | Set a simplex FM VFO on the active side in RAM. |
+| `channel show 26`, `channel select 26` | Inspect mode and RX/TX frequencies for a factory slot, or select it. |
+| `channel store 1024` | Write the current FM parameters to an empty slot and verify by readback. |
+| `codeplug info`, `codeplug record 26` | Show the layout or read one full 48-byte record in hexadecimal. |
+| `exit` | Return to Settings. The physical BACK key also exits. |
 
-设备端命令按行处理，接受 CR、LF、CRLF 以及退格，最长 99 字节。`channel store` 沿用 `0x4000` 开始的原厂 48 字节记录和 1–1024 的槽号，仅编程空槽并最后提交模式字节。原 CPS 入口继续使用独立的服务页面。
+The line parser accepts CR, LF, CRLF and backspace, with a 99-byte limit. `channel store` uses factory 48-byte records beginning at `0x4000` and slots 1–1024. It programs only empty slots and commits the mode byte last. CPS has its own service pages.
 
-### HF6853 实时调测
+### Live HF6853 diagnostics
 
-开机即记录主控与数字模块之间的完整帧。进入「设置 → 串口调试」后默认暂停射频，可以先读取开机记录。选好数字信道后用 `hf on` 恢复数字接收。USART6 RX 与 PTT 共用 PA12，整个调试页面禁发。串口断开后电台仍在调试页面，可重新连接或按返回键退出。
+The main controller records complete frames exchanged with the digital module from startup. Settings → Serial console initially pauses RF so you can inspect the startup log. Select a digital channel and use `hf on` to resume digital RX. TX stays disabled throughout the console session because USART6 RX shares PA12 with PTT. Disconnecting the cable leaves the console page open. Reconnect or press BACK to leave.
 
-先在电脑运行以下命令，再打开调试页面。示例假设槽号 4 是有效数字信道，端口和槽号按实际情况替换。
+Start this command on the host before opening the console page. Substitute a valid DMR slot and your serial port for the example values.
 
 ```sh
 python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 -c 'channel select 4' -c 'hf on' --watch 15
 ```
 
-页面已打开时用 `--attach` 重连。等待 `status` 显示 `RF=LISTENING` 或 `RF=RECEIVING` 后，可以只抓一次模块重启过程。
+If the page is already open, reconnect using `--attach`. Wait for `status` to report `RF=LISTENING` or `RF=RECEIVING` before capturing a module restart.
 
 ```sh
 python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach -c status -c 'hf stats'
 python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach -c 'hf clear' -c 'hf restart' --watch 12
 ```
 
-| 命令 | 行为 |
-|---|---|
-| `hf on` / `hf off` | 启用数字接收或暂停接收。运行时用 `channel select N` 切换数字信道，选择模拟信道或 VFO 自动停止实时模式。 |
-| `hf version` / `hf quality` | 请射频任务发送版本或质量查询。 |
-| `hf restart` | 重启数字模块，重放开机序列和当前数字信道配置。可从数字错误状态重试。 |
-| `hf stats` | 最近收到的版本、有效帧、坏帧、超时、写失败、模块串口丢弃事件和跟踪覆盖计数。主动清队列不计入 `BAD`，残帧超时仍计入。 |
-| `hf uart` | USART3 开机累计值。`ORE` 为硬件接收溢出，`FE` 为帧格式错误，`NE` 为噪声，`PE` 为奇偶校验错误，`FULL` 为软件队列满，`PEAK` 为队列峰值字节数（容量 1024）。一次丢弃可能同时触发多个硬件标志。 |
-| `hf trace` / `hf clear` | 每次取走最早的至多 8 帧，或清空记录并重置覆盖计数。 |
-
-`OK queued` 表示射频任务已接单。模块的实际响应通过 `hf trace` 或 `--watch 秒数` 查看，0 表示持续轮询到 Ctrl-C。原始记录格式为 `HF 毫秒 TX|RX 完整十六进制帧`，每批以 `OK LOST=N` 结束。时间取自开机后的系统 tick，TX 表示主控写完帧，RX 表示主控收到并校验通过。帧内第 4 字节在请求、回复和事件中的含义不同。4 KiB 环形缓冲满时覆盖最旧的完整记录，LOST 统计覆盖帧数，DROP 统计模块串口丢字节数。抓取结果只保存在 RAM，需归档时可重定向电脑端输出。
-
-## 短信存储范围
-
-草稿保留 `0xD7000–0xDDFFF` 的 112 个原格式槽。达到上限时显示 `DRAFTS FULL`。预设删除只擦写 `0xD6000–0xD6FFF`，并保持其余预设的顺序。已被旧固件写进收件箱区域的草稿留在原地址，需根据实际 NOR 数据判断是否可恢复。
-
-写入后会回读核对。遇到写入错误，可按页面提示重试。预设删除的待写内容保存在 RAM，执行中掉电仍可能丢失该扇区的预设，需要实机验证擦写。
-
-## 原厂信道与模拟接收
-
-| 原厂地址 | 用途 |
+| Command | Behavior |
 | --- | --- |
-| `0x08010A50`、`0x080123E8` | 每槽 48 字节。信道区从 SPI NOR `0x4000` 起，VFO 从 `0x1C000` 起。字节 0 高两位是模式，`+5` 和 `+9` 是小端 RX/TX 频率，以 10 Hz 为单位。 |
-| `0x08012394`、`0x08010F14`、`0x08004014` | 依次检查 SPI NOR `0x0000` 和 `0x1000` 的校准标记 `0x9A`，并取所需频段校准，含频率偏移和静噪参数。两个副本均不可用时使用原映像 `0x08023FDC` 对应字段。 |
-| `0x0801D860`、`0x08004214`、`0x08004078` | 切换板级模拟通路、初始化 BK4819，再写入频率、滤波和静噪。调谐后回读频率寄存器，失败时保持静音并显示错误。 |
-| `0x08003814`、`0x080038D0`、`0x08008DE8` | 从信道 `+13` 和 `+15` 取 RX/TX 亚音设置，写入 BK4819 的 CTCSS 或 DCS 配置，读取检测结果。 |
-| `0x0800457C`、`0x080043A4`、`0x08014C82` | 读取载波和原始 RSSI，根据载波、亚音匹配和监听键控制扬声器。 |
-| `0x080046C4`、`0x08004680`、`0x08004370` | 调谐 TX 频率，使用原厂宽窄带频偏、麦克风增益和功放表，切入发射后在松开 PTT 时恢复 RX。 |
-| `0x08005F7C`、`0x08012368` | 复用设置里的禁发频段、信道禁发标志和信道发射限时。缺省开发 VFO 的限时为 60 秒。 |
+| `hf on` / `hf off` | Enable or pause digital RX. Switch digital channels with `channel select N`. Selecting FM or VFO stops live mode. |
+| `hf version` / `hf quality` | Queue a baseband version or quality query during live DMR RX. Use `version` for a direct reply with both firmware versions. |
+| `hf restart` | Restart the digital module and replay startup and current DMR configuration. Also retries after a digital error. |
+| `hf stats` | Show the latest version, good and bad frames, timeouts, write failures, UART drops and trace overwrites. Deliberate queue flushes do not increment `BAD`. Partial frame timeouts do. |
+| `hf uart` | Show USART3 totals since boot. `ORE` means hardware overrun, `FE` framing error, `NE` noise, `PE` parity error, `FULL` software queue full and `PEAK` peak queued bytes out of 1024. One dropped byte may set several flags. |
+| `hf trace` / `hf clear` | Remove and display up to eight oldest frames, or clear the log and reset its overwrite counter. |
 
-模拟接收在 HF6853 结束开机命令阶段后启动。HF6853 就绪超时并断电后也可进入 FM。FM 独占模拟通路期间延后模块重启，退出时归还通路。电池无有效读数时保留接收，发射要求电压有效，低至 6.0 V 禁发，恢复到 6.4 V 解除禁发。
+`OK queued` acknowledges the request in the radio task. Inspect the module reply using `hf trace` or `--watch SECONDS`. Zero polls until Ctrl-C. Records take the form `HF milliseconds TX|RX full-hex-frame`. Each batch ends with `OK LOST=N`. Time comes from system ticks since boot. TX marks a completed controller write and RX a verified incoming frame. Byte four has different meanings for requests, responses and events. The 4 KiB ring buffer overwrites the oldest complete records. LOST counts overwritten frames and DROP counts lost module UART bytes. The log lives in RAM. Redirect host output to archive it.
 
-FM 发射要求读到可用的原厂设置和功放校准，并通过频率寄存器回读。扫频时保持接收。当前以物理 PTT 控制发射，收发转换和实际功率待实机测量。 [BK4819 寄存器表](https://alfaexploit.com/files/BK4819V3Registers_List_20201218.pdf)
+### HF6853 serial bridge
 
-## HF6853 行为
+**For Web CPS**, open Serial console. When “Hold MENU for BB” appears, release all keys and click Next in the [baseband wizard](../hf685x/README.md#applying-a-binary-patch). Hold MENU only after CPS requests confirmation. To check versions, use Read current firmware versions without opening the bridge or enabling `hf on`.
 
-本工程按 `dumper-restorer/factory/firmware.hex` 的普通开机路径 `0x08007F14` 实现已确认的上电和 UART 操作，命令名及载荷保持为不解释的字节。串口为 USART3，115200 baud、8N1。先等待 `0x1A` 的状态字节为零，再依次发以下帧。就绪和应答超时按 3000、1000、100 个原计数值对应的名义毫秒移植，实际原机间隔仍待串口实测。
+For HF updates, power on normally and open Settings → Serial console. Holding PTT at startup selects the AT32 main controller updater. The console disables physical PTT. If `hf on` is active, send `hf off` and wait for radio activity to stop. In bridge mode the main controller suspends HF startup commands, AT frame processing and automatic restarts. Both ports run at **115200 8N1 without flow control**.
 
-| 原调用处 | UART 发送帧 |
+**The standard build requires a two-second hold of the four-dot MENU key for bidirectional updates.** Hold it on the console page and wait for “Waiting for PC” before starting the HF updater. Alternatively, request the bridge from the host and then hold MENU at the prompt. BACK cancels. Unconfirmed requests expire after 20 seconds. A tap, a key combination or a key already held before the prompt will not confirm. Approval lasts for one connection.
+
+| Command | Behavior | Exit |
+| --- | --- | --- |
+| `hf bridge probe` | Power-cycle the module and send only the fixed connection request for up to 800 ms. Host data cannot reach the module. | Automatic return to console |
+| `hf bridge rx` | Forward only HF → host and discard host input. For a reader already streaming data. | Hold BACK for two seconds |
+| `hf bridge flash` | Request physical confirmation. Bidirectional forwarding starts after `OK HF BRIDGE FLASH 115200`. The first host byte triggers HF power-up. | Automatic after 30 seconds without a connection, three seconds of silence after a handshake alone, or three seconds of silence after a recognized final verification response |
+
+Run these commands from the repository root with your own port. Start the first command before opening the radio console. Run the second with the console already open and hold MENU when prompted to test the end-to-end handshake. Both tests request only a connection.
+
+```sh
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 -c 'hf bridge probe'
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach --check-bridge
+```
+
+`--check-bridge` waits for `WAIT HF MENU 2s 20s` and the complete FLASH banner, sends the connection request and waits for the console to return. To hand the port to a separate updater, use the next command. The script releases the port after physical confirmation. Skip it if you opened the bridge directly on the radio.
+
+```sh
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach -c 'hf bridge flash'
+```
+
+During bidirectional forwarding, Enter, Ctrl-C and `exit` are binary data. Wait for the console page to return before using `--attach`. Keep CPS and the main controller flashing script closed while the bridge is active.
+
+Automatic completion detection supports the V1.0.16 frame format for FM100B .32. Hardware tests covered connection, CRC reads and automatic return after a two-sector update. Serial silence during erase or programming does not end the session. If the format is unknown, framing is lost or final verification never arrives, confirm that the updater has finished and the module has stopped writing. Wait for at least three seconds without host transmissions, then hold BACK for two seconds.
+
+**Write risk.** The bridge does not validate packages, addresses or CRC values. Check the result in the HF updater. Use the HF update protocol at 115200 throughout. Never send a raw BIN. The factory V1.0.16 updater may erase automatically after a handshake. Do not use it to test connectivity. A successful handshake does not establish recovery after application damage. See the [HF6853 Flash map](../hf685x/README.md).
+
+#### Temporary HF lab build
+
+Run `make -C firmware hf-lab`. This creates a separate controller package at `firmware/build/hf-lab/dmuv4r-panel-ptt-app.bin`. The standard build retains MENU confirmation. Use the lab build only with a trusted host. Open Settings → Serial console and check for `hf bridge lab`. Use `--attach` only while the console is open and idle. PA12 normally serves as PTT.
+
+```sh
+python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach --check-lab
+```
+
+`--check-lab` tests the handshake and waits for automatic return. Alternatively, use `hf bridge info` to identify the lab build and `hf bridge lab` to start bidirectional forwarding directly. Wait for `OK HF BRIDGE LAB 115200` before sending binary data. The standard `hf bridge flash` command still requires confirmation. The exit conditions above apply. The bridge ignores text command syntax while forwarding binary data.
+
+During one-way `hf bridge rx` monitoring on the lab build the host can send `hf bridge stop\r` to return to the console. Other input never reaches HF. Wait for `OK HF BRIDGE CLOSED` and the prompt before starting another session. The public [HF6853 receiver](../hf685x/dumper/listen.py) is passive and sends no exit command.
+
+## SMS storage boundaries
+
+Drafts use 112 factory-format slots at `0xD7000–0xDDFFF`. At capacity the UI displays `DRAFTS FULL`. Preset deletion rewrites only `0xD6000–0xD6FFF` and preserves the order of surviving presets. Drafts written into the inbox area by older firmware remain there. Their recoverability depends on the actual NOR contents.
+
+Writes are verified by readback. Retry failed writes when prompted. Pending preset changes live in RAM, so power loss during deletion may lose that sector’s presets. Hardware validation of interrupted writes remains pending.
+
+## Factory channels and analog reception
+
+| Factory addresses | Behavior |
+| --- | --- |
+| `0x08010A50`, `0x080123E8` | 48-byte slots. Channels start at SPI NOR `0x4000` and VFO at `0x1C000`. The top two bits of byte 0 select the mode. Little-endian RX and TX frequencies at `+5` and `+9` use 10 Hz units. |
+| `0x08012394`, `0x08010F14`, `0x08004014` | Check calibration marker `0x9A` at SPI NOR `0x0000` then `0x1000`. Load band data including frequency offset and squelch. If both copies are unusable, fall back to the fields corresponding to factory image address `0x08023FDC`. |
+| `0x0801D860`, `0x08004214`, `0x08004078` | Switch the analog path, initialize the BK4819, then set frequency, filters and squelch. A failed frequency register readback leaves audio muted and displays an error. |
+| `0x08003814`, `0x080038D0`, `0x08008DE8` | Read RX/TX tones at channel offsets `+13` and `+15`, configure BK4819 CTCSS or DCS and read the detector result. |
+| `0x0800457C`, `0x080043A4`, `0x08014C82` | Read carrier and raw RSSI. Carrier, tone match and monitor control the speaker. |
+| `0x080046C4`, `0x08004680`, `0x08004370` | Tune TX, apply factory wide/narrow deviation, microphone gain and PA tables, switch to TX and restore RX on PTT release. |
+| `0x08005F7C`, `0x08012368` | Honor blocked TX bands, channel TX inhibit and timeout. The default development VFO limit is 60 seconds. |
+
+Analog reception begins after the HF6853 startup command phase. FM also works after an HF6853 readiness timeout and module power-off. Module restart waits while FM owns the analog path. Leaving FM releases the path. With no valid battery reading, RX remains available but TX is blocked. Low voltage inhibits TX at 6.0 V and clears at 6.4 V.
+
+FM transmission requires valid factory settings, PA calibration and frequency register readback. Scanning stays in receive mode. Physical PTT controls TX. Switching and actual power levels still need measurement. See the [BK4819 register table](https://alfaexploit.com/files/BK4819V3Registers_List_20201218.pdf).
+
+## HF6853 behavior
+
+The addresses and six startup frames below describe the factory V3.16 **controller** code and commands it sends to the baseband. The baseband application has its own [physical NOR offsets](../hf685x/README.md#flash-map).
+
+The implementation follows the power and UART sequence observed on the normal boot path at `0x08007F14` in `dumper-restorer/factory/firmware.hex`. It preserves the original command bytes and payloads on USART3 at 115200 baud, 8N1. After the `0x1A` status byte reaches zero it sends the following frames in order. Readiness and response timeouts use nominal millisecond values of 3000, 1000 and 100 based on the factory counters. Actual factory timing still needs serial measurement.
+
+| Factory call site | UART frame sent |
 | --- | --- |
 | `0x08007F60` | `68 25 01 01 95 C8 00 01 01 10` |
 | `0x08007F68` | `68 57 01 01 86 A5 00 02 00 00 10` |
@@ -244,13 +301,17 @@ FM 发射要求读到可用的原厂设置和功放校准，并通过频率寄�
 | `0x08007F7A` | `68 49 01 01 85 B3 00 02 01 00 10` |
 | `0x08007F80` | `68 4C 01 01 95 A1 00 01 01 10` |
 
-六帧也通过执行原映像做了交叉核对。QEMU 从 `0x08007F60` 执行原始指令，在 `0x08006C8C` 的 UART 发送入口读取帧，并由 GDB 注入原程序等待的应答状态。记录的六帧与新实现的测试向量一致。该验证覆盖正常开机命令和校验，未连接真实 HF6853。
+To cross-check the six frames, QEMU ran the original instructions from `0x08007F60` and captured frames at UART send entry `0x08006C8C`. GDB supplied the expected reply state. The frames matched the new test vectors. That test covered normal startup commands and checksums without a physical HF6853.
 
-DMR 信道配置沿用 `0x0801ADF6` 的 UART 发送顺序。联系人取 SPI NOR `0x5E000`，收组列表取 `0xC6000`，设置区取 `0x2000` 或备份 `0x3000`。`0x5D` 和空接收组 `0x84` 保留零校验字段，收到应答或到达原等待期限后继续。开发版要求其他常规配置命令确认成功。PTT 发射和释放按 `0x08006CF0` 封装同一联系人载荷，状态字段依次为 `01` 和 `FF`。界面显示来话 ID 和目标 ID。松开 PTT 后若等不到发射结束事件，会断开模块电源并重新走原开机流程。
+DMR configuration follows the UART order at `0x0801ADF6`. Contacts come from SPI NOR `0x5E000`, RX groups from `0xC6000` and settings from `0x2000` or backup `0x3000`. Command `0x5D` and the empty RX group `0x84` keep zero checksum fields and proceed after a reply or the factory timeout. Other regular configuration commands require a successful acknowledgment. PTT press and release follow `0x08006CF0` with the same contact payload and status fields `01` and `FF` respectively. The UI displays caller and target IDs. If the TX-end event fails to arrive after release, the firmware power-cycles the module and replays startup.
 
-在 QEMU 中用模拟码表和应答执行了原固件的信道选择、按下及释放 PTT 例程。截取的 13 条配置帧和两条 PTT 帧已作为新固件的逐字节测试向量，包含原厂固定帧的零校验字段。调试器到位后需核对真实应答、收发状态和音频。低功耗及 DMR 芯片更新留待后续实现。
+QEMU ran factory channel selection and PTT press/release with a simulated codeplug and replies. Thirteen configuration frames and two PTT frames serve as byte-for-byte test vectors, including the factory zero checksums. Simulation cannot validate over-the-air behavior or audio. The controller supports the update bridge described above. Low-power operation remains pending.
 
-## 构建和验证
+## Build and test
+
+Release builds embed the release tag in the controller. Local builds use `git describe --tags --always --dirty` or `dev` when Git metadata is unavailable. Set `FW_VERSION` to override this value.
+
+Run these commands in `firmware/`. Normal builds and tests do not require the factory HEX. The next section describes the additional files needed for local PTT packaging.
 
 ```sh
 make
@@ -258,61 +319,66 @@ make test
 make qemu-smoke
 ```
 
-需要 Arm GNU Toolchain 和 Make。首次 `make` 从 GitHub 获取 Makefile 中固定提交的两个依赖。离线构建可传入已解包的源码目录。
+Install the Arm GNU Toolchain and Make. The first `make` fetches the two dependencies pinned in the Makefile from GitHub. For an offline build, point Make at unpacked source trees.
 
 ```sh
 make FREERTOS=/path/to/FreeRTOS-Kernel AT32=/path/to/AT32F423_Firmware_Library
 ```
 
-日常开发用 `make -C firmware -j4 package`。Make 按源文件和实际包含的头文件重编受影响的对象，复用其余对象。如果输入没有变化，直接复用现有升级包。macOS 上快速连续构建可用 GNU Make 4 的 `gmake`，系统自带的 GNU Make 3.81 只按秒比较文件时间。
+From the repository root, use `make -C firmware -j4 package` for incremental packaging. Make rebuilds objects affected by changed sources or included headers and reuses the rest. With unchanged inputs it reuses the package. For fast successive macOS builds, GNU Make 4 (`gmake`) avoids the one-second timestamp granularity of the bundled GNU Make 3.81.
 
-FreeRTOS Kernel 按 MIT 许可证提供。AT32 SDK 附有 Clear BSD 许可证，BSP 源文件还包含 Artery 的版权与使用声明。分发包含这些依赖的产物时，应按上游条款保留适用的声明。 [FreeRTOS LICENSE](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/9b777ae5c5b8e9e456065a00294d1e5f5f9facf5/LICENSE.md) · [AT32 SDK LICENSE](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/LICENSE) · [Artery BSP 文件声明](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/libraries/drivers/src/at32f423_gpio.c)
+The [FreeRTOS Kernel license](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/9b777ae5c5b8e9e456065a00294d1e5f5f9facf5/LICENSE.md) is MIT. The [AT32 SDK license](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/LICENSE) is Clear BSD. BSP files also carry [Artery copyright and usage notices](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/libraries/drivers/src/at32f423_gpio.c). Retain applicable upstream notices when distributing artifacts that include those dependencies.
 
-`make test` 验证 HF6853 开机帧、重试和错误处理，以及 V3.16 记录解析、扫频计时、CTCSS/DCS 判决、原厂 DCS 编码、CPS 只读帧和短信 NOR 写入边界与重试。`make qemu-smoke` 需要 QEMU 和 Python，在 Cortex‑M4F 替代板上执行射频状态机与生产版 UI。它覆盖 FM 调谐、发射、亚音静噪，DMR 配置、来话、发射释放，以及数字直选、锁键、载波与发射指示、菜单期间 PTT、串口/CPS 切换、DMR 配置重试和短信失败恢复。主机 LCD 测试核对 GBK 字形地址、点阵方向、边界裁切和大号频率。
+- `make test` checks HF6853 startup frames, retries, error handling, V3.16 record parsing, scan timing, CTCSS/DCS detection, factory DCS encoding, CPS read/write boundaries, SMS write boundaries and retries. Host LCD tests check GBK addresses, bitmap orientation, clipping and large frequency rendering.
+- `make qemu-smoke` requires QEMU and Python. It runs the radio state machine and production UI on a substitute Cortex‑M4F board. Coverage includes FM tuning, TX and tone squelch, DMR configuration, incoming calls and PTT release, direct numeric selection, key lock, carrier and TX indicators, PTT in menus, serial/CPS switching, live version replies, missing HF replies, DMR retries and SMS recovery.
 
-`build/dmuv4r-dev.elf` 带调试符号，`build/dmuv4r-dev.hex` 带地址，`build/dmuv4r-dev-app.bin` 的偏移零对应 `0x08002800`。这些构建产物只包含 FreeRTOS 应用。
+`build/dmuv4r-dev.elf` includes debug symbols. `build/dmuv4r-dev.hex` includes addresses. Offset zero of `build/dmuv4r-dev-app.bin` maps to `0x08002800`. These outputs contain only the FreeRTOS application.
 
-首次实机刷写的升级包从 `0x08002800` 起放入 FreeRTOS 应用，在后续地址保留对应原厂应用字节，包括内置字库和校准回退模板，再按原厂 PTT 协议补零至 246 KiB。上位机收到全部 246 个写块的确认。QEMU 使用实机 Bootloader 和该刷写包，验证已到达 FreeRTOS `main`。用户已确认实机启动，真实空口收发和保护区的刷写后读回仍待验证。
+The first hardware test package placed the FreeRTOS app at `0x08002800`, retained the remaining factory application bytes including internal fonts and calibration fallback templates, and padded with zeros to 246 KiB. The host received acknowledgments for all 246 blocks. QEMU reached FreeRTOS `main` using the hardware bootloader and that package. Startup was confirmed on the radio. This test alone did not verify over-the-air performance or post-flash readback of protected regions.
 
-中文面板、信道直选和指示灯版本装配在 `build/dmuv4r-panel-ptt-app.bin`，从 `0x08002800` 开始。包内的原厂字库和校准回退模板已逐字节核对，升级沿用 Bootloader 的应用区写入路径。该版本的 LCD 对比度、实体键和指示灯仍待上机验证。
+The panel build with Chinese display, direct channel selection and indicators uses `build/dmuv4r-panel-ptt-app.bin` starting at `0x08002800`. The original fonts and calibration fallback templates were compared byte for byte. The bootloader writes via its application update path. Check contrast, physical keys and indicators on each new hardware revision.
 
-## PTT 打包和烧录
+## PTT packaging and flashing
 
-普通编译和测试可从源码运行。准备本地升级包时，将自行取得的 V3.16 原厂 HEX 放在 `dumper-restorer/factory/firmware.hex`，将本机 SPI NOR 备份和清单放在 `dumper-restorer/radio-backup/`。这两个目录及生成的 PTT 升级包都由 Git 忽略。升级包含原厂程序和资源，仅用于本地刷写。
+**Release and local packages differ.** Web CPS embeds the standalone controller application from `make all` and zero-pads it to 246 KiB for PTT. This requires no factory HEX. The local `make package` and `flash.py` workflow below preserves some factory controller resources. Both write only the AT32 application area. Never select a baseband FM100B BIN as a controller image.
 
-在仓库根目录编译、打包并核对升级包。
+For local packaging, supply your own V3.16 factory HEX at `dumper-restorer/factory/firmware.hex`. Place your radio’s SPI NOR backup `spi-nor.bin` and manifest `spi-nor.json` under `dumper-restorer/radio-backup/`. Git ignores both directories and the generated PTT package. The package contains factory code and resources. Keep it local.
+
+Only `flash` checks the SPI backup. For a verified 16 MiB backup, create `spi-nor.json` beside the BIN with three top-level fields. Set `file` to `spi-nor.bin`, `bytes` to the number `16777216` and `sha256` to the lowercase digest recorded at capture. Web CPS and the controller Dumper CLI store the size and digest under `files["spi-nor.bin"]` in `backup.json`. Keep that original manifest intact.
+
+Build, package and verify from the repository root.
 
     make -C firmware package test qemu-smoke
     python3 -B firmware/tools/flash.py verify
 
-`make package` 先构建，再用 `tools/flash.py pack` 组装 246 KiB 升级包。脚本核对 V3.16 原厂镜像、应用地址、启动向量和编译产物，并保留 `0x08023FDC` 起的原厂资源。使用自定义构建目录时，给脚本传入 `--build DIR`，放在子命令之前。
+`make package` builds the application and calls `tools/flash.py pack` to assemble a 246 KiB package. The script checks the V3.16 factory image, application address, vectors and build outputs. It preserves factory resources starting at `0x08023FDC`. For a custom build directory pass `--build DIR` before the subcommand.
 
-关闭占用编程口的串口监视器。关机后按住 PTT 开机，等升级模式的绿灯点亮后松开 PTT，再运行下面的命令。PTT 与升级串口 RX 共用 PA12，持续按住会影响接收。
+Close serial monitors using the programming port. With the radio off, hold PTT while powering on. **Release PTT as soon as the green upgrade LED lights.** PTT shares PA12 with serial RX and holding it can interfere with reception. Replace the example device name before running the command.
 
     python3 -B firmware/tools/flash.py flash --port /dev/cu.usbserial-2010
 
-### macOS 编程线重连
+### Reconnecting a programming cable on macOS
 
-同一条 PL2303 编程线可能同时加载 AppleUSBPLCOM 和 PLCDCDriverData，出现 `/dev/cu.usbserial-2010` 和 `/dev/cu.PL2303-USBtoUART2010` 两个端口。实际设备名可能不同。若 Apple 端口可用且其他设备不依赖 Prolific 驱动，可在 PL2303Serial 中点「Deactivate Extension」。本机停用后重新枚举已确认只保留 Apple 端口。对应的 `/dev/tty.usbserial-2010` 与 `/dev/cu.usbserial-2010` 共用一个串口，编程使用后者。
+One PL2303 cable can bind to both AppleUSBPLCOM and PLCDCDriverData. It may appear as `/dev/cu.usbserial-2010` and `/dev/cu.PL2303-USBtoUART2010`. Actual names vary. If the Apple port works and no other device needs the Prolific driver, you can select “Deactivate Extension” in PL2303Serial. On the test Mac, re-enumeration then left only the Apple port. `/dev/tty.usbserial-2010` and `/dev/cu.usbserial-2010` refer to the same serial device. Use the latter for programming.
 
-电台进入 PTT 升级模式后，可用下列命令只测三次握手，不擦写。
+With the radio in PTT upgrade mode, test the three handshakes without erasing or writing.
 
-    python3 -B firmware/ptt.py probe --port /dev/cu.usbserial-2010
+    python3 -B firmware/tools/flash.py probe --port /dev/cu.usbserial-2010
 
-`flash` 和 `probe` 都会在首帧前等待串口空闲，丢弃短暂残留。每次 CONNECT 前清空接收队列。单个 `ff` 会让三帧握手从头开始，最多重试八次。若没有收到过 ACK，且出现持续重复字节、握手超时或连续 `ff` 重试耗尽，先关闭串口并重开一次。
+`flash` and `probe` wait for idle before the first frame, discard residual bytes and flush the RX queue before each CONNECT. A single `ff` restarts the three-frame sequence, up to eight restarts. If no ACK has arrived and the script detects a repeated byte stream, handshake timeout or exhausted `ff` retries, it closes and reopens the port once.
 
-若重开后同样失败，macOS 下脚本会尝试一次 USB 重新枚举。只处理指定串口对应的 PL2303（VID/PID `067b:2303`）。本机通过 Apple 命令行开发工具的 clang 临时编译 `tools/pl2303_macos.c`，使用 lsof 检查两个驱动的串口是否被占用。助手通过 IOKit 查找该串口的 USB 父设备，检查型号，重连后核对 USB 位置、设备实例变化和串口路径。不会重启 USB 集线器或卸载驱动。添加 `--no-usb-recovery` 可关闭自动重连。
+If reopening fails in the same way, macOS gets one USB re-enumeration attempt for the PL2303 at the selected port (VID/PID `067b:2303`). The script uses clang from Apple Command Line Tools to compile `tools/pl2303_macos.c` temporarily. It checks both driver ports with lsof. The helper uses IOKit to locate the USB parent and verify the model, then checks USB location, device instance change and port path. It leaves the hub and drivers in place. Use `--no-usb-recovery` to disable this step.
 
-任何一次握手已收到 ACK 后，都不会自动重新打开端口或重连 USB。收到异常单字节、ACK 后多余字节或持续混杂数据会中止。擦除和写入阶段不重试。
+After any handshake ACK, automatic port reopening and USB recovery are disabled. Unexpected single bytes, extra bytes after an ACK or persistent mixed traffic abort the operation. Erase and write steps are never automatically retried.
 
-也可关闭串口监视器、浏览器串口连接和其他用线程序后单独运行下列命令。该操作暂时断开这条编程线的所有串口，不发送任何串口数据。电台烧录或写频期间不要运行。
+For a manual reconnect, close all serial monitors, browser serial sessions and other cable users. The command briefly disconnects every port on this cable without sending serial data. Never run it during flashing or codeplug programming.
 
-    python3 -B firmware/ptt.py reconnect --port /dev/cu.usbserial-2010
+    python3 -B firmware/tools/flash.py reconnect --port /dev/cu.usbserial-2010
 
-若硬件失电、接口接触不良或系统拒绝重新枚举，仍可能需要人工处理。排查时保留首个错误和重连前后的设备实例编号。
+Loss of power, a loose connector or refusal by the OS may still require unplugging the cable. Keep the first error and the device instance numbers before and after reconnection when troubleshooting.
 
-### PTT 写入范围
+### PTT write boundaries
 
-`flash` 先核对现有升级包与当前构建、原厂镜像和 SPI NOR 备份清单，再以 115200 baud、8N1 打开串口。连续三帧握手收到确认后，Bootloader 擦除固定的主控应用区 `0x08002800–0x0803FFFF`。这个协议要求按顺序发送 246 个 1 KiB 写块，即使只有少数块有变化。擦除和每个写块收到 `0x06` 后直接发送下一帧，发生错误立即中止。电台 Bootloader、AT32 启动存储器以及外置 SPI NOR 都在这条擦写路径之外。
+`flash` checks the existing package against the current build and factory image, verifies the SPI NOR backup and manifest, then opens the port at 115200 baud, 8N1. After three consecutive handshake acknowledgments, the bootloader erases the fixed main controller application area `0x08002800–0x0803FFFF`. This protocol requires 246 sequential 1 KiB blocks even when only a few blocks changed. The host sends the next frame immediately after receiving `0x06` for erase or a write. Any error stops the transfer. The radio bootloader, AT32 boot memory and external SPI NOR lie outside this write path.
 
-出现 `246/246` 后，正常开机核对。若擦除后传输报错或中断，重新进入 PTT 升级模式，再从第一块开始运行同一条命令。
+After `246/246`, power on normally and check startup. If the transfer fails or is interrupted after erase, return to PTT upgrade mode and rerun the same command from the first block.
