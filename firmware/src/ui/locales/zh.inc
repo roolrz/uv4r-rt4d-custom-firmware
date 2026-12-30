@@ -117,7 +117,6 @@
 [STR_HF_VERIFY]                = "收到校验应答",
 [STR_HF_KEEP_POWER]            = "请勿断电",
 [STR_PC_PROGRAMMING]           = "电脑写频",
-[STR_PC_BACKUP]                = "电脑备份",
 [STR_ENTER_EMPTY_SLOT]         = "输入空槽号",
 [STR_WAITING_FOR_RADIO]        = "等待射频停止",
 [STR_DMR_RX_ONLY]              = "数字接收中",

@@ -35,8 +35,18 @@ uint32_t keypad_scan(KeypadIo io)
         io.delay_us(COLUMN_SETTLE_US);
     }
 
-    /* The stock decoder accepts one panel key at a time. PTT is independent. */
-    if ((keys & (keys - 1u)) || (io.read_rows() & 7u) != direct_rows) {
+    uint8_t final_rows = io.read_rows() & 7u;
+    /* PF1 is sampled with all columns released at both ends. If only
+     * MENU was down and all direct contacts are now up, this is a release
+     * sample. Marking it ambiguous would cancel the pending HOME tap.
+     * task_input still requires a second matching sample. */
+    if (keys == KEY_MENU && !final_rows) {
+        return 0;
+    }
+
+    /* Keep rejecting chords and mid-scan presses that can look like
+     * matrix contacts. PTT is independent. */
+    if ((keys & (keys - 1u)) || final_rows != direct_rows) {
         keys |= KEY_AMBIGUOUS;
     }
     return keys;

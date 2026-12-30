@@ -117,7 +117,6 @@
 [STR_HF_VERIFY]                = "CRC received",
 [STR_HF_KEEP_POWER]            = "Keep power on",
 [STR_PC_PROGRAMMING]           = "PC programming",
-[STR_PC_BACKUP]                = "PC backup",
 [STR_ENTER_EMPTY_SLOT]         = "Enter empty slot",
 [STR_WAITING_FOR_RADIO]        = "Waiting for radio",
 [STR_DMR_RX_ONLY]              = "DMR RX only",

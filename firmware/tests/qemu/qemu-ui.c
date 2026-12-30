@@ -120,9 +120,10 @@ static void stall_display(void)
     CHECK(frame_stalled);
 }
 
-enum { FRONT_GREEN = 0, FRONT_RED = 3, FRONT_FOUR_DOTS = 4 };
+enum { FRONT_GREEN = 0, FRONT_RED = 3, FRONT_FOUR_DOTS = 4, FRONT_NONE };
 static unsigned front_contact;
 static int front_column = -1;
+static unsigned release_after_settles;
 
 static uint8_t front_rows(void)
 {
@@ -134,12 +135,43 @@ static void front_drive(unsigned column, bool released)
     front_column = released ? -1 : (int)column;
 }
 
-static void front_delay(uint32_t us) { (void)us; }
+static void front_delay(uint32_t us)
+{
+    (void)us;
+    if (release_after_settles && !--release_after_settles)
+        front_contact = FRONT_NONE;
+}
 
 static void tap_front(unsigned contact)
 {
     front_contact = contact;
     tap(keypad_scan((KeypadIo){front_rows, front_drive, front_delay}));
+}
+
+static void check_menu_release(void)
+{
+    const KeypadIo io = {front_rows, front_drive, front_delay};
+    /* PF1 opens between the first and last direct-row reads. Exercise
+     * every settle interval through task_input and the HOME gesture. */
+    for (unsigned step = 1; step <= 8; ++step) {
+        front_contact = FRONT_FOUR_DOTS;
+        keys = keypad_scan(io);
+        vTaskDelay(55);
+        release_after_settles = step;
+        keys = keypad_scan(io);
+        vTaskDelay(10);
+        keys = keypad_scan(io);
+        vTaskDelay(55);
+        CHECK(!strcmp(lines[0], "菜单1/7"));
+        tap(KEY_BACK);
+        CHECK(!strcmp(large_frequency, "145.50625"));
+    }
+
+    /* A real chord during a pending tap must still cancel the shortcut. */
+    keys = KEY_MENU;
+    vTaskDelay(55);
+    tap(KEY_AMBIGUOUS | KEY_MENU | KEY_1);
+    CHECK(!strcmp(large_frequency, "145.50625"));
 }
 
 static void command(const char *text, const char *expected)
@@ -594,6 +626,7 @@ static void check_ui(void *argument)
     tap(KEY_5);
     CHECK(strcmp(large_frequency, "145.50625") == 0);
 
+    check_menu_release();
     keys = KEY_MENU;
     vTaskDelay(760);
     keys = 0;
@@ -824,7 +857,7 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     CHECK(strcmp(lines[0], "菜单7/7") == 0 && strcmp(channel_title, "设置") == 0);
     tap(KEY_MENU);
-    CHECK(strcmp(lines[0], "设置1/3") == 0);
+    CHECK(strcmp(lines[0], "设置1/2") == 0);
     tap(KEY_DOWN);
     tap(KEY_DOWN);
     tap(KEY_MENU);
@@ -839,13 +872,14 @@ static void check_ui(void *argument)
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_MENU);
-    CHECK(cps_active && strcmp(lines[32], "等待连接") == 0);
+    CHECK(cps_active && !strcmp(lines[0], "电脑写频") && !strcmp(lines[32], "等待连接"));
+    CHECK(!strcmp(lines[48], "R0 W0 E0"));
     unsigned writes_before_cps = status_writes;
     vTaskDelay(1100);
     CHECK(status_writes == writes_before_cps);
     tap(KEY_BACK);
     CHECK(!cps_active && status_writes > writes_before_cps && strstr(status_line, "PAGE=TOOLS"));
-    tap(KEY_UP);
+    CHECK(!strcmp(lines[0], "设置2/2") && !strcmp(lines[48], "电脑写频") && focus_y == 48);
     tap(KEY_UP);
     tap(KEY_MENU);
     CHECK(cps_active && strcmp(lines[0], "串口调试") == 0);
@@ -1087,7 +1121,7 @@ static void check_ui(void *argument)
     command("status\r", "RF=SERVICE-OFF");
     command("channel select 1024\r", "OK channel selected");
     command("exit\r", "OK bye");
-    CHECK(!cps_active && strcmp(lines[0], "设置2/3") == 0);
+    CHECK(!cps_active && strcmp(lines[0], "设置2/2") == 0);
     tap(KEY_UP);
     tap(KEY_UP);
     tap(KEY_UP);
@@ -1443,6 +1477,7 @@ static void check_menu_layouts(void)
         for (unsigned i=0; i<TOOL_COUNT; ++i) {
             lcd_begin();
             draw_tools(i,true,NULL);
+            if (i == TOOL_CPS) CHECK(!strcmp(lines[focus_y], TR(STR_PC_PROGRAMMING)));
         }
         for (unsigned i=0; i<DISPLAY_COUNT; ++i) {
             DisplaySettings d = {.cursor=i, .values={UI_LANG_PREF_EN,4,0,50,63}};

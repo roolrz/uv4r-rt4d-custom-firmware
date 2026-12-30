@@ -31,7 +31,7 @@ The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://git
 - **YSF DN** supports simplex group calls and experimental repeater access on memory channels. The display shows callsigns and DG-ID. See [YSF setup](#ysf-dn).
 - **Messages** browses four types of factory records, saves presets as drafts and deletes presets. The side keys scroll text rendered with the factory font. Records retain their original format. HF6853 SMS transfer and text editing are pending.
 - **Backlight** uses the factory brightness and timeout. Keypresses and incoming calls wake the display.
-- **CPS** uses USART6 for the factory handshake and 1 KiB reads. PA12 switches from PTT to serial RX on service pages. PC backup is read-only. PC programming enables writes to known codeplug partitions, buffers four blocks, writes one sector and verifies it by reading it back. Normal operation reports status on USART6 TX.
+- **CPS** uses USART6 for the factory handshake and 1 KiB reads. PA12 switches from PTT to serial RX on service pages. PC programming limits writes to known codeplug partitions, buffers four blocks, writes one sector and verifies it by reading it back. Normal operation reports status on USART6 TX.
 
 ## FreeRTOS tasks
 
@@ -72,7 +72,7 @@ FM and DMR use the following menu shortcuts.
 4. `Messages` opens DMR SMS or the FM data inbox.
 5. `Call log` opens DMR, MDC or APRS history according to mode.
 6. `Program (FM)` or `Program (DMR)` opens mode settings. BACK returns to the main menu when opened from there.
-7. `Settings` includes Display & keys, Global power, LED, Diagnostics, Serial console, PC programming and PC backup.
+7. `Settings` includes Display & keys, Global power, LED, Diagnostics, Serial console and PC programming.
 
 The green RX LED follows the FM carrier, DMR activity or an incoming YSF call matching the RX DG-ID. A mismatched FM tone keeps the speaker muted. PA13 drives TX and PA14 drives RX. While PTT is held on a split-frequency DMR channel, downlink activity cannot light the RX LED. Busy-channel lockout remains active. After a DMR PTT request the TX LED lights for up to 180 ms, then stays on once the baseband confirms TX. It goes out when TX ends. The initial flash alone does not confirm repeater access. SWD takes both pins while active. In GPIO mode both pins are driven low at idle.
 
@@ -87,9 +87,9 @@ The top knob controls power and volume. The separate four-dot key below the spea
 | Main menu | Navigate with the arrows, confirm with MENU and return home with BACK. FM and DMR have shortcuts 1–7. YSF has four entries in order, Program, Zones, Channels and Settings. Reception continues while browsing. |
 | Programming | FM offers settings, signaling, Save VFO, Save as channel and radio information. DMR offers settings and radio information. YSF offers DG-ID and radio information. VFO also allows switching between FM and DMR. |
 | Call dialer | Press green from DMR home or open Program (DMR) → DMR settings → Target. Use `▲`/`▼` to toggle the highlighted group/private type, enter the ID, clear with `#`, confirm with MENU or cancel with BACK. |
-| Settings | Display & keys puts language first (Auto, Chinese, English) with live preview and persistence. It also controls brightness, backlight timeout, contrast and auto-lock. Next come Global power, LED, Diagnostics, Serial console, PC programming and PC backup. |
+| Settings | Display & keys puts language first (Auto, Chinese, English) with live preview and persistence. It also controls brightness, backlight timeout, contrast and auto-lock. Next come Global power, LED, Diagnostics, Serial console and PC programming. |
 | DMR messages | MENU changes folders. Use the arrows to select a record. In presets, `#` saves a draft. Press `*` then MENU to delete. BACK cancels or exits. |
-| PC backup / PC programming | Open Settings → PC backup (read-only) or PC programming. Connect Web CPS when the waiting screen appears. BACK exits. |
+| PC programming | Open Settings → PC programming and connect Web CPS when Ready appears. To back up settings, read and export the project. R counts blocks read, W counts sectors written and E counts errors. Press BACK after reading. Restart as prompted after writing. |
 
 ### Restoring the channel and language after power-off
 

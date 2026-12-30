@@ -10,7 +10,11 @@
 #include "sms.h"
 
 /* Private types and functions shared by the UI task modules. */
-enum { TOOL_COUNT = 7, LIST_ROWS = 3 };
+enum { LIST_ROWS = 3 };
+
+typedef enum {
+    TOOL_DISPLAY, TOOL_POWER, TOOL_LED, TOOL_DIAGNOSTICS, TOOL_CONSOLE, TOOL_CPS, TOOL_COUNT
+} ToolItem;
 
 typedef enum {
     MENU_CONTACTS, MENU_ZONES, MENU_CHANNELS, MENU_MESSAGES,
@@ -246,7 +250,7 @@ void draw_serial_console(bool ready, bool live);
 void draw_channels(const RadioView *view, unsigned cursor, bool indexing, const char *notice);
 void draw_zones(unsigned cursor, const char *notice);
 void draw_details(RadioView *view);
-void draw_cps(bool ready, bool writing, bool restart, const Cps *cps);
+void draw_cps(bool ready, bool restart, const Cps *cps);
 
 int key_digit(uint32_t pressed);
 unsigned move_selection(unsigned selected, unsigned count, uint32_t pressed);

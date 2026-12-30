@@ -6,6 +6,8 @@
 
 static uint8_t contacts[4];
 static uint8_t direct;
+static uint8_t next_direct;
+static unsigned settles_before_change;
 static uint8_t released_rows;
 static int active_column = -1;
 static uint32_t clock_us;
@@ -41,6 +43,18 @@ static void drive_column(unsigned column, bool released)
 static void delay_us(uint32_t us)
 {
     clock_us += us;
+    if (settles_before_change && !--settles_before_change)
+        direct = next_direct;
+}
+
+static uint32_t transition(KeypadIo io, uint8_t from, uint8_t to, unsigned step)
+{
+    direct = from;
+    next_direct = to;
+    settles_before_change = step;
+    uint32_t result = keypad_scan(io);
+    assert(!settles_before_change && active_column == -1);
+    return result;
 }
 
 int main(void)
@@ -63,6 +77,17 @@ int main(void)
     }
     direct = 1;
     assert(keypad_scan(io) == KEY_MENU);
+    for (unsigned step = 1; step <= 8; ++step) {
+        assert(transition(io, 1, 0, step) == 0);
+        /* A closing PF1 contact can otherwise masquerade as a matrix key. */
+        assert(transition(io, 0, 1, step) & KEY_AMBIGUOUS);
+        assert(keypad_scan(io) == KEY_MENU);
+        assert(transition(io, 1, 2, step) & KEY_AMBIGUOUS);
+        assert(transition(io, 3, 0, step) & KEY_AMBIGUOUS);
+        contacts[0] = 2;
+        assert(transition(io, 1, 0, step) == (KEY_MENU | KEY_1 | KEY_AMBIGUOUS));
+        contacts[0] = 0;
+    }
     direct = 2;
     assert(keypad_scan(io) == KEY_SIDE1);
     direct = 4;

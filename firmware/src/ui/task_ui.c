@@ -87,7 +87,6 @@ static void task_ui(void *argument)
     bool service_ready = false;
     Console console = {0};
     uint32_t console_losses = 0;
-    bool cps_writing = false;
     bool cps_restart = false;
     bool was_receiving = false;
     TickType_t last_draw = 0;
@@ -609,28 +608,27 @@ static void task_ui(void *argument)
                 } else if (move) {
                     tool_cursor = move_selection(tool_cursor, TOOL_COUNT, pressed);
                 } else if (confirm) {
-                    if (tool_cursor == 0) {
+                    if (tool_cursor == TOOL_DISPLAY) {
                         display.cursor = 0;
                         display.editing = false;
                         display.values[DISPLAY_LANGUAGE] = (unsigned)ui_i18n_pref();
                         screen = DISPLAY_OPTIONS;
-                    } else if (tool_cursor == 1) {
+                    } else if (tool_cursor == TOOL_POWER) {
                         editing_user_power = true;
                         user_level = user_power();
-                    } else if (tool_cursor == 2) {
+                    } else if (tool_cursor == TOOL_LED) {
                         editing_led = true;
                         led_value = request.led_enabled;
-                    } else if (tool_cursor == 3) {
+                    } else if (tool_cursor == TOOL_DIAGNOSTICS) {
                         info_counters = false;
                         screen = INFO;
-                    } else if (tool_cursor == 4) {
+                    } else if (tool_cursor == TOOL_CONSOLE) {
                         screen = SERIAL_CONSOLE;
-                    } else {
+                    } else if (tool_cursor == TOOL_CPS) {
                         vfo_store_clear_pending();
                         workspace_owner = WS_CPS;
                         memset(&workspace.cps, 0, sizeof workspace.cps);
                         workspace.cps.sector = ui_sector;
-                        cps_writing = tool_cursor == 5;
                         cps_restart = false;
                         screen = CPS;
                     }
@@ -768,7 +766,7 @@ static void task_ui(void *argument)
             workspace.cps.line_errors = uart.framing + uart.parity + uart.noise;
             workspace.cps.full = uart.full;
             workspace.cps.peak = uart.peak;
-            const CpsIo cps_io = {read_stock, board_service_uart_write, cps_writing ? write_cps_sector : NULL};
+            const CpsIo cps_io = {read_stock, board_service_uart_write, write_cps_sector};
             for (unsigned i = 0; service_ready && i < 256 && board_service_uart_read(&byte); ++i) {
                 bool connected = workspace.cps.connected;
                 cps_receive(&workspace.cps, cps_io, byte, xTaskGetTickCount());
@@ -878,7 +876,7 @@ static void task_ui(void *argument)
                 } else draw_tools(tool_cursor, request.led_enabled, notice);
                 break;
             case INFO: draw_info(info_counters); break;
-            case CPS: draw_cps(service_ready, cps_writing, cps_restart, &workspace.cps); break;
+            case CPS: draw_cps(service_ready, cps_restart, &workspace.cps); break;
             case SERIAL_CONSOLE: draw_serial_console(service_ready, request.hf_live); break;
             case DETAILS: draw_details(view); break;
             }

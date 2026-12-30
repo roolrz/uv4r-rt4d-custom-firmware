@@ -242,14 +242,13 @@ void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const
 
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice)
 {
-    const char *const items[] = {
-        TR(STR_DISPLAY_AND_KEYS),
-        TR(STR_GLOBAL_POWER),
-        led_enabled ? TR(STR_LED_ON) : TR(STR_LED_OFF),
-        TR(STR_DIAGNOSTICS),
-        TR(STR_SERIAL_CONSOLE),
-        TR(STR_PC_PROGRAMMING),
-        TR(STR_PC_BACKUP)
+    const char *const items[TOOL_COUNT] = {
+        [TOOL_DISPLAY] = TR(STR_DISPLAY_AND_KEYS),
+        [TOOL_POWER] = TR(STR_GLOBAL_POWER),
+        [TOOL_LED] = led_enabled ? TR(STR_LED_ON) : TR(STR_LED_OFF),
+        [TOOL_DIAGNOSTICS] = TR(STR_DIAGNOSTICS),
+        [TOOL_CONSOLE] = TR(STR_SERIAL_CONSOLE),
+        [TOOL_CPS] = TR(STR_PC_PROGRAMMING)
     };
     draw_list(notice ? notice : TR(STR_SETTINGS), items, TOOL_COUNT, cursor, 0, NULL);
 }
@@ -375,17 +374,19 @@ void draw_details(RadioView *view)
     draw_line(48, &line);
 }
 
-void draw_cps(bool ready, bool writing, bool restart, const Cps *cps)
+void draw_cps(bool ready, bool restart, const Cps *cps)
 {
     Line line = {0};
-    draw_header_bar(writing ? TR(STR_PC_PROGRAMMING) : TR(STR_PC_BACKUP), 1u, 1u);
+    draw_header_bar(TR(STR_PC_PROGRAMMING), 1u, 1u);
     lcd_text(2, 16, "115200 8N1");
     lcd_text(2, 32, restart ? TR(STR_RESTART_RADIO) :
                      !ready ? TR(STR_STOPPING_RADIO) :
                      cps->connected ? TR(STR_CONNECTED) : TR(STR_READY));
-    line_text(&line, writing ? "WRITE " : "RX ");
-    line_number(&line, writing ? cps->sectors_written : cps->blocks_read);
-    line_text(&line, " ERR ");
+    line_text(&line, "R");
+    line_number(&line, cps->blocks_read);
+    line_text(&line, " W");
+    line_number(&line, cps->sectors_written);
+    line_text(&line, " E");
     line_number(&line, cps->errors);
     draw_line(48, &line);
 }
