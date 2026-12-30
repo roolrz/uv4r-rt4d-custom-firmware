@@ -17,6 +17,12 @@ HASHES = {
     'reader2': '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
     'ysf': '06c95d218a68499bc7f98825f8632fe27b29137360fcbc27c9e29a48530ea916',
     'readerYsf': '441e8637405bd6abda372e2978a3931382f24c5646292bd13730d2b473063cf3',
+    'dn': '77afa0b40b669b9010230cf146b2062904988ba3d2ee157f78120df459108939',
+    'readerDn': 'b91d145a1f4ae180142d248a9837cbb47b1df340932a6f3ca70286827952bdf7',
+    'drive': '9a7f05493225fb4b2671fd9c801b90caf16b7c1b32babcdfdb15a3ea732766b4',
+    'readerDrive': 'a0496ae12c84f4878c368fe47ca4f509f16011cd827a10a5a438118653177aa2',
+    'reduced': '591502249a51e292eff8985dc74133b5f17c937244bc26662d1f402acdf36e8d',
+    'readerReduced': '996ba3543f4b49fa5ecdffd8b0d40558aad02f8ec10be62542614da88197801b',
 }
 SECTOR = 4096
 FIRST, LAST = 0x11000, 0x185000
@@ -29,10 +35,18 @@ PATCHES = {
     'ysf': ('sync', [0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x44000, 0x55000, 0x56000,
                      0x57000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000]),
     'readerYsf': ('ysf', [LAST, FIRST]),
+    'readerDn': ('dn', [LAST, FIRST]),
+    'drive': ('dn', [0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x44000, 0x4d000, 0x4e000, 0x4f000,
+                     0x56000, 0x57000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000]),
+    'readerDrive': ('drive', [LAST, FIRST]),
+    'reduced': ('drive', [0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x56000, 0x57000,
+                          0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000]),
+    'readerReduced': ('reduced', [LAST, FIRST]),
     'readerSync': ('sync', [LAST, FIRST]),
     'reader': ('stock', [LAST, FIRST]),
     'reader2': ('v2', [LAST, FIRST]),
 }
+PATCHES['dn'] = PATCHES['ysf']  # Independent masks against the same sync sectors.
 
 
 def build(images):

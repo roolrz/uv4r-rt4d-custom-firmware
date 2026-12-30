@@ -9,19 +9,29 @@ const HF = (() => {
   const syncSectors=[0x36000, 0x51000, 0x56000, 0x5e000, 0x62000, 0xa1000, 0x185000];
   const ysfSectors=[0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x44000, 0x55000, 0x56000,
                     0x57000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000];
+  const driveSectors=[0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x44000, 0x4d000, 0x4e000, 0x4f000,
+                      0x56000, 0x57000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000];
+  const reducedSectors=[0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x56000, 0x57000,
+                        0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000];
   const update=[...Array.from({length:size/sector-2},(_,i)=>first+(i+1)*sector),first,last];
   const profiles={
     stock:['1.2.0.32',0x0294a822,'f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01'],
     v2:['2.0.0.0',0x30f52eb6,'1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072'],
     sync:['2.0.0.4',0x2b41a16d,'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e'],
+    reduced:['2.0.1.7',0x5838d486,'591502249a51e292eff8985dc74133b5f17c937244bc26662d1f402acdf36e8d'],
+    readerReduced:['Reader / 2.0.1.7',0xc49b8a38,'996ba3543f4b49fa5ecdffd8b0d40558aad02f8ec10be62542614da88197801b'],
+    drive:['2.0.1.6',0x67780608,'9a7f05493225fb4b2671fd9c801b90caf16b7c1b32babcdfdb15a3ea732766b4'],
+    readerDrive:['Reader / 2.0.1.6',0x47d6b0fd,'a0496ae12c84f4878c368fe47ca4f509f16011cd827a10a5a438118653177aa2'],
+    dn:['2.0.1.5',0xdaf5ab4b,'77afa0b40b669b9010230cf146b2062904988ba3d2ee157f78120df459108939'],
+    readerDn:['Reader / 2.0.1.5',0x9912ae95,'b91d145a1f4ae180142d248a9837cbb47b1df340932a6f3ca70286827952bdf7'],
     ysf:['2.0.1.4',0x8bdc9bb2,'06c95d218a68499bc7f98825f8632fe27b29137360fcbc27c9e29a48530ea916'],
     readerYsf:['Reader / 2.0.1.4',0x5a4faca0,'441e8637405bd6abda372e2978a3931382f24c5646292bd13730d2b473063cf3'],
     readerSync:['Reader / 2.0.0.4',0xea3859da,'1f6acca8fecc6527a72af428b0018c25aeee45c6ebc353623cfd05b722a9ecfc'],
     reader:['Reader / 1.2.0.32',0x5624a14a,'4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee'],
     reader2:['Reader / 2.0.0.0',0xd368a3e4,'9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa']
   };
-  const original={reader:'stock',reader2:'v2',readerSync:'sync',readerYsf:'ysf'};
-  const latest='ysf';
+  const original={reader:'stock',reader2:'v2',readerSync:'sync',readerYsf:'ysf',readerDn:'dn',readerDrive:'drive',readerReduced:'reduced'};
+  const latest='reduced';
   const deviceCRC=data=>(~crc32(data))>>>0;
   const name=id=>profiles[id][0], digest=id=>profiles[id][2];
   function verify(id,data) {
@@ -52,6 +62,9 @@ const HF = (() => {
     const images={stock:bytes};
     images.v2=await apply(bytes,'v2',deltaSectors,HF_DELTA.v2);
     images.sync=await apply(images.v2,'sync',syncSectors,HF_DELTA.sync);
+    images.dn=await apply(images.sync,'dn',ysfSectors,HF_DELTA.dn);
+    images.drive=await apply(images.dn,'drive',driveSectors,HF_DELTA.drive);
+    images.reduced=await apply(images.drive,'reduced',reducedSectors,HF_DELTA.reduced);
     images.ysf=await apply(images.sync,'ysf',ysfSectors,HF_DELTA.ysf);
     for(const [id,parent] of Object.entries(original)) images[id]=await apply(images[parent],id,endpoints,HF_DELTA[id]);
     return images;

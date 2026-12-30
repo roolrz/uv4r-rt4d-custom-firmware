@@ -61,14 +61,15 @@ uint32_t stock_timeout_ms(uint8_t setting)
 }
 
 /* Custom mode 2 has no stock contact, tone or slot fields. Reject unknown
- * revisions, split operation and partial writes before the channel is indexed. */
+ * revisions, cross-band splits and partial writes before the channel is indexed. */
 static bool ysf_decode(StockChannel *channel, const uint8_t *record, uint32_t rx, uint32_t tx)
 {
     static const uint8_t tag[] = {'Y', 'S', 'F', 1};
     if ((record[0] & 0x2fu) || record[1] || (record[3] & 127u) || record[4] || record[29] ||
         memcmp(record + 13, tag, sizeof tag) || stock_le16(record + 30) != packet_crc(record, 30, 0xffffu) ||
-        record[17] > YSF_DG_MAX || record[18] > YSF_DG_MAX || rx != tx ||
-        !((rx >= 13600000u && rx <= 17400000u) || (rx >= 40000000u && rx <= 48000000u))) return false;
+        record[17] > YSF_DG_MAX || record[18] > YSF_DG_MAX ||
+        !((rx >= 13600000u && rx <= 17400000u && tx >= 13600000u && tx <= 17400000u) ||
+          (rx >= 40000000u && rx <= 48000000u && tx >= 40000000u && tx <= 48000000u))) return false;
 
     YsfSettings ysf = {.rx_dg = record[17], .tx_dg = record[18]};
     for (unsigned i = 0; i < YSF_CALL_LENGTH; ++i) {

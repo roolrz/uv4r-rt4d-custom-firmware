@@ -104,7 +104,7 @@ function table() {
     if (c.mode==='YSF') {
       const info=document.createElement('small');
       info.className='dmr-info';
-      info.textContent='DN · DG-ID RX '+c.rxDgid.padStart(2,'0')+' / TX '+c.txDgid.padStart(2,'0')+(c.ysfCall?' · '+c.ysfCall:'');
+      info.textContent=(c.rx===c.tx?'DN':t('DN 中继','DN RPT'))+' · DG-ID RX '+c.rxDgid.padStart(2,'0')+' / TX '+c.txDgid.padStart(2,'0')+(c.ysfCall?' · '+c.ysfCall:'');
       name.append(info);
     }
     if (c.mode==='DMR') {
@@ -223,7 +223,7 @@ function openTalkgroup(select) {
 }
 
 // Explicit opt-in linking keeps imported split frequencies untouched.
-function duplexEditor() {
+function duplexEditor(linkSimplex=false) {
   const {rx,tx}=$('form').elements;
   const mode=document.createElement('select'), offset=document.createElement('input');
   mode.id='duplex';
@@ -263,6 +263,10 @@ function duplexEditor() {
   }
   mode.onchange=offset.oninput=rx.oninput=sync;
   tx.oninput=showDifference;
+  if (linkSimplex && +rx.value===+tx.value) {
+    mode.value='simplex';
+    sync();
+  }
 }
 
 function newChannel(copy) {

@@ -62,7 +62,7 @@ static void modem_event(Hf6853 *modem, uint8_t command, uint8_t status, const ui
     modem_raw_event(modem, command, direction, status, payload, length);
 }
 
-bool board_device_uid(uint32_t words[3]) { (void)words; configASSERT(0); return false; }
+bool board_device_uid(uint32_t words[3]) { memset(words, 0x55, 12); return true; }
 bool board_ptt_pressed(void)
 {
     return ptt;
@@ -563,8 +563,8 @@ static void verify_dmr_runtime_bias(void)
     ptt = true;
     dmr_tick(&dmr, &modem, &profile, now, DMR_SELECTED, true, true);
     configASSERT(modem.pending && sent_frame[1] == bias_command);
-    configASSERT(memcmp(sent_frame + 8, (const uint8_t[]){1, 1, 1, 1, 6}, 5) == 0);
-    modem_event(&modem, bias_command, 0, (const uint8_t[]){6}, 1);
+    configASSERT(memcmp(sent_frame + 8, (const uint8_t[]){1, 1, 1, 1, 1}, 5) == 0);
+    modem_event(&modem, bias_command, 0, (const uint8_t[]){1}, 1);
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
     configASSERT(dmr.status.phase == DMR_CONFIGURING && modem.pending && sent_frame[1] == bias_command);
     modem_event(&modem, bias_command, 0, NULL, 0);
@@ -593,7 +593,7 @@ static void verify_dmr_runtime_bias(void)
     dmr = (DmrRadio){.status.phase = DMR_LISTENING};
     profile.channel.rx_10hz = profile.channel.tx_10hz = 14550000;
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
-    configASSERT(sent_frame[1] == bias_command && sent_frame[9] == 2);
+    configASSERT(sent_frame[1] == bias_command && sent_frame[9] == 2 && sent_frame[12] == 1);
     modem_event(&modem, bias_command, 1, NULL, 0);
     dmr_tick(&dmr, &modem, &profile, ++now, DMR_SELECTED, true, true);
     configASSERT(dmr.status.phase == DMR_ERROR && sent_frame[1] == bias_command && modem.phase == HF6853_POWER_OFF);
@@ -636,6 +636,69 @@ static void verify_dmr_runtime_bias(void)
     ptt = false;
 }
 
+static void verify_ysf_repeater(void)
+{
+    DmrProfile profile = {
+        .channel = {.mode = STOCK_YSF, .rx_10hz = 43950000, .tx_10hz = 43450000,
+                    .power = 1, .tx_limit_ms = 300000, .ysf = {.call = "BG1ABC", .rx_dg = 7, .tx_dg = 12}},
+        .tx_permitted = true
+    };
+    const uint8_t token[] = {0,1};
+    for (unsigned pass=0; pass<4; ++pass) {
+        Hf6853 hf = {.io = {mock_power, mock_write}, .phase = HF6853_LISTEN, .stats.startup_sent = true};
+        DmrRadio radio = {0};
+        uint8_t version[] = {2,0,1,5,'Y','S','F',pass ? '4' : '3'};
+        modem_raw_event(&hf, HF_CMD_VERSION, 0, 0, version, sizeof version);
+        uint32_t now = UINT32_MAX - 5000;
+        if (pass>=2) profile.channel.tx_limit_ms = 0;
+        ptt = false;
+        dmr_tick(&radio, &hf, &profile, now, DMR_SELECTED, ptt, true);
+        const uint8_t *payload = sent_frame+8;
+        configASSERT(sent_frame[1] == HF_CMD_YSF_CONFIG && payload[HF_YSF_TX_ALLOWED] == !!pass);
+        if (pass) {
+            configASSERT(sent_frame[7] == HF_YSF_CHANNEL_CONFIG && payload[HF_YSF_POWER] == 1);
+            configASSERT(payload[HF_YSF_RX_DG] == 7 && payload[HF_YSF_TX_DG] == 12);
+            configASSERT(!memcmp(payload+HF_YSF_TX_FREQUENCY, &profile.channel.tx_10hz, 4));
+            configASSERT((payload[HF_YSF_TIMEOUT_LO] + 256u*payload[HF_YSF_TIMEOUT_HI]) ==
+                         profile.channel.tx_limit_ms/1000u);
+        }
+        modem_raw_event(&hf, HF_CMD_YSF_CONFIG, 0, 0, token, 2);
+        dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, false, true);
+        ptt = true;
+        dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, true, true);
+        if (!pass) {
+            configASSERT(radio.status.ptt_blocked && sent_frame[1] == HF_CMD_YSF_CONFIG);
+            continue;
+        }
+        configASSERT(sent_frame[1] == HF_CMD_YSF_KEY && selected_uhf);
+        modem_raw_event(&hf, HF_CMD_YSF_KEY, 0, 0, token, 2);
+        dmr_tick(&radio, &hf, &profile, now+200, DMR_SELECTED, true, true);
+        for (unsigned sec=1;sec<=299;sec++) {
+            now += 1000;
+            dmr_tick(&radio, &hf, &profile, now, DMR_SELECTED, true, true);
+            configASSERT(radio.status.phase == DMR_TX && hf.pending && sent_frame[1] == HF_CMD_YSF_KEEPALIVE);
+            if (sec==299 && pass!=1) break;
+            modem_raw_event(&hf, HF_CMD_YSF_KEEPALIVE, 0, 0, token, 2);
+        }
+        if (pass==3) {
+            modem_raw_event(&hf, HF_CMD_YSF_KEEPALIVE, 0, 0, (uint8_t[]){0,2}, 2);
+            dmr_tick(&radio, &hf, &profile, now+401, DMR_SELECTED, true, true);
+            configASSERT(radio.status.phase == DMR_ERROR && hf.phase == HF6853_POWER_OFF);
+            continue;
+        }
+        ptt = pass==1;
+        now += ptt ? 1000 : 1;
+        dmr_tick(&radio, &hf, &profile, now, DMR_SELECTED, ptt, true);
+        configASSERT(sent_frame[1] == HF_CMD_YSF_RELEASE);
+        modem_raw_event(&hf, HF_CMD_YSF_KEEPALIVE, 0, 0, token, 2);
+        configASSERT(hf.pending);
+        modem_raw_event(&hf, HF_CMD_YSF_RELEASE, 0, 0, token, 2);
+        dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, ptt, true);
+        configASSERT(radio.status.phase == DMR_LISTENING && radio.ptt_latched == ptt);
+    }
+    ptt = false;
+}
+
 static void verify_ysf_runtime_bias(void)
 {
     DmrProfile profile = {
@@ -657,7 +720,7 @@ static void verify_ysf_runtime_bias(void)
     modem_raw_event(&hf, HF_CMD_YSF_CONFIG, 0, 0, token, sizeof token);
     dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, ptt, true);
     configASSERT(hf.pending && sent_frame[1] == bias &&
-                 !memcmp(sent_frame + 8, (const uint8_t[]){1, 2, 1, 1, 6}, 5));
+                 !memcmp(sent_frame + 8, (const uint8_t[]){1, 2, 1, 1, 1}, 5));
     modem_event(&hf, bias, 0, NULL, 0);
     dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, ptt, true);
     configASSERT(radio.status.phase == DMR_LISTENING && radio.ptt_latched && sent_frame[1] == bias);
@@ -668,7 +731,7 @@ static void verify_ysf_runtime_bias(void)
         dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, ptt, true);
         ptt = true;
         dmr_tick(&radio, &hf, &profile, ++now, DMR_SELECTED, ptt, true);
-        configASSERT(radio.status.phase == DMR_TX_BIAS && sent_frame[1] == bias && hf.pending);
+        configASSERT(radio.status.phase == DMR_TX_BIAS && sent_frame[1] == bias && sent_frame[12] == 1 && hf.pending);
         modem_event(&hf, bias, 0, token, 2);
         configASSERT(hf.pending);
         if (attempt == 1) {
@@ -715,6 +778,7 @@ static void verify(void *argument)
     verify_dmr_bursts();
     verify_dmr_runtime_bias();
     verify_ysf_runtime_bias();
+    verify_ysf_repeater();
     finish(0);
     for (;;) {
     }

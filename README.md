@@ -13,7 +13,7 @@ The AT32F423 controller runs FreeRTOS and handles the panel, analog FM, signalin
 | --- | --- | --- | --- |
 | Analog FM | Supported | Supported | Memories and VFO, wide/narrow FM, CTCSS and DCS |
 | DMR | Supported | Supported | Simplex and repeater, memories and VFO, group and private calls |
-| YSF / C4FM | Supported | Supported | [DN simplex group calls](firmware/README.md#ysf-dn-simplex) on memory channels |
+| YSF / C4FM | Supported | Supported | [DN simplex and repeater access](firmware/README.md#ysf-dn) on memory channels. Repeater access awaits field testing |
 | MDC1200 | Supported | Supported | Display incoming IDs and send a PTT ID over analog FM |
 | APRS | Supported | Supported | 1200-baud packets over analog FM, fixed positions and short messages |
 
@@ -48,7 +48,7 @@ The reconstructed baseband uses tables recovered from the factory image and reta
 | Mode | Progress | Next checks |
 | --- | --- | --- |
 | DMR | Rebuilt from source with simplex and repeater support | Improve voice quality and long-term stability |
-| YSF DN | Simplex voice and callsign display | Test interoperability with more radios |
+| YSF DN | Simplex voice and callsign display | Verify split-frequency access on live repeaters and test more radios |
 | P25, NXDN and others | Feasibility research | Evaluate modulation, CPU time, memory and codec licensing. No release dates yet. |
 
 ## Using a Release Package (Recommended for End Users)

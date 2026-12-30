@@ -2,7 +2,7 @@
 
 [English](README.md) · [中文说明](README_ZH.md)
 
-The HF6853 digital baseband application was reconstructed from factory FM100B firmware and retains the original AMBE vocoder. It supports DMR and YSF DN simplex. Its source remains private. This repository provides [reader source](dumper/), a Flash map and a [binary delta](../web-cps/hf-delta.js). Web CPS uses your factory BIN to assemble and verify the update locally.
+The HF6853 digital baseband application was reconstructed from factory FM100B firmware and retains the original AMBE vocoder. It supports DMR and YSF DN, including experimental repeater access. Its source remains private. This repository provides [reader source](dumper/), a Flash map and a [binary delta](../web-cps/hf-delta.js). Web CPS uses your factory BIN to assemble and verify the update locally.
 
 **Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The factory BIN serves as input for local patching. PTT updates only the [AT32 controller](../firmware/README.md). Its [backup](../docs/flash-layout.md#english) contains the controller’s `spi-nor.bin` and excludes the baseband NOR.
 

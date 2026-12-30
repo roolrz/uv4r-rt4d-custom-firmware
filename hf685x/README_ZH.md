@@ -2,7 +2,7 @@
 
 [English](README.md) · [中文说明](README_ZH.md)
 
-HF6853 数字基带应用基于原厂 FM100B 固件重构，保留原厂 AMBE 声码器，支持 DMR 和 YSF DN 直通。应用源码保存在私有工程中。公开仓库提供[读取程序源码](dumper/)、Flash 地址表和[二进制差分](../web-cps/hf-delta.js)。Web CPS 在本地使用你提供的原厂 BIN 合成并校验升级镜像。
+HF6853 数字基带应用基于原厂 FM100B 固件重构，保留原厂 AMBE 声码器，支持 DMR、YSF DN 直通和实验性的 YSF 中继接入。应用源码保存在私有工程中。公开仓库提供[读取程序源码](dumper/)、Flash 地址表和[二进制差分](../web-cps/hf-delta.js)。Web CPS 在本地使用你提供的原厂 BIN 合成并校验升级镜像。
 
 **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。** 原厂 BIN 用于在本地合成升级镜像。按 PTT 开机只更新 [AT32 主控](../firmware/README_ZH.md)。[主控备份](../docs/flash-layout.md#中文)中的 `spi-nor.bin` 不包含基带 NOR。
 

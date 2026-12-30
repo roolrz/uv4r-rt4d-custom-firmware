@@ -39,7 +39,7 @@ int main(void)
     assert(fread(record, sizeof record, 1, stdin) == 1);
     assert(stock_channel_decode(&channel, record));
     assert(channel.mode == STOCK_YSF && !channel.receive_only && channel.rx_10hz == 14550000);
-    assert(channel.rx_10hz == channel.tx_10hz && channel.ysf.tx_dg == 99 && channel.ysf.rx_dg == 0);
+    assert(channel.tx_10hz == 14610000 && channel.power == 1 && channel.tx_limit_ms == 300000 && channel.ysf.tx_dg == 99 && channel.ysf.rx_dg == 0);
     assert(!strcmp(channel.ysf.call, "BG1ABC-1"));
     assert(dmr_load(&profile, &channel, settings, 0, read_record) == DMR_PROFILE_UNSUPPORTED);
     record[0] ^= 16;

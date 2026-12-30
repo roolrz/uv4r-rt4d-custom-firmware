@@ -17,7 +17,7 @@ chrome = os.getenv("CHROME") or shutil.which("chromium") or shutil.which("google
 def run(url, work):
     cmd = [chrome, "--headless", "--disable-gpu", "--disable-background-networking",
            "--no-first-run", "--user-data-dir=" + str(work / "profile"),
-           "--virtual-time-budget=180000" if os.getenv("HF_STOCK") else "--virtual-time-budget=30000", "--dump-dom"]
+           "--virtual-time-budget=360000" if os.getenv("HF_STOCK") else "--virtual-time-budget=30000", "--dump-dom"]
     if os.getenv("CI"):
         cmd.append("--no-sandbox")
     cmd.append(url)
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(local.HF_PATCH if name == 'hf-delta.js' else root / name, work)
     # Optional offline acceptance fixtures. Never serve these over HTTP.
     data = {}
-    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC", "HF_STREAM_YSF"):
+    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC", "HF_STREAM_YSF", "HF_STREAM_DN", "HF_STREAM_DRIVE", "HF_STREAM_REDUCED"):
         if os.getenv(key):
             data[key] = base64.b64encode(Path(os.environ[key]).read_bytes()).decode()
     (work / "fixtures.js").write_text('const hfFixtures = ' + repr(data) + ';')

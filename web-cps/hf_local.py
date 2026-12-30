@@ -12,7 +12,16 @@ UPDATE = (*range(FIRST + SECTOR, LAST, SECTOR), FIRST, LAST)
 STOCK, V2, READER, READER2 = 0x0294a822, 0x30f52eb6, 0x5624a14a, 0xd368a3e4
 SYNC, READER_SYNC = 0x2b41a16d, 0xea3859da
 YSF, READER_YSF = 0x8bdc9bb2, 0x5a4faca0
+DN, READER_DN = 0xdaf5ab4b, 0x9912ae95
+DRIVE, READER_DRIVE = 0x67780608, 0x47d6b0fd
+REDUCED, READER_REDUCED = 0x5838d486, 0xc49b8a38
 HASHES = {
+    REDUCED: '591502249a51e292eff8985dc74133b5f17c937244bc26662d1f402acdf36e8d',
+    READER_REDUCED: '996ba3543f4b49fa5ecdffd8b0d40558aad02f8ec10be62542614da88197801b',
+    DRIVE: '9a7f05493225fb4b2671fd9c801b90caf16b7c1b32babcdfdb15a3ea732766b4',
+    READER_DRIVE: 'a0496ae12c84f4878c368fe47ca4f509f16011cd827a10a5a438118653177aa2',
+    DN: '77afa0b40b669b9010230cf146b2062904988ba3d2ee157f78120df459108939',
+    READER_DN: 'b91d145a1f4ae180142d248a9837cbb47b1df340932a6f3ca70286827952bdf7',
     YSF: '06c95d218a68499bc7f98825f8632fe27b29137360fcbc27c9e29a48530ea916',
     READER_YSF: '441e8637405bd6abda372e2978a3931382f24c5646292bd13730d2b473063cf3',
     SYNC: 'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e',
@@ -22,15 +31,21 @@ HASHES = {
     READER: '4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee',
     READER2: '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
 }
-PLANS = {(YSF, READER_YSF): ENDPOINTS, (READER_YSF, YSF): ENDPOINTS,
+PLANS = {(REDUCED, READER_REDUCED): ENDPOINTS, (READER_REDUCED, REDUCED): ENDPOINTS,
+         (DRIVE, READER_DRIVE): ENDPOINTS, (READER_DRIVE, DRIVE): ENDPOINTS,
+         (DN, READER_DN): ENDPOINTS, (READER_DN, DN): ENDPOINTS,
+         (YSF, READER_YSF): ENDPOINTS, (READER_YSF, YSF): ENDPOINTS,
          (SYNC, READER_SYNC): ENDPOINTS, (READER_SYNC, SYNC): ENDPOINTS,
          (STOCK, READER): ENDPOINTS, (V2, READER2): ENDPOINTS,
          (READER, STOCK): ENDPOINTS, (READER2, V2): ENDPOINTS}
 # Upgrade rewrites both reader sectors as part of UPDATE. Keep this separate
-# from removal: READER_YSF -> YSF can mean a 2-sector restore or a 373-sector update.
+# from removal: READER_REDUCED -> REDUCED can mean a 2-sector restore or a 373-sector update.
 UPDATE_SOURCES = set(HASHES)
 # Exact CRC states at completed reader erase/write boundaries.
 for parent, states in [(STOCK, (0x59c1ea4b, 0xb84f45f8, 0xcbaad792, 0xb7aa0ef9, 0xecff4c90, 0x71713a48)),
+                       (REDUCED, (0x40b1af4a, 0xfb4c03a3, 0x319a21a1, 0x7f6626d1, 0x67ef5d1d, 0x92eef684)),
+                       (DRIVE, (0x3c3e28f9, 0x78013966, 0xb2d71b64, 0x03e9a162, 0x58af8f93, 0xadae240a)),
+                       (DN, (0xdcc2f28e, 0xa6c5270e, 0x6c13050c, 0xe3157b15, 0xe52222d0, 0x10238949)),
                        (YSF, (0x797e735c, 0x6598253b, 0xaf4e0739, 0x46a9fac7, 0xb40b1229, 0x410ab9b0)),
                        (SYNC, (0xbfccab80, 0xd5efd041, 0x1f39f243, 0x801b221b, 0x149628f6, 0xe197836f)),
                        (V2, (0xc11ff04f, 0xecbf2a7f, 0x2669087d, 0xfec879d4, 0x0f22a72d, 0xfa230cb4))]:
@@ -178,7 +193,7 @@ class Session:
         require(len(data) == SIZE and hashlib.sha256(data).hexdigest() == HASHES.get(self.target_crc),
                 '固件校验失败 / target SHA-256 mismatch')
         if update:
-            require(self.target_crc == YSF and self.current in UPDATE_SOURCES,
+            require(self.target_crc == REDUCED and self.current in UPDATE_SOURCES,
                     '禁止对该镜像升级 / unsupported update pair')
             self.plan = UPDATE
         else:
@@ -259,7 +274,7 @@ class Session:
             return struct.pack('<I', crc)
         elif action == 'hf-finish' and self.phase in ('checked','verified'):
             self.finish()
-        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC, READER_YSF):
+        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC, READER_YSF, READER_DN, READER_DRIVE, READER_REDUCED):
             self.listen()
         elif action == 'hf-resume' and self.phase == 'console':
             self.sync()

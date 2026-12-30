@@ -257,10 +257,20 @@ async function tests() {
   check(same(project.data,fixture),'restore APRS after conversion');
   switchMode('YSF');
   const y=$('form').elements;
-  check(y.tx.readOnly && y.listen.value==='1' && !y.color && !y.signal && !y.contact && !$('#duplex'),'DN simplex editor');
+  check(y.tx.readOnly && y.listen.value==='1' && !y.color && !y.signal && !y.contact && $('#duplex').value==='simplex','DN simplex editor');
   y.rx.value='145.50000';
   y.rx.dispatchEvent(new Event('input',{bubbles:true}));
   check(y.tx.value===y.rx.value,'YSF simplex tracking');
+  $('#duplex').value='-';
+  $('#duplex').dispatchEvent(new Event('change'));
+  $('#offset').value='0.60000';
+  $('#offset').dispatchEvent(new Event('input'));
+  check(y.tx.value==='144.90000','DN repeater negative shift');
+  $('#duplex').value='+';
+  $('#duplex').dispatchEvent(new Event('change'));
+  check(y.tx.value==='146.10000','DN repeater positive shift');
+  y.txTimeout.value='22';
+  y.power.value='1';
   y.listen.value='0';
   $('#save').click();
   check($('#error').textContent && same(project.data,fixture),'no TX with blank YSF callsign');
@@ -271,13 +281,15 @@ async function tests() {
   const dn=fields(project.data,6), ysfRecord=record(project.data,6).slice();
   check(dn.mode==='YSF' && dn.rxDgid==='0' && dn.txDgid==='99' && dn.ysfCall==='BG1ABC-1' &&
     dn.listen==='0' && signalMode(mdcMap(project.data),channelModes(project.data),5)===0,'APRS to YSF');
+  check(dn.tx==='146.10000' && dn.power==='1' && dn.txTimeout==='22','DN split high 300s');
+  check(fields(batchProject([6],{txTimeout:'0'}).data,6).txTimeout==='0','disable TOT');
   check(same(project.data,Project.open(project.export()).data),'YSF codeplug round trip');
   const csvYsf=csvProject(csvFor([6]),true);
   check(same(record(csvYsf.next.data,6),ysfRecord),'YSF CSV round trip');
   check(fields(batchProject([6],{rxDgid:'17'}).data,6).rxDgid==='17','YSF batch');
   const movedYsf=project.rearrange(6,2);
   check(same(record(movedYsf.data,2),ysfRecord) && fields(movedYsf.data,6).mode==='DMR','YSF move');
-  for (const invalid of [{txDgid:'100'},{rxDgid:'-1'},{ysfCall:'BG 1'},{ysfCall:'12345678901'},{tx:'146.00000'}])
+  for (const invalid of [{txDgid:'100'},{rxDgid:'-1'},{ysfCall:'BG 1'},{ysfCall:'12345678901'},{tx:'438.50000'},{txTimeout:'64'}])
     await rejects(()=>project.fork().save(6,{...dn,...invalid}));
   for (const i of [0,5,13,16,19,30]) {
     const bad=ysfRecord.slice(); bad[i]^=1;
@@ -294,7 +306,7 @@ async function tests() {
   $('tr[data-slot="1"]').click();
   const initialTx=$('form').elements.tx.value, initialListen=$('form').elements.listen.value;
   switchMode('YSF');
-  check($('form').elements.tx.value===$('form').elements.rx.value && $('form').elements.listen.value==='1','simplex preset');
+  check($('form').elements.tx.value===initialTx && $('form').elements.listen.value==='1','keep split on conversion');
   switchMode('FM');
   check($('form').elements.tx.value===initialTx && $('form').elements.listen.value===initialListen,'restore repeater draft');
   $('#undo').click();

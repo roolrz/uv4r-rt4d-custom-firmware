@@ -1597,7 +1597,7 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     }
     if (bytes[1] == HF6853_RUNTIME_PA_BIAS) {
         CHECK(bytes[7] == 5 && hf_power == 0 && hf_frequency_hz == 438500000u);
-        CHECK(memcmp(bytes + 8, (const uint8_t[]){1, 1, 1, 1, 6}, 5) == 0);
+        CHECK(memcmp(bytes + 8, (const uint8_t[]){1, 1, 1, 1, 1}, 5) == 0);
         ++hf_bias_writes;
     }
     if (bytes[1] == HF_CMD_VERSION) {

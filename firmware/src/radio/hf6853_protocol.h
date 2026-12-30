@@ -52,12 +52,14 @@ enum {
 
 /* Version suffix YSF1 supports RX only. YSF2 also supports KEY and RELEASE.
  * YSF3 accepts a five-character radio ID after the space-padded callsign.
+ * YSF4 appends TX frequency and supervises active PTT with keepalives.
  * Requests and replies begin with a big-endian channel generation. */
 #define HF_CMD_YSF_CONFIG                  0xe0u
 #define HF_YSF_KEY_DENIED                  0x01u
 #define HF_CMD_YSF_KEY                     0xe1u
 #define HF_CMD_YSF_RELEASE                 0xe2u
 #define HF_CMD_YSF_RX                      0xe3u
+#define HF_CMD_YSF_KEEPALIVE               0xe5u
 #define HF_YSF_CALL_SIZE                   10u
 #define HF_YSF_RADIO_ID_SIZE               5u
 #define HF_YSF_TOKEN_SIZE                  2u
@@ -67,7 +69,9 @@ enum {
     HF_YSF_TX_ALLOWED, HF_YSF_POWER, HF_YSF_TIMEOUT_LO, HF_YSF_TIMEOUT_HI,
     HF_YSF_CALLSIGN, HF_YSF_CONFIG_SIZE = HF_YSF_CALLSIGN + HF_YSF_CALL_SIZE,
     HF_YSF_RADIO_ID = HF_YSF_CONFIG_SIZE,
-    HF_YSF_CONFIG_WITH_ID = HF_YSF_RADIO_ID + HF_YSF_RADIO_ID_SIZE
+    HF_YSF_CONFIG_WITH_ID = HF_YSF_RADIO_ID + HF_YSF_RADIO_ID_SIZE,
+    HF_YSF_TX_FREQUENCY = HF_YSF_CONFIG_WITH_ID,
+    HF_YSF_CHANNEL_CONFIG = HF_YSF_TX_FREQUENCY + 4
 };
 
 /* Status byte of HF_CMD_CALL, independent of the command byte. */

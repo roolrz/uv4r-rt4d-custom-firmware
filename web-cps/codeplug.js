@@ -67,18 +67,21 @@ function record(bytes,slot) {
 // Reserved stock mode 2. Older main firmware rejects it before selecting RF.
 const editableModes=['FM','DMR','YSF'];
 const ysfTag=Uint8Array.of(89,83,70,1);
+function ysfPair(rx,tx) {
+  return (rx>=13600000 && rx<=17400000 && tx>=13600000 && tx<=17400000) ||
+         (rx>=40000000 && rx<=48000000 && tx>=40000000 && tx<=48000000);
+}
 function readYsf(r,d) {
   const call=String.fromCharCode(...r.subarray(19,29));
   if ((r[0]&0x2f) || r[1] || (r[3]&127) || r[4] || r[29] ||
       !same(r.subarray(13,17),ysfTag) || d.getUint16(30,true)!==crc16(r.subarray(0,30)) ||
-      r[17]>99 || r[18]>99 || d.getUint32(5,true)!==d.getUint32(9,true) ||
+      r[17]>99 || r[18]>99 || !ysfPair(d.getUint32(5,true),d.getUint32(9,true)) ||
       !/^[A-Z0-9/-]* *$/.test(call) || (!(r[0]&16) && !call.trim())) return null;
-  try { frequency((d.getUint32(5,true)/100000).toFixed(5)); } catch { return null; }
   return {ysfCall:call.trimEnd(),rxDgid:String(r[17]),txDgid:String(r[18])};
 }
 function writeYsf(r,d,p) {
   const call=(p.ysfCall||'').trim();
-  check(frequency(p.rx)===frequency(p.tx),t('YSF DN 只支持同频直通','YSF DN requires simplex frequencies'));
+  check(ysfPair(frequency(p.rx),frequency(p.tx)),t('YSF 收发频率必须在同一频段','YSF RX and TX must be in the same band'));
   check(/^[A-Za-z0-9/-]{0,10}$/.test(call) && (p.listen==='1'||call),
     t('YSF 发射需要本机呼号，最多 10 位字母、数字、/ 或 -','Enter a YSF callsign for TX (up to 10 letters, digits, / or -)'));
   r[0]=128|(integer(p.listen,0,1)<<4);
@@ -100,7 +103,7 @@ function channel(r) {
   const fields = {
     mode, name:decoder.decode(r.slice(32,end<0?48:end)),
     rx:(d.getUint32(5,true)/100000).toFixed(5), tx:(d.getUint32(9,true)/100000).toFixed(5),
-    power:(r[2]>>6)===1?'1':'0', listen:String((r[0]>>4)&1), skip:String(r[3]>>7)
+    power:(r[2]>>6)===1?'1':'0', txTimeout:String(r[2]&63), listen:String((r[0]>>4)&1), skip:String(r[3]>>7)
   };
   if (ysf) {
     const config=readYsf(r,d);
@@ -145,6 +148,7 @@ function setChannel(r,p) {
   if (changed('tx')) d.setUint32(9,frequency(p.tx),true);
   if (changed('listen')) bits(0,48,integer(p.listen,0,1)<<4);
   if (changed('skip')) bits(3,128,integer(p.skip,0,1)<<7);
+  if (p.txTimeout!==undefined && changed('txTimeout')) bits(2,63,integer(p.txTimeout,0,63));
   if (changed('power')) bits(2,192,integer(p.power,0,1)<<6);
   if (p.mode==='YSF') {
     writeYsf(r,d,p);

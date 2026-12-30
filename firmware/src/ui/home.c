@@ -291,7 +291,8 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
 
     line = (Line){0};
     if (view->mode == RADIO_MEMORY_YSF) {
-        line_text(&line, "YSF DN");
+        line_text(&line, view->memory_dmr.channel.tx_10hz == view->memory_dmr.channel.rx_10hz ?
+                  "YSF DN" : "YSF RPT");
     } else if (digital) {
         line_text(&line, "DMR T");
         line_number(&line, view->channel.stock.time_slot);

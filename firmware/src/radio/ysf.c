@@ -4,10 +4,11 @@
 
 #include <string.h>
 
-/* YSF DN simplex. The existing HF transport owns power and UART framing.
+/* YSF DN simplex and repeater access. The existing HF transport owns power and UART framing.
  * The baseband advertises RX, TX and radio-ID support at startup. */
 _Static_assert(YSF_CALL_LENGTH == HF_YSF_CALL_SIZE, "YSF callsign size");
-enum { CONFIG_MS = 500, PTT_MS = 400, RX_HANG_MS = 450, START_MS = 9000, LAB_TX_MS = 10000 };
+enum { CONFIG_MS = 500, PTT_MS = 400, RX_HANG_MS = 450, START_MS = 9000,
+       LEGACY_TX_MS = 10000, KEEPALIVE_MS = 1000 };
 
 /* Use a stable local base-36 station ID across channels and callsign edits.
  * Only the five printable characters go to HF. Never send the UID itself. */
@@ -25,39 +26,52 @@ static bool radio_id(uint8_t out[HF_YSF_RADIO_ID_SIZE])
     return true;
 }
 
-/* YSF requires the low-power channel profile for both L and U. The
- * latter overrides working PA bias with 0xB8, just like DMR. */
+/* Older HF images only understand a single frequency and low power.
+ * Never silently transmit on the repeater output with those images. */
+static uint32_t timeout_ms(const Hf6853 *hf, const StockChannel *ch)
+{
+    uint32_t limit = ch->tx_limit_ms;
+    return !hf->ysf_channel_tx && (!limit || limit > LEGACY_TX_MS) ? LEGACY_TX_MS : limit;
+}
+
 static bool tx_permitted(const Hf6853 *hf, const DmrProfile *profile)
 {
     const StockChannel *ch = &profile->channel;
-    return hf->ysf_tx_capable && profile->tx_permitted && !ch->receive_only && ch->ysf.call[0] &&
-           (profile->ultra_low || ch->power == FM_POWER_LOW);
+    FmBand rx, tx;
+    if (!hf->ysf_tx_capable || !profile->tx_permitted || ch->receive_only || !ch->ysf.call[0] ||
+        !fm_band(ch->rx_10hz, &rx) || !fm_band(ch->tx_10hz, &tx) || rx != tx) return false;
+    return hf->ysf_channel_tx || (ch->rx_10hz == ch->tx_10hz &&
+                                 (profile->ultra_low || ch->power == FM_POWER_LOW));
 }
 
 static bool command(Hf6853 *hf, const DmrProfile *profile, uint8_t op)
 {
     if (!hf->ysf_capable) return false;
-    uint8_t bytes[HF_YSF_CONFIG_WITH_ID] = {hf->ysf_generation >> 8, (uint8_t)hf->ysf_generation};
+    uint8_t bytes[HF_YSF_CHANNEL_CONFIG] = {hf->ysf_generation >> 8, (uint8_t)hf->ysf_generation};
     unsigned length = HF_YSF_TOKEN_SIZE;
     if (op == HF_CMD_YSF_CONFIG) {
         const StockChannel *ch = &profile->channel;
-        if (ch->rx_10hz != ch->tx_10hz || ch->ysf.rx_dg > YSF_DG_MAX || ch->ysf.tx_dg > YSF_DG_MAX)
+        if (ch->ysf.rx_dg > YSF_DG_MAX || ch->ysf.tx_dg > YSF_DG_MAX)
             return false;
         for (unsigned i = 0; i < 4; ++i) bytes[HF_YSF_FREQUENCY + i] = (uint8_t)(ch->rx_10hz >> (8u * i));
         bytes[HF_YSF_RX_DG] = ch->ysf.rx_dg;
         bytes[HF_YSF_TX_DG] = ch->ysf.tx_dg;
         bytes[HF_YSF_TX_ALLOWED] = tx_permitted(hf, profile);
         bytes[HF_YSF_POWER] = profile->ultra_low ? FM_POWER_LOW : ch->power;
-        uint32_t seconds = ch->tx_limit_ms / 1000u;
-        if (!seconds || seconds > LAB_TX_MS / 1000u) seconds = LAB_TX_MS / 1000u;
+        uint32_t seconds = timeout_ms(hf, ch) / 1000u;
         bytes[HF_YSF_TIMEOUT_LO] = (uint8_t)seconds;
         bytes[HF_YSF_TIMEOUT_HI] = (uint8_t)(seconds >> 8);
         for (unsigned i = 0; i < YSF_CALL_LENGTH; ++i)
             bytes[HF_YSF_CALLSIGN + i] = ch->ysf.call[i] ? (uint8_t)ch->ysf.call[i] : ' ';
         length = HF_YSF_CONFIG_SIZE;
         if (hf->ysf_radio_id && bytes[HF_YSF_TX_ALLOWED]) {
-            if (radio_id(bytes + HF_YSF_RADIO_ID)) length = HF_YSF_CONFIG_WITH_ID;
-            else bytes[HF_YSF_TX_ALLOWED] = 0;
+            if (!radio_id(bytes + HF_YSF_RADIO_ID)) {
+                bytes[HF_YSF_TX_ALLOWED] = 0;
+            } else if (hf->ysf_channel_tx) {
+                for (unsigned i = 0; i < 4; ++i)
+                    bytes[HF_YSF_TX_FREQUENCY+i] = (uint8_t)(ch->tx_10hz >> (8u*i));
+                length = HF_YSF_CHANNEL_CONFIG;
+            } else length = HF_YSF_CONFIG_WITH_ID;
         }
     }
     return hf6853_command(hf, op, HF_REQUEST, bytes, length, HF_COMPUTE_SUM);
@@ -123,15 +137,28 @@ void ysf_tick(DmrRadio *radio, Hf6853 *hf, const DmrProfile *profile, uint32_t n
         s->phase = DMR_LISTENING;
         s->ptt_blocked = radio->ptt_latched = ptt || board_ptt_pressed();
     }
+    uint32_t limit = timeout_ms(hf, ch);
     if ((s->phase == DMR_KEYING || s->phase == DMR_TX) &&
-        (!ptt || !allowed || now - radio->tx_started >= LAB_TX_MS ||
-         (ch->tx_limit_ms && now - radio->tx_started >= ch->tx_limit_ms))) {
+        (!ptt || !allowed || (limit && now - radio->tx_started >= limit))) {
+        /* Release always takes priority over an outstanding keepalive. */
         if (!command(hf, profile, HF_CMD_YSF_RELEASE)) {
             stop(radio, hf, now, DMR_ERROR);
             return;
         }
         radio->started = now;
         s->phase = DMR_UNKEYING;
+        return;
+    }
+    if (s->phase == DMR_TX && hf->ysf_channel_tx) {
+        /* Only an acknowledged KEY enters here. Never refresh tx_started. */
+        if (hf->pending && elapsed < PTT_MS) return;
+        if (hf->pending || hf->reply_status != HF_STATUS_OK) {
+            if (hf->pending) ++hf->stats.timeouts;
+            stop(radio, hf, now, DMR_ERROR);
+        } else if (elapsed >= KEEPALIVE_MS) {
+            if (!command(hf, profile, HF_CMD_YSF_KEEPALIVE)) stop(radio, hf, now, DMR_ERROR);
+            else radio->started = now;
+        }
         return;
     }
     if (s->phase == DMR_CONFIGURING || s->phase == DMR_KEYING || s->phase == DMR_UNKEYING) {

@@ -97,7 +97,7 @@ Disconnect the programming session, choose Firmware & Backup → HF6853 and sele
 
 - 未通过表单校验的内容保留为页面内草稿。点顶部「待修正」返回，修正后应用，或点「还原」丢弃当前草稿。仍有草稿时不能写入或导出。关闭或刷新页面会丢失未导出的内容。页面不会自动写电台。
 - 选中一行后按 F2 可改名，双击名称或收发频率可直接编辑，回车提交，Esc 取消。接收频率下有虚线表示可见列表中有相同频率。
-- 勾选 FM / DMR / YSF 信道可批量修改收发权限、功率、扫描、带宽、亚音、色码及时隙，或加入已有区域。空值保持不变，各制式只应用适用字段。表头勾选框选择当前可见的可编辑信道。可将信道拖到左侧区域，或在未筛选的区域内拖到另一行之前。
+- 勾选 FM / DMR / YSF 信道可批量修改收发权限、功率、发射限时、扫描、带宽、亚音、色码及时隙，或加入已有区域。空值保持不变，各制式只应用适用字段。表头勾选框选择当前可见的可编辑信道。可将信道拖到左侧区域，或在未筛选的区域内拖到另一行之前。
 - 导出 CSV 优先使用勾选行，未勾选时导出当前列表所有 FM / DMR / YSF 信道。可用 Ctrl/Cmd + C 复制选中信道，再在信道页用 Ctrl/Cmd + V 打开导入预览。不要在输入框中使用这组信道快捷键。
 - 导入接受 UTF-8 逗号分隔文本，最多 1 MB、1024 条记录。首行至少包含 `name,mode,rx`，频率单位为 MHz。DMR 新信道还需要 `contact`。可先导出一份作为模板，列名与可选字段以导出文件为准。CSV 不包含区域、联系人或设备设置，跨项目导入时核实联系人和接收组编号。
 - 默认追加到空槽并设为只收，APRS 发包改为监听。勾选按原编号导入需要 `channel`，会覆盖对应槽位且采用 CSV 的收发权限。未提供 `listen` 时按只收处理，未提供 `tx` 时使用接收频率。导入前请检查频率和权限。任一行错误则整批不应用。
@@ -105,19 +105,19 @@ Disconnect the programming session, choose Firmware & Backup → HF6853 and sele
 
 ## YSF DN · C4FM
 
-YSF DN 支持存储信道同频直通群呼。请先分别升级主控和基带，再写入信道。
+YSF DN 支持直通群呼和实验性中继接入。请先分别升级主控和基带，再写入信道。
 
-1. 选择「数字 YSF · DN 直通」，填写接收频率。发射频率自动跟随。
+1. 选择「数字 YSF · DN」。直通选择「同频」。接入中继时，接收填下行，发射填上行。可选「独立收发」或正负频差，收发须在同一频段。
 2. 接收和发射 DG-ID 分别为 00–99。接收 00 接受所有组。只收时呼号可留空，发射时须填 1–10 个英文字母、数字、斜线或连字符。
-3. 允许收发时建议选低功率。写入后按[机身操作说明](../firmware/README_ZH.md#ysf-dn-直通)核对功率和 DG-ID。
+3. 选择功率和发射限时。新信道默认 60 秒，原有信道保留当前值。写入后按[机身操作说明](../firmware/README_ZH.md#ysf-dn)核对功率和 DG-ID。
 
-YSF DN supports simplex group calls on memory channels. Update both the controller and baseband before programming a channel.
+YSF DN supports simplex group calls and experimental repeater access. Update both the controller and baseband before programming a channel.
 
-1. Select YSF DN simplex and enter the RX frequency. TX follows RX.
+1. Select YSF DN and choose Simplex, Split or a positive or negative shift. For a repeater, set RX to its output and TX to its input in the same band.
 2. Set RX and TX DG-ID from 00 to 99. RX 00 accepts all groups. A callsign is optional for RX only. TX requires 1–10 letters, digits, slashes or hyphens.
-3. For TX, choose low power. After writing, check [power and DG-ID on the radio](../firmware/README.md#ysf-dn-simplex).
+3. Select power and TX timeout. New channels default to 60 seconds. Existing channels retain their timers. After writing, check [power and DG-ID on the radio](../firmware/README.md#ysf-dn).
 
-CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`.
+CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`. `txTimeout` 使用码表索引，0 关闭，1–3 对应 5、10、15 秒，4–63 对应 30–915 秒，每档 15 秒。The timeout index is 0 for Off, 1–3 for 5, 10 and 15 seconds, then 4–63 for 30–915 seconds in 15-second steps.
 
 ## DMR 写频
 
@@ -154,7 +154,7 @@ CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`.
 
 ## 功率设置
 
-在「设备设置 → 全局用户功率」中选择低、高或超低档。信道可选择固定档位或「跟随全局」。YSF 仅允许主控支持的低功率或超低功率档发射。全局设置只影响跟随信道，VFO 独立。旧信道沿用原有码表。保持只收的信道仍禁止发射。超低档的实际输出待测。
+在「设备设置 → 全局用户功率」中选择低、高或超低档。信道可选择固定档位或「跟随全局」。全局设置只影响跟随信道，VFO 独立。旧信道沿用原有码表。保持只收的信道仍禁止发射。超低档的实际输出待测。
 
 机身菜单保存的修改可以读回。设置区 `0x002800–0x002EF7` 保留给 UV4P v1，前 520 字节为 6 字节头、512 字节功率表和小端 CRC-16/X.25。每个信道占 4 位，奇数信道号在低位，0 沿用原厂，1 至 3 依次指定低、高、超低，4 跟随全局。空白表沿用原厂档位，全局默认为低。
 

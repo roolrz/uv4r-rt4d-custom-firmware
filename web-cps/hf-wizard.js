@@ -43,8 +43,8 @@ async function hfWizard(initial) {
   const risk={
     resume:t('仅用于已安装临时读取程序的电台。直接从头读取两遍，不重新安装。完成后需长按确认写回原来的两个扇区。',
       'For radios with the temporary reader already installed. Start two new passes without reinstalling. Confirm on the radio afterwards to restore both original sectors.'),
-    backup:t('将临时写入 0x011000 和 0x185000 两个扇区。读两遍约需 7 分钟（2 MiB），之后必须恢复。两个重构版的读取程序仅经过离线验证。',
-      'Temporarily writes sectors 0x011000 and 0x185000. Two reads take about 7 minutes for 2 MiB. Restore afterwards. Both reconstructed readers have only been tested offline.'),
+    backup:t('将临时写入 0x011000 和 0x185000 两个扇区。读两遍约需 7 分钟（2 MiB），之后必须恢复。重构版基带的读取程序仅经过离线验证。',
+      'Temporarily writes sectors 0x011000 and 0x185000. Two reads take about 7 minutes for 2 MiB. Restore afterwards. Readers for reconstructed basebands have only been tested offline.'),
     upgrade:t('全刷基带应用区 0x011000–0x185FFF（373 个扇区），同版本也会重刷。声码器会擦除并写回原内容。升级会移除临时读取程序。中断可能需要专用工具恢复。',
       'Rewrites all 373 application sectors at 0x011000–0x185FFF even on reinstall. Erases and rewrites the unchanged vocoder and removes the temporary reader. Recovery after interruption may require separate tools.'),
     restore:t('只用于移除临时读取程序，按设备 CRC 恢复原版本的一个或两个扇区。无法修复任意中断的升级。',

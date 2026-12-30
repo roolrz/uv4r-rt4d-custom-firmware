@@ -170,7 +170,9 @@ enum {
 };
 
 enum {
-    DIGITAL_ULTRA_LOW_PA_BIAS = 6,
+    /* On the BK4819 path HF scales B8 by 4, then shifts left 6 into
+     * REG_36[15:8]. Use the smallest nonzero bias code, not a wattage. */
+    DIGITAL_ULTRA_LOW_PA_BIAS = 1,
     BIAS_REPLY_MS = 100,
     BIAS_WAKE_RETRY_MS = 30,
     KEY_WAKE_RETRY_MS = 150,

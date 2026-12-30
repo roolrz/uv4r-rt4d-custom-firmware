@@ -63,6 +63,7 @@ typedef struct {
     bool ysf_capable;
     bool ysf_tx_capable;
     bool ysf_radio_id;
+    bool ysf_channel_tx;
     uint16_t ysf_generation;
     char ysf_source[HF_YSF_CALL_SIZE + 1];
     uint8_t ysf_dg;

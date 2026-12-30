@@ -1,6 +1,6 @@
 'use strict';
 
-const csvColumns=['channel','name','mode','rx','tx','power','listen','skip','narrow','rt','tt','mdcEnabled','aprs','slot','color','contact','group','id','ysfCall','rxDgid','txDgid'];
+const csvColumns=['channel','name','mode','rx','tx','power','listen','skip','narrow','rt','tt','mdcEnabled','aprs','slot','color','contact','group','id','ysfCall','rxDgid','txDgid','txTimeout'];
 function visibleSlots() {
   return [...document.querySelectorAll('#list tbody input')].map(el=>+el.value);
 }
@@ -79,11 +79,12 @@ function csvProject(text,replace) {
       const old=fields(next.data,slot);
       check(!old || editableModes.includes(old.mode),t('该槽位受保护','Protected slot'));
       const c={...defaults(row.mode),...(old?.mode===row.mode?old:{})};
+      if (old?.txTimeout!==undefined) c.txTimeout=old.txTimeout;
       if (row.mode==='FM' && mdcMap(next.data) && channelModes(next.data)) {
         c.mdcEnabled??='0'; c.aprs??='0';
       }
       for (const [k,v] of Object.entries(row)) {
-        if (k==='channel') continue;
+        if (k==='channel' || (k==='txTimeout' && !v)) continue;
         if (Object.hasOwn(c,k)) c[k]=v;
         else check(!v,t('不适用的参数 ','Unsupported field ')+k);
       }
@@ -113,7 +114,7 @@ function batchFields(slots) {
     label.append(title,select);
     root.append(label);
   }
-  for (const k of ['power','skip','listen']) choice(k,labels[k],options[k]);
+  for (const k of ['power','txTimeout','skip','listen']) choice(k,labels[k],options[k]);
   if (modes.has('FM')) {
     choice('narrow','FM · '+labels.narrow,options.narrow);
     for (const k of ['rt','tt']) {

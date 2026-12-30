@@ -183,14 +183,15 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
         ++modem->stats.version_replies;
         const uint8_t *suffix = frame + HF6853_HEADER_SIZE + 4;
         bool extension = frame[HF_DIRECTION] == HF_DIRECTION_MODULE && length == 8;
-        modem->ysf_radio_id = extension && !memcmp(suffix, "YSF3", 4);
+        modem->ysf_channel_tx = extension && !memcmp(suffix, "YSF4", 4);
+        modem->ysf_radio_id = modem->ysf_channel_tx || (extension && !memcmp(suffix, "YSF3", 4));
         modem->ysf_tx_capable = modem->ysf_radio_id || (extension && !memcmp(suffix, "YSF2", 4));
         modem->ysf_capable = modem->ysf_tx_capable || (extension && !memcmp(suffix, "YSF1", 4));
     }
     if (modem->phase != HF6853_LISTEN) {
         return;
     }
-    if (command >= HF_CMD_YSF_CONFIG && command <= HF_CMD_YSF_RX) {
+    if ((command >= HF_CMD_YSF_CONFIG && command <= HF_CMD_YSF_RX) || command == HF_CMD_YSF_KEEPALIVE) {
         const uint8_t *payload = frame + HF6853_HEADER_SIZE;
         if (!modem->ysf_capable || frame[HF_DIRECTION] != HF_DIRECTION_MODULE ||
             length < HF_YSF_TOKEN_SIZE || payload[0] != (modem->ysf_generation >> 8) ||
@@ -301,6 +302,7 @@ void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
     modem->ysf_capable = false;
     modem->ysf_tx_capable = false;
     modem->ysf_radio_id = false;
+    modem->ysf_channel_tx = false;
     modem->ysf_source[0] = 0;
     modem->stats.startup_sent = false;
     modem->call = (Hf6853Call){0};
