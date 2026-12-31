@@ -68,19 +68,16 @@ static void flags(PacketBits *out, bool *tone, unsigned count)
         for (unsigned i = 0; i < 8; ++i) symbol(out,tone,(0x7eu>>i)&1);
 }
 
-bool aprs_encode(const PacketConfig *c, PacketBits *out)
+/* Unstuffed AX.25 UI without FCS. The active modem owns all framing. */
+size_t aprs_ui(const PacketConfig *c, uint8_t frame[APRS_UI_MAX])
 {
-    /* Two optional AX.25 digipeaters. Allow for worst-case stuffing. */
-    uint8_t frame[16+14+11+APRS_TEXT+2];
-    _Static_assert(sizeof frame*10 + 40*8 <= PACKET_BYTES*8, "TX bit buffer");
-    *out = (PacketBits){0};
     address("APRS",frame);
     frame[6] |= 0x80;
-    if (address(c->call,frame+7)<0) return false;
+    if (address(c->call,frame+7)<0) return 0;
     unsigned n = 14;
-    if (!c->via[0][0] && c->via[1][0]) return false;
+    if (!c->via[0][0] && c->via[1][0]) return 0;
     for (unsigned i=0; i<2 && c->via[i][0]; ++i) {
-        if (address(c->via[i],frame+n)<0) return false;
+        if (address(c->via[i],frame+n)<0) return 0;
         n += 7;
     }
     frame[n-1] |= 1;
@@ -98,7 +95,17 @@ bool aprs_encode(const PacketConfig *c, PacketBits *out)
         frame[n++] = ':';
         memcpy(frame+n,c->text,strlen(c->text));
         n += strlen(c->text);
-    } else return false;
+    } else return 0;
+    return n;
+}
+
+bool aprs_encode(const PacketConfig *c, PacketBits *out)
+{
+    uint8_t frame[APRS_UI_MAX+2];
+    _Static_assert(sizeof frame*10 + 40*8 <= PACKET_BYTES*8, "TX bit buffer");
+    *out = (PacketBits){0};
+    size_t n = aprs_ui(c, frame);
+    if (!n) return false;
     uint16_t fcs = packet_crc(frame,n,0xffff);
     frame[n++] = fcs;
     frame[n++] = fcs >> 8;
@@ -195,7 +202,7 @@ static bool parse_mice(const uint8_t *p, unsigned i, unsigned n, PacketReport *r
     return true;
 }
 
-static bool parse(const uint8_t *p, unsigned n, PacketReport *out)
+bool aprs_parse_frame(const uint8_t *p, unsigned n, PacketReport *out)
 {
     if (n < 19 || (p[6]&1)) return false;
     n -= 2;
@@ -259,7 +266,7 @@ bool aprs_receive(AprsDecoder *rx, bool tone, PacketReport *report)
     rx->ones = bit ? ones+1 : 0;
     if (!bit && ones==6) {
         /* The leading zero and six ones of this flag are already buffered. */
-        bool ok = rx->synced && rx->bits%8==7 && parse(rx->frame,rx->bits/8,report);
+        bool ok = rx->synced && rx->bits%8==7 && aprs_parse_frame(rx->frame,rx->bits/8,report);
         rx->synced = true;
         rx->bits = 0;
         return ok;

@@ -29,6 +29,17 @@ static uint16_t saved[sizeof saved_regs];
 const PacketReport *packet_last(void) { return &last; }
 const PacketStats *packet_stats(void) { return &stats; }
 
+bool packet_hf_frame(const uint8_t *frame, size_t length)
+{
+    PacketReport report;
+    if (length > 253 || !aprs_parse_frame(frame, length, &report)) return false;
+    ++stats.decoded;
+    ++stats.hf_decoded;
+    report.serial = last.serial + 1;
+    last = report;
+    return true;
+}
+
 static void claim(void)
 {
     for (unsigned i=0; i<sizeof saved_regs; ++i) saved[i] = board_bk_read(saved_regs[i]);

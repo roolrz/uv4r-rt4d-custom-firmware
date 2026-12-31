@@ -2,6 +2,10 @@
 // FM100B .32 physical update region. Never use AT32 addresses or PTT commands here.
 const HF = (() => {
   const first=0x11000, last=0x185000, sector=4096, size=last-first+sector;
+  const bankStart=0x187000, bankSize=8*sector;
+  const bankPages=Array.from({length:8},(_,i)=>bankStart+i*sector);
+  const bankCRC=0x1bce58f2, blankCRC=0x0eab98f5;
+  const bankHash='1d85fd25443c6b308db74f37a0e9bb7544dc54db1bbe679050463d1794ffe317';
   const endpoints=[last,first];
   // Only the XOR mask is sparse. Program every sector in the application,
   // leaving the reset entry and RBL metadata until the body is complete.
@@ -14,7 +18,28 @@ const HF = (() => {
   const reducedSectors=[0x2d000, 0x36000, 0x38000, 0x42000, 0x43000, 0x56000, 0x57000,
                         0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000];
   const update=[...Array.from({length:size/sector-2},(_,i)=>first+(i+1)*sector),first,last];
+  const extraSectors={
+    multi:[0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x42000, 0x43000, 0x44000, 0x48000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000],
+    audio:[0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x42000, 0x43000, 0x44000, 0x48000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000],
+
+    digital:[0x2d000, 0x33000, 0x34000, 0x36000, 0x38000, 0x40000, 0x42000, 0x43000, 0x44000, 0x48000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x185000],
+    conventional:[0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x41000, 0x42000, 0x43000, 0x44000, 0x48000, 0x49000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x59000, 0x5b000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x79000, 0x7b000, 0x7c000, 0x7d000, 0x185000],
+    dstar:[0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x41000, 0x42000, 0x43000, 0x44000, 0x48000, 0x49000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5b000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x79000, 0x7b000, 0x7c000, 0x7d000, 0x185000],
+    m17:[0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x41000, 0x42000, 0x43000, 0x44000, 0x48000, 0x49000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5b000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x79000, 0x7b000, 0x7c000, 0x7d000, 0x185000],
+  };
   const profiles={
+    multi:['2.1.0.0',0xf960fcf8,'4eb97550611fdec07a11a1f8bd183ef46ecc66e3c79e860efca4030b7fa5dea7'],
+    readerMulti:['Reader / 2.1.0.0',0xd89233a8,'c6830f49c272a843fce57355d079c8c7eb68b1a207698a59ac589ee69a00e43b'],
+    audio:['2.0.1.16',0xcd094946,'7017190af07e62876a171dc53a4e13df4b0a20292c5e472a0ed0df02062eb15f'],
+    readerAudio:['Reader / 2.0.1.16',0x0c07b6c1,'865d8bd133e025e99202d4d8bbe528e2e8567c24a16561c0f1dbd49e99967af9'],
+    digital:['2.0.1.10',0xcff636f3,'069c578367c3191fcdd02892740e11705715ff2819eaeb5ffe3c0f2a353fb0e5'],
+    readerDigital:['Reader / 2.0.1.10',0xeacbdeea,'2cfee8ae0ed5908ef0290670bb317199f6bef775658d3ee322eda3342b075167'],
+    conventional:['2.0.1.11',0x6ecf28e2,'097c4e7b9da7c5789c507d9c6ea8830815ee29ae36a6e013cc1437c5516cffbb'],
+    readerConventional:['Reader / 2.0.1.11',0x83ea2bee,'cc8f5a4dcd9a13a4435d9365599c8f9fef386a479b0b8b8f564ce62c685bb182'],
+    dstar:['2.0.1.12',0x64d76e79,'7f2db1284956be7fabf54ae11a0b13da2d2294395b275421514b3216db313fd8'],
+    readerDstar:['Reader / 2.0.1.12',0xeb5cacbc,'8e8545bbd21e14813a1cab115c60e96a659be8a18073223d2141af4b149a1176'],
+    m17:['2.0.1.13',0x7ebaaf6d,'17eb0ff31b186bfce01e69f3d4e4a04bb830cc0abb7b50471e303b695e907681'],
+    readerM17:['Reader / 2.0.1.13',0x8b125e47,'b84c42a0baea1432ce45f2723c67e36ffa0b46eedba0822a00aec6c229993bee'],
     stock:['1.2.0.32',0x0294a822,'f8f84eaf8779fad28914204d75732bb48390aec57679a91f61129420d75d7c01'],
     v2:['2.0.0.0',0x30f52eb6,'1f1b9a4276d89e4fef40e0227bd733e1a6ea559a4fc6a4bc5591a4d686256072'],
     sync:['2.0.0.4',0x2b41a16d,'a5f3616fb08fd7a640c6b36a2d163014c751539ca66624325f12496921593f1e'],
@@ -30,8 +55,10 @@ const HF = (() => {
     reader:['Reader / 1.2.0.32',0x5624a14a,'4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee'],
     reader2:['Reader / 2.0.0.0',0xd368a3e4,'9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa']
   };
-  const original={reader:'stock',reader2:'v2',readerSync:'sync',readerYsf:'ysf',readerDn:'dn',readerDrive:'drive',readerReduced:'reduced'};
-  const latest='reduced';
+  const original={readerMulti:'multi',readerAudio:'audio',reader:'stock',reader2:'v2',readerSync:'sync',readerYsf:'ysf',readerDn:'dn',readerDrive:'drive',readerReduced:'reduced',
+    readerDigital:'digital',readerConventional:'conventional',readerDstar:'dstar',readerM17:'m17'};
+  const latest='multi';
+  const upgrades=Object.freeze([latest,'reduced']);
   const deviceCRC=data=>(~crc32(data))>>>0;
   const name=id=>profiles[id][0], digest=id=>profiles[id][2];
   function verify(id,data) {
@@ -41,9 +68,12 @@ const HF = (() => {
         (actual?'\n'+t('实际 SHA-256 ','Actual SHA-256 ')+actual:'') :
       t('差分结果校验失败，请换用完整的配套 CPS 包。','Patch verification failed. Use a complete matching CPS release.'));
   }
-  async function apply(base,id,addresses,encoded) {
+  async function inflate(encoded) {
     const stream=new Blob([decodeBase64(encoded)]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const mask=new Uint8Array(await new Response(stream).arrayBuffer());
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  async function apply(base,id,addresses,encoded) {
+    const mask=await inflate(encoded);
     check(mask.length===sector*addresses.length,t('差分长度错误','Invalid patch length'));
     const out=base.slice();
     let cursor=0;
@@ -66,7 +96,13 @@ const HF = (() => {
     images.drive=await apply(images.dn,'drive',driveSectors,HF_DELTA.drive);
     images.reduced=await apply(images.drive,'reduced',reducedSectors,HF_DELTA.reduced);
     images.ysf=await apply(images.sync,'ysf',ysfSectors,HF_DELTA.ysf);
+    for(const [id,sectors] of Object.entries(extraSectors)) images[id]=await apply(images.sync,id,sectors,HF_DELTA[id]);
     for(const [id,parent] of Object.entries(original)) images[id]=await apply(images[parent],id,endpoints,HF_DELTA[id]);
+    const bank=await inflate(HF_DELTA.bank);
+    check(bank.length===bankSize,'HF extension size');
+    for(let i=0;i<bank.length;i++) bank[i]^=bytes[i];
+    check(sha256Hex(bank)===bankHash && deviceCRC(bank)===bankCRC,'HF extension SHA-256 / CRC');
+    images.bank=bank;
     return images;
   }
   const known=crc=>Object.keys(profiles).find(id=>profiles[id][1]===crc);
@@ -92,13 +128,13 @@ const HF = (() => {
     }
     return result;
   }
-  function plan(mode,crc,partial) {
+  function plan(mode,crc,partial,upgrade=latest) {
     const id=known(crc);
     // A repeat install uses exactly the same sectors. No version-string gate.
     // Every known reader state differs from its parent only in the two
     // endpoint sectors, both covered by the upgrade. Restore stays minimal.
-    if(mode==='upgrade' && (id || partial.has(crc)))
-      return {target:latest,addresses:update.slice(),upgrade:true};
+    if(mode==='upgrade' && upgrades.includes(upgrade) && (id || partial.has(crc)))
+      return {target:upgrade,addresses:update.slice(),upgrade:true};
     if(mode==='backup') {
       const reader=Object.keys(original).find(key=>original[key]===id);
       if(reader) return {target:reader,addresses:endpoints.slice()};
@@ -119,14 +155,16 @@ const HF = (() => {
   const crcPrefix=Uint8Array.of(4,14,8,1,224,252,16);
   const closed='OK HF BRIDGE CLOSED\r\n> ';
   const wait='WAIT HF MENU 2s 20s\r\n', ready='OK HF BRIDGE FLASH 115200\r\n';
-  function frames(addr,image) {
-    check(addr>=first && addr<=last && addr%sector===0 && update.includes(addr) && image.length===size,
+  function frames(addr,image,bank=false) {
+    const base=bank?bankStart:first;
+    check(bank ? bankPages.includes(addr) && image.length===bankSize :
+      update.includes(addr) && image.length===size,
       t('禁止访问此扇区','Sector not allowed'));
     const address=[addr&255,(addr>>8)&255,(addr>>16)&255,0];
     const ext=[1,224,252,255,244], reply=[4,14,255,1,224,252,244];
     const packet=new Uint8Array(12+sector);
     packet.set([...ext,5,16,7,...address]);
-    packet.set(image.subarray(addr-first,addr-first+sector),12);
+    packet.set(image.subarray(addr-base,addr-base+sector),12);
     return [[Uint8Array.of(...ext,6,0,15,32,...address),Uint8Array.of(...reply,7,0,15,0,32,...address)],
             [packet,Uint8Array.of(...reply,6,0,7,0,...address)]];
   }
@@ -135,8 +173,9 @@ const HF = (() => {
     const legacy=/^OK VER=(NA|[a-fA-F0-9]{8}) RX=\d+ BAD=\d+ TIMEOUT=\d+ WRITE_ERR=\d+ DROP=\d+ LOST=\d+\r\n> $/.exec(reply);
     check(live||legacy,t('无法识别版本回包，请确认主控支持串口调试。','Unexpected version reply. Check controller console support.'));
     const raw=live?live[2]:legacy[1];
-    // The four version bytes are displayed as hex pairs (0x32 means "32").
-    const hf=raw==='NA'?null:raw.toUpperCase().match(/../g).map(b=>b.replace(/^0(?=.)/,'')).join('.');
+    // Factory 0x32 means "32". The 2.0.1 family numbers builds in binary.
+    const hf=raw==='NA'?null:raw.toUpperCase().match(/../g).map(b=>
+      raw.startsWith('02')?parseInt(b,16):b.replace(/^0(?=.)/,'')).join('.');
     return {firmware:live?.[1]||null,hf,cached:!!legacy};
   }
   class WebLink extends RawWebSerial {
@@ -184,8 +223,11 @@ const HF = (() => {
     async grant() {
       check(await this.until('\r\n',23000)===ready,t('机身未确认或已取消','Panel confirmation expired or cancelled'));
     }
-    async checksum(stage,final=false) {
-      await this.write(verifyRequest);
+    async checksum(stage,final=false,addr=first,length=size) {
+      const request=verifyRequest.slice(), view=new DataView(request.buffer);
+      view.setUint32(5,addr,true);
+      view.setUint32(9,addr+length-1,true);
+      await this.write(request);
       const reply=await this.readExact(11,12000,stage);
       check(same(reply.subarray(0,7),crcPrefix) && (final || !this.buf.length),stage+' · RX '+hex(reply)+' · '+t('预期帧头 ','Expected prefix ')+hex(crcPrefix));
       return word(reply,7);
@@ -218,10 +260,33 @@ const HF = (() => {
       }
       throw Error(t('HF6853 握手超时，未擦写。','HF6853 handshake timed out before erase.')+' · RX '+(hex(received)||'∅'));
     }
+    async bankCheck(image) {
+      const pending=[], observed=image.slice();
+      for(const addr of bankPages) {
+        const off=addr-bankStart;
+        const crc=await this.checksum('HF '+hexWord(addr),false,addr,sector);
+        if(crc===deviceCRC(image.subarray(off,off+sector))) continue;
+        check(crc===blankCRC,t('扩展区有未知内容，停止写入。','Unknown extension data. Write blocked.')+' '+hexWord(addr));
+        observed.fill(255,off,off+sector);
+        pending.push(addr);
+      }
+      const actual=await this.checksum('HF extension',false,bankStart,bankSize);
+      check(actual===deviceCRC(observed),'HF extension CRC');
+      return pending;
+    }
+    async stageBank(image,crc,report) {
+      check(sha256Hex(image)===bankHash,'HF extension SHA-256');
+      const addresses=await this.bankCheck(image);
+      this.startBy=performance.now()+2000;
+      if(!addresses.length) return false;
+      const actual=await this.program({bank:true,addresses},image,report);
+      check(actual===crc,'HF application changed during extension write');
+      return true;
+    }
     async program(plan,image,report) {
       for(const [i,addr] of plan.addresses.entries()) {
         report(i,addr);
-        const pair=frames(addr,image);
+        const pair=frames(addr,image,plan.bank);
         check(!this.buf.length && !await this.readChunk(30),t('写入前收到多余数据','Unexpected input before sector'));
         if(i===0) check(performance.now()<this.startBy,t('预检已过期，未擦写。','Preflight expired before erase.'));
         for(const [request,expected] of pair) {
@@ -231,6 +296,10 @@ const HF = (() => {
           check(same(reply,expected) && !this.buf.length,stage+' · RX '+hex(reply)+' · '+t('预期 ','Expected ')+hex(expected));
         }
       }
+      if(plan.bank)
+        check(!(await this.bankCheck(image)).length,'HF extension verify');
+      if(plan.upgrade && plan.target===latest)
+        check(await this.checksum('HF extension',false,bankStart,bankSize)===bankCRC,'HF extension changed');
       return this.checksum(t('写后 CRC','Final CRC'),true);
     }
     async finish() {
@@ -258,6 +327,16 @@ const HF = (() => {
     async request() { await this.post('hf-request'); }
     async grant() { await this.post('hf-grant'); }
     async identify() { return word(await this.post('hf-identify')); }
+    async stageBank(image,crc,report) {
+      const indices=await this.post('hf-bank',image);
+      if(!indices.length) return false;
+      for(const [i,page] of indices.entries()) {
+        report(i,bankPages[page]);
+        await this.post('hf-sector',Uint8Array.of(i,0));
+      }
+      check(word(await this.post('hf-verify'))===crc,'HF application changed during extension write');
+      return true;
+    }
     async program(plan,image,report) {
       await this.post(plan.upgrade?'hf-update-full':'hf-target',image);
       for(const [i,addr] of plan.addresses.entries()) {
@@ -365,5 +444,5 @@ const HF = (() => {
   const waitForBack=link=>waitForConsole(link,120000);
 
   return {size,prepare,verify,known,name,digest,deviceCRC,plan,recovery,WebLink,
-    local:path=>new LocalLink(path),capture,waitForBack,frames,original,latest};
+    local:path=>new LocalLink(path),capture,waitForBack,frames,original,latest,upgrades};
 })();

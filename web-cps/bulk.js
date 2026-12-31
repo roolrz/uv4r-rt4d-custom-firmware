@@ -1,6 +1,6 @@
 'use strict';
 
-const csvColumns=['channel','name','mode','rx','tx','power','listen','skip','narrow','rt','tt','mdcEnabled','aprs','slot','color','contact','group','id','ysfCall','rxDgid','txDgid','txTimeout'];
+const csvColumns=['channel','name','mode','rx','tx','power','listen','skip','narrow','rt','tt','mdcEnabled','aprs','slot','color','contact','group','id','ysfCall','rxDgid','txDgid','txTimeout','ran','nac','radioId','targetId','individual','myCall','urCall','can'];
 function visibleSlots() {
   return [...document.querySelectorAll('#list tbody input')].map(el=>+el.value);
 }
@@ -8,14 +8,14 @@ function updateSelection() {
   const visible=new Set(visibleSlots());
   for (const i of picked) if (!visible.has(i)) picked.delete(i);
   const all=$('#pickAll');
-  all.setAttribute('aria-label',t('全选当前 FM、DMR 和 YSF 信道','Select visible FM, DMR and YSF channels'));
+  all.setAttribute('aria-label',t('全选可编辑信道','Select visible editable channels'));
   all.checked=!!visible.size && picked.size===visible.size;
   all.indeterminate=!!picked.size && !all.checked;
   all.disabled=!visible.size;
   $('#batch').disabled=!picked.size;
   $('#batch').textContent=t('批量编辑','Batch edit')+(picked.size?' ('+picked.size+')':'');
   $('#csvOut').disabled=!visible.size;
-  $('#csvOut').title=picked.size?t('导出所选信道','Export selection'):t('导出当前列表的 FM、DMR 和 YSF 信道','Export visible FM, DMR and YSF channels');
+  $('#csvOut').title=picked.size?t('导出所选信道','Export selection'):t('导出当前可编辑信道','Export visible editable channels');
 }
 function csvFor(slots) {
   const quote=x=>'"'+String(x??'').replaceAll('"','""')+'"';
@@ -25,7 +25,7 @@ function csvFor(slots) {
     const c={channel,...fields(project.data,channel,map,powers,modes)};
     // Escape spreadsheet formulas and literal leading apostrophes reversibly.
     if (/^\s*[=+@'-]/.test(c.name)) c.name="'"+c.name;
-    if (c.ysfCall?.startsWith('-')) c.ysfCall="'"+c.ysfCall;
+    for (const k of ['ysfCall','myCall','urCall']) if (/^[-@]/.test(c[k]||'')) c[k]="'"+c[k];
     rows.push(csvColumns.map(k=>quote(c[k])).join(','));
   }
   return rows.join('\r\n');
@@ -71,7 +71,7 @@ function csvProject(text,replace) {
   let empty=1;
   for (const [n,row] of rows.entries()) {
     try {
-      check(editableModes.includes(row.mode),t('仅支持 FM、DMR 和 YSF','Only FM, DMR and YSF supported'));
+      check(editableModes.includes(row.mode),t('不支持的信道模式','Unsupported channel mode'));
       if (!replace) while (empty<=CAPACITY && !blank(record(next.data,empty))) empty++;
       const slot=replace?integer(row.channel,1,CAPACITY):empty++;
       check(slot<=CAPACITY && !used.has(slot),t('空槽不足或编号重复','No free slot or duplicate slot'));
@@ -90,7 +90,7 @@ function csvProject(text,replace) {
       }
       if (c.mode==='DMR' && old?.mode!=='DMR') check(row.contact,t('需要联系人编号','Contact required'));
       if (/^'\s*[=+@'-]/.test(c.name)) c.name=c.name.slice(1);
-      if (c.ysfCall?.startsWith("'-")) c.ysfCall=c.ysfCall.slice(1);
+      for (const k of ['ysfCall','myCall','urCall']) if (/^'[-@]/.test(c[k]||'')) c[k]=c[k].slice(1);
       if (!row.tx) c.tx=c.rx;
       if (!replace || !row.listen) c.listen='1';
       if (!replace && ['2','3'].includes(c.aprs)) c.aprs='4';
@@ -105,7 +105,8 @@ function csvProject(text,replace) {
 function batchFields(slots) {
   const root=$('#batchFields');
   root.replaceChildren();
-  const modes=new Set(slots.map(i=>channel(record(project.data,i)).mode));
+  const bits=mdcMap(project.data), map=channelModes(project.data);
+  const modes=new Set(slots.map(i=>fields(project.data,i,bits,null,map).mode));
   function choice(k,title,values) {
     const label=document.createElement('label'), select=document.createElement('select');
     select.name=k;
@@ -134,6 +135,15 @@ function batchFields(slots) {
       label.append(labels[k],el);
       root.append(label);
     }
+  }
+  const dvFields=new Set([...modes].filter(dvMode).flatMap(mode=>Object.keys(dvDefaults[mode])));
+  for (const k of dvFields) {
+    if (k==='individual') { choice(k,'NXDN · '+labels[k],options[k]); continue; }
+    const label=document.createElement('label'),el=document.createElement('input');
+    el.name=k;
+    el.placeholder=t('留空不改','Blank keeps current');
+    label.append(labels[k],el);
+    root.append(label);
   }
   if (modes.has('DMR')) {
     choice('slot','DMR · '+labels.slot,options.slot);

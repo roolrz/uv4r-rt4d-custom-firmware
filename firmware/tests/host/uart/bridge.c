@@ -30,6 +30,69 @@ static void send_bytes(TestUart *u, const uint8_t *data, size_t size)
     }
 }
 
+static void request_crc(uint32_t first, uint32_t last)
+{
+    uint8_t request[13] = {1, 0xe0, 0xfc, 9, 16};
+    for (unsigned i = 0; i < 4; ++i) {
+        request[5 + i] = first >> (8 * i);
+        request[9 + i] = last >> (8 * i);
+    }
+    send_bytes(USART6, request, sizeof request);
+    assert(board_bridge_phase() == BRIDGE_TRANSFER);
+}
+
+static void test_paired_flash(void)
+{
+    static const uint8_t crc[] = {4, 14, 8, 1, 0xe0, 0xfc, 16, 0xf2, 0x58, 0xce, 0x1b};
+    static const uint8_t erase[] = {1, 0xe0, 0xfc, 255, 244, 6, 0, 15, 32, 0, 0x70, 0x18, 0};
+    static const uint8_t block[4108] = {1, 0xe0, 0xfc, 255, 244, 5, 16, 7, 0, 0x70, 0x18, 0};
+    for (unsigned activate = 0; activate < 2; ++activate) {
+        uart_bridge_set(BRIDGE_DUPLEX);
+        request_crc(0x11000, 0x185fff);
+        send_bytes(USART3, crc, sizeof crc);
+        for (uint32_t addr = 0x187000; addr < 0x18f000; addr += 4096) {
+            request_crc(addr, addr + 4095);
+            send_bytes(USART3, crc, sizeof crc);
+            assert(board_bridge_phase() == BRIDGE_CRC_REPLY);
+        }
+        request_crc(0x187000, 0x18efff);
+        send_bytes(USART3, crc, sizeof crc);
+        uint32_t count = board_service_rx_count();
+        inject(USART6, erase[0]);
+        assert(board_bridge_phase() == BRIDGE_TRANSFER);
+        assert(!board_bridge_close(count, BRIDGE_CRC_REPLY));
+        send_bytes(USART6, erase + 1, sizeof erase - 1);
+        send_bytes(USART6, block, sizeof block);
+        assert(board_bridge_phase() == BRIDGE_TRANSFER);
+        if (activate) {
+            request_crc(0x185000, 0x185fff);
+            send_bytes(USART3, crc, sizeof crc);
+            request_crc(0x11000, 0x185fff);
+        } else {
+            request_crc(0x187000, 0x18efff);
+        }
+        send_bytes(USART3, crc, sizeof crc - 1);
+        assert(board_bridge_phase() == BRIDGE_TRANSFER);
+        inject(USART3, crc[sizeof crc - 1]);
+        assert(board_bridge_close(board_service_rx_count(), BRIDGE_CRC_REPLY));
+    }
+    static const uint32_t invalid[][2] = {
+        {0x10000, 0x10fff}, {0x186000, 0x186fff}, {0x18f000, 0x18ffff},
+        {0x187001, 0x188000}, {0x187000, 0x18f000}, {0x18e000, 0x187fff},
+        {0x11000, 0x18efff}, {0x187000, 0x188fff}, {0xfffff000, 0xffffffff}
+    };
+    for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        uart_bridge_set(BRIDGE_DUPLEX);
+        request_crc(invalid[i][0], invalid[i][1]);
+        send_bytes(USART3, crc, sizeof crc);
+        assert(board_bridge_phase() == BRIDGE_TRANSFER);
+        request_crc(0x11000, 0x185fff);
+        send_bytes(USART3, crc, sizeof crc);
+        assert(board_bridge_phase() == BRIDGE_TRANSFER);
+        uart_bridge_set(BRIDGE_OFF);
+    }
+}
+
 static void test_flash_completion(void)
 {
     static const uint8_t connect[] = {1, 0xe0, 0xfc, 1, 0};
@@ -124,5 +187,6 @@ int main(void)
     assert(board_hf_read(&byte) && byte == 34);
     masked = 0;
     test_flash_completion();
+    test_paired_flash();
     puts("HF UART duplex, FIFO wrap, deferred power, RX isolation, CRC completion and handoff OK");
 }

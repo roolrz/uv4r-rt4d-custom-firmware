@@ -28,8 +28,8 @@ const char *dmr_state(const DmrStatus *status)
         [DMR_LEAVING] = "LEAVING",
         [DMR_ERROR] = "HF6853 ERROR"
     };
-    if (status->ysf_unavailable) return "YSF UNSUPPORTED";
-    if (status->ysf_rx_only && status->ptt_blocked) return "YSF RX ONLY";
+    if (status->stream_unavailable) return "DV UNSUPPORTED";
+    if (status->stream_rx_only && status->ptt_blocked) return "DV RX ONLY";
     if (status->repeater_failed) {
         return "RPT FAILED";
     }
@@ -53,7 +53,7 @@ const char *fm_state(const FmSettings *settings, const FmStatus *status)
         return "STARTING";
     }
     if (!status->valid) {
-        return "BK4819 ERROR";
+        return status->hf_aprs ? "APRS ERROR" : "BK4819 ERROR";
     }
     if (status->transmitting) {
         return "TRANSMITTING";
@@ -71,15 +71,18 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     Line line = {0};
     Hf6853Phase phase = radio_read_status().hf_phase;
     BatteryStatus battery = device_read_battery();
-    const char *mode = view->mode == RADIO_VFO ? "VFO" :
+    const char *mode = packet_active_mode() >= APRS_POSITION ?
+                       (radio_is_vfo(view->mode) ? "VFO-APRS" : "CH-APRS") :
+                       view->mode == RADIO_VFO ? "VFO" :
                        view->mode == RADIO_VFO_DMR ? "VFO-DMR" :
-                       view->mode == RADIO_MEMORY_FM ? "CH-FM" : view->mode == RADIO_MEMORY_YSF ? "CH-YSF" : "CH-DMR";
+                       view->mode == RADIO_MEMORY_FM ? "CH-FM" : view->mode == RADIO_MEMORY_YSF ? "CH-YSF" :
+                       radio_is_stream(view->mode) ? stream_name(view->mode) : "CH-DMR";
     const char *hf = phase == HF6853_LISTEN ? "READY" : phase == HF6853_POWER_OFF ? "OFF" : "STARTING";
     uint32_t frequency = radio_hf_memory(view->mode) ? view->channel.stock.rx_10hz : fm_config->frequency_10hz;
     unsigned slot = radio_is_vfo(view->mode) ? 0u : view->slot + 1u;
     static const char *const pages[] = {
         "HOME", "MENU", "CHANNELS", "FM-SETTINGS", "SMS", "TOOLS", "DIAGNOSTICS", "CPS", "DETAILS", "ZONES",
-        "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE", "PACKETS", "PROGRAM", "REPLY", "YSF-SETTINGS"
+        "DMR-SETTINGS", "DISPLAY", "DMR-DIRECTORY", "SAVE-CHANNEL", "CONSOLE", "PACKETS", "PROGRAM", "REPLY", "DV-SETTINGS"
     };
     line_text(&line, "DM-UV4R ");
     line_text(&line, mode);
@@ -93,7 +96,7 @@ void write_radio_status(const RadioView *view, const FmSettings *fm_config, cons
     line_text(&line, hf);
     line_text(&line, " RF=");
     line_text(&line, rf);
-    if (!radio_is_hf(view->mode) && fm->active && fm->frequency_10hz == frequency) {
+    if (!radio_is_hf(view->mode) && !fm->hf_aprs && fm->active && fm->frequency_10hz == frequency) {
         if (fm->valid) {
             line_text(&line, " RSSI=");
             line_number(&line, fm->rssi);
@@ -278,8 +281,8 @@ static void hf_command(Console *console, const RadioView *view, const char *op)
         console->hf_live = false;
         console_write("OK HF live off\r\n");
     } else if (!strcmp(op, "on")) {
-        if (!radio_is_dmr(view->mode)) {
-            console_write("ERR select a DMR channel first\r\n");
+        if (!radio_is_hf(view->mode)) {
+            console_write("ERR select a digital channel first\r\n");
             return;
         }
         console->hf_live = true;
@@ -443,7 +446,10 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
                 Line reply = {0};
                 line_text(&reply, "OK SLOT=");
                 line_number(&reply, slot);
-                line_text(&reply, channel.stock.mode == STOCK_YSF ? " YSF RX=" : channel.stock.mode == STOCK_DMR ? " DMR RX=" : " ANALOG RX=");
+                line_char(&reply, ' ');
+                line_text(&reply, channel.stock.mode >= STOCK_YSF ? stream_name(memory_mode(channel.stock.mode)) :
+                          channel.stock.mode == STOCK_DMR ? "DMR" : "ANALOG");
+                line_text(&reply, " RX=");
                 line_frequency(&reply, channel.stock.rx_10hz);
                 line_text(&reply, " TX=");
                 line_frequency(&reply, channel.stock.tx_10hz);
@@ -455,8 +461,28 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
                     line_number(&reply, channel.stock.ysf.rx_dg);
                     line_text(&reply, " TXDG=");
                     line_number(&reply, channel.stock.ysf.tx_dg);
-                    if (channel.stock.receive_only) line_text(&reply, " RXONLY");
+                } else if (channel.stock.mode > STOCK_YSF) {
+                    const DvSettings *dv = &channel.stock.dv;
+                    if (channel.stock.mode != STOCK_DSTAR) {
+                        line_char(&reply, ' ');
+                        line_text(&reply, access_name(memory_mode(channel.stock.mode)));
+                        line_char(&reply, '=');
+                        if (channel.stock.mode == STOCK_P25) line_nac(&reply, dv->access);
+                        else line_number(&reply, dv->access);
+                    }
+                    if (channel.stock.mode >= STOCK_DSTAR) {
+                        line_text(&reply, " MY=");
+                        line_text(&reply, dv->my);
+                        line_text(&reply, " UR=");
+                        line_text(&reply, dv->ur);
+                    } else {
+                        line_text(&reply, " ID=");
+                        line_number(&reply, dv->source);
+                        line_text(&reply, dv->individual ? " TO=" : " TG=");
+                        line_number(&reply, dv->target);
+                    }
                 }
+                if (channel.stock.mode >= STOCK_YSF && channel.stock.receive_only) line_text(&reply, " RXONLY");
                 line_text(&reply, "\r\n");
                 console_write(reply.text);
             } else {
@@ -468,7 +494,7 @@ ConsoleResult console_command(Console *console, RadioView *view, const FmStatus 
                 if (view->zone_active && channel_index(channel_list(view), slot - 1u) == view->zone.count) {
                     view->zone_active = false;
                 }
-                if (!radio_is_dmr(view->mode)) {
+                if (!radio_is_hf(view->mode)) {
                     console->hf_live = false;
                 }
                 view->memory_scan = false;

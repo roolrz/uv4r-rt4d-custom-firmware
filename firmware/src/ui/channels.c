@@ -439,11 +439,11 @@ static ChannelResult load_usable_channel(unsigned slot, MemoryChannel *channel, 
             return CHANNEL_UNSUPPORTED_SSB;
         }
     }
-    if (channel->stock.mode == STOCK_YSF) {
+    if (channel->stock.mode >= STOCK_YSF) {
         const StockChannel *ch = &channel->stock;
         *digital = (DmrProfile){
             .channel = *ch,
-            .tx_permitted = !ch->receive_only && ch->ysf.call[0] &&
+            .tx_permitted = !ch->receive_only && (ch->mode != STOCK_YSF || ch->ysf.call[0]) &&
                             stock_tx_frequency_allowed(stock_settings, ch->tx_10hz)
         };
         return CHANNEL_READY;

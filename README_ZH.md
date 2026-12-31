@@ -5,21 +5,25 @@
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
-AT32F423 主控运行 FreeRTOS，负责面板、模拟 FM、信令和写频。HF6853 负责数字语音，其固件基于原厂 FM100B 重构，保留原厂 AMBE 声码器。
+AT32F423 主控运行 FreeRTOS，负责面板、模拟 FM、信令和写频。HF6853 负责数字语音和 APRS，其固件基于原厂 FM100B 重构，保留原厂 AMBE 声码器。
 
 ## 模式支持
 
-| 模式 | 接收 | 发射 | 使用条件 |
-| --- | --- | --- | --- |
-| 模拟 FM | 支持 | 支持 | 信道和 VFO，宽窄带、CTCSS、DCS |
-| DMR | 支持 | 支持 | 直通与中继，信道和 VFO，支持组呼和单呼 |
-| YSF / C4FM | 支持 | 支持 | [DN 直通与中继接入](firmware/README_ZH.md#ysf-dn)，限存储信道，中继待实测 |
-| MDC1200 | 支持 | 支持 | 模拟 FM 上的来电 ID 显示和按键发 ID |
-| APRS | 支持 | 支持 | 模拟 FM 上的 1200 波特数据包，支持固定位置和短消息 |
+**主控 v1.0.0 搭配 HF6853 多模式基带 2.1.0.0。** 所有制式可共用一份写频配置，切换信道即可换制式，无需重刷基带。除 DMR 外均为实验性功能（Experimental）。直通实测仅代表已测试的设备组合。
 
-**使用 YSF 前，请分别升级主控和 HF6853 基带，再用配套的 Web CPS 写入信道。**
+| 模式 | 状态 | 收发范围与限制 |
+| --- | --- | --- |
+| DMR | 支持 | 直通和中继，组呼和单呼，支持存储信道和 VFO |
+| YSF / C4FM DN | 实验性 | 存储信道，已与 FTX-1 实测直通语音和呼号显示。已实现异频中继接入，实际中继互通待验证。不支持 VW 或 WIRES-X |
+| NXDN 4800 | 实验性 | 已实测直通收发，支持 RAN、组呼和单呼。可设置异频，中继互通待验证 |
+| D-STAR DV | 实验性 | 仅直通，已与 Icom 实测双向语音。可设 MY / UR，不支持 RPT1、RPT2 或网关路由 |
+| P25 Phase 1 | 实验性 | 常规明文组呼，仅离线验证收发。未验证实机互通，不支持集群或 Phase 2 |
+| M17 | 实验性 | Codec 2 3200 明文语音、CAN 和呼号，仅离线验证收发。未验证实机互通，不支持网关 |
+| 模拟 FM | 实验性 | 存储信道和 VFO 收发，支持 CTCSS / DCS |
+| MDC1200 | 实验性 | FM 信道内的 ID 信令收发，按信道启用 |
+| APRS | 实验性 | 独立信道，基带负责 Bell 202 1200 波特收发，支持位置和短消息 |
 
-每条 FM 信道可选 MDC1200 或 APRS。AM、SSB、P25 和 NXDN 暂不支持收发。
+先刷主控，再按[基带向导](hf685x/README_ZH.md#如何使用差分补丁)使用自备的原厂 BIN 单独升级基带。首次写入扩展区后，按提示再次长按菜单键确认。最后在 [Web CPS](web-cps/README.md#experimental-digital-voice) 设置身份和收发权限。暂不支持 AM 和 SSB。
 
 ## 组件与安装
 
@@ -49,7 +53,8 @@ AT32F423 主控运行 FreeRTOS，负责面板、模拟 FM、信令和写频。HF
 | --- | --- | --- |
 | DMR | 已从源码重构，支持直通与中继 | 持续改善语音质量和长时间运行的稳定性 |
 | YSF DN | 支持直通语音收发和呼号显示 | 验证异频中继接入及更多机型 |
-| P25、NXDN 等 | 可行性研究 | 评估调制、算力、内存和声码器许可，尚无发布时间 |
+| NXDN 4800、D-STAR DV | 已实测直通语音 | 扩大互通测试，验证长时间收发 |
+| P25 Phase 1、M17 | 已完成离线收发测试 | 与其他电台进行空口互通测试 |
 
 ## 使用发布包（推荐普通用户）
 
@@ -83,3 +88,4 @@ make release                 # 在 dist/ 生成配套发行包
 - **FreeRTOS Kernel**：MIT 许可证（[上游 LICENSE](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/9b777ae5c5b8e9e456065a00294d1e5f5f9facf5/LICENSE.md)）
 - **Artery AT32F423 Firmware Library**：Clear BSD / Artery 版权声明（[上游 LICENSE](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/LICENSE)）
 - 硬件引脚与射频寄存器资料交叉参考了社区公开资料，包括 [OpenRTX (RT-4D)](https://github.com/OpenRTX/OpenRTX)、[uv-k5-firmware-custom](https://github.com/OneOfEleven/uv-k5-firmware-custom) 与 BK4819 寄存器文档。
+- [D-STAR 参数表的第三方许可声明](THIRD_PARTY_NOTICES.md)

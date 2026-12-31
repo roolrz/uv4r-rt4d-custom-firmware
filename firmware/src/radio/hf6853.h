@@ -30,6 +30,14 @@ typedef struct {
     bool startup_sent;
 } Hf6853Stats;
 
+/* Check all four bytes. Unknown future builds must advertise capabilities
+ * explicitly before we send any mode-specific command. */
+static inline bool hf6853_multimode(const Hf6853Stats *stats)
+{
+    const uint8_t *v = stats->version;
+    return stats->version_received && v[0] == 2 && v[1] == 1 && v[2] == 0 && v[3] == 0;
+}
+
 typedef struct {
     uint32_t source;
     uint32_t destination;
@@ -64,10 +72,11 @@ typedef struct {
     bool ysf_tx_capable;
     bool ysf_radio_id;
     bool ysf_channel_tx;
-    uint16_t ysf_generation;
-    char ysf_source[HF_YSF_CALL_SIZE + 1];
+    uint8_t stream_config;
+    uint16_t stream_generation;
+    char stream_source[HF_YSF_CALL_SIZE + 1];
     uint8_t ysf_dg;
-    uint32_t ysf_rx_ms;
+    uint32_t stream_rx_ms;
     bool ready;
     bool reply_received;
     bool boot_write_failed;

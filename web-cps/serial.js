@@ -86,9 +86,9 @@ class Radio {
         }
         this.pending=null;
         check(result && !result.done,t(stage+'超时或断开，收到 '+n+'/'+size+' 字节。'+
-          (n?'请检查固件版本与编程线。':'请确认电台已进入电脑写频或电脑备份。'),
+          (n?'请检查固件版本与编程线。':'请在电台上进入「设置 → 电脑写频」。'),
           stage+' timed out or disconnected ('+n+'/'+size+' bytes). '+
-          (n?'Check firmware version and cable.':'Ensure radio is in PC Program or PC Backup mode.')));
+          (n?'Check firmware version and cable.':'Open Settings → PC programming on the radio.')));
         const {value}=result;
         check(n+value.length<=size,t(stage+'收到额外数据，请重新连接',stage+' received extra bytes; please reconnect'));
         data.set(value,n);
@@ -114,28 +114,43 @@ class Radio {
     }
     return result;
   }
-  async readAll(report) {
+  async readSnapshot(report) {
+    this.snapshot=null;
     check(this.ready,t('请连接电台','Please connect to the radio'));
     const data=new Uint8Array(this.version===3?ZONE_SIZE:this.version===2?FULL_SIZE:SIZE);
     for (let i=0;i<data.length/SECTOR;i++) {
       report(t('读取数据','Reading data'),i+1,data.length/SECTOR);
       data.set(await this.readSector(i),i*SECTOR);
     }
-    this.snapshot=data.slice();
-    return new Project(data);
+    this.snapshot=data;
+    return data;
+  }
+  async readAll(report) {
+    return new Project((await this.readSnapshot(report)).slice());
   }
   async program(project,report) {
     check(this.ready && this.writable && !project.demo && this.snapshot &&
       same(this.snapshot,project.base),t('请先读取同一台电台的写频数据','Read the same radio before writing'));
     checkPackets(project);
     validateDirectory(project);
-    const list=project.sectors().sort((a,b)=>(b>=13)-(a>=13));
-    for (const [n,i] of list.entries()) {
-      report(t('写前比对','Pre-write verify'),n+1,list.length);
-      check(same(await this.readSector(i),sector(project.base,i)),t('电台数据已变化，已停止写入，请重新读取','Radio data changed; write aborted, please re-read'));
+    await this.#writeSectors(project.data,report);
+  }
+  async programDefaults(report) {
+    check(this.ready && this.writable && this.snapshot,t('请先读取可写电台','Read a writable radio first'));
+    const data=defaultCodeplug(this.snapshot);
+    await this.#writeSectors(data,report,true);
+    return new Project(data);
+  }
+  async #writeSectors(target,report,fullCheck=false) {
+    const list=changedSectors(this.snapshot,target).sort((a,b)=>(b>=13)-(a>=13));
+    // A reset also promises that previously empty slots remain empty.
+    const verify=fullCheck?Array.from({length:target.length/SECTOR},(_,i)=>i):list;
+    for (const [n,i] of verify.entries()) {
+      report(t('写前比对','Pre-write verify'),n+1,verify.length);
+      check(same(await this.readSector(i),sector(this.snapshot,i)),t('电台数据已变化，已停止写入，请重新读取','Radio data changed; write aborted, please re-read'));
     }
     for (const [n,i] of list.entries()) {
-      const data=sector(project.data,i);
+      const data=sector(target,i);
       report(t('写入扇区','Writing sector'),n+1,list.length);
       const [physical,command,first]=part(i);
       const crc=crc16(data,65535^physical);

@@ -65,6 +65,63 @@ async function rejects(fn) {
   try { await fn(); } catch { return; }
   throw Error('expected rejection: '+fn);
 }
+async function testDefaults() {
+  const noop=()=>{};
+  for (const length of [SIZE,FULL_SIZE,ZONE_SIZE]) {
+    const empty=new Uint8Array(length).fill(255);
+    const data=defaultCodeplug(empty);
+    check(blank(empty) && same(defaultCodeplug(data),data),'non-mutating and idempotent defaults');
+    check(same(Project.open(new Project(data).export()).data,data),'editable default project round trip');
+    check(fields(data,'settings').dmr==='1' && fields(data,'packet').call==='' && powerMap(data).user===0,'clean identities and power');
+    check(fields(data,3).mode==='APRS' && fields(data,3).aprs==='4','APRS listen only');
+    for (let i=1;i<=(length===SIZE?3:4);i++) check(fields(data,i).listen==='1','all default memories RX only');
+    if (length===SIZE) check(blank(record(data,4)),'no dangling DMR refs on v1');
+    else check(entry(data,'C1').number==='9' && entry(data,'G1').members==='1' && fields(data,4).group==='1','default DMR references');
+    if (length===ZONE_SIZE) check(entry(data,'Z1').members==='1,2,3,4','default zone references');
+  }
+  const original=project;
+  const broken=new Uint8Array(ZONE_SIZE).fill(0x37);
+  broken.set([1,144,0,146,0],0x8e);
+  await rejects(()=>new Project(broken));
+  const port=new MockPort(broken);
+  navigator.serial.requestPort=async()=>port;
+  $('#defaults').click();
+  check($('#defaultDialog').open && !$('#defaultProceed').disabled && $('#defaultBackup').hidden,'offline preview');
+  await $('#defaultProceed').onclick();
+  check(radio.ready && !port.writes && $('#defaultProceed').disabled && !$('#defaultBackup').hidden &&
+    $('#defaultStatus').textContent.includes('102'),'review damaged codeplug before write');
+  $('#defaultCancel').click();
+  check(project===original && !port.writes,'cancel defaults preserves project and radio');
+  $('#defaults').click();
+  $('#defaultAck').click();
+  await $('#defaultProceed').onclick();
+  check(!radio && port.writes===408 && same(port.flash,project.data) && !project.edits.size,'full default write and verify');
+  check(same(port.flash.slice(0x8e,0xa2),broken.slice(0x8e,0xa2)) && port.flash[0x300]===0x37,'keep exclusions and opaque settings');
+  for (const [end,size] of [[65*SECTOR,2992],[70*SECTOR,80],[ZONE_SIZE,1072]])
+    check(same(port.flash.slice(end-size,end),broken.slice(end-size,end)),'preserve reserved tail');
+  check(blank(record(port.flash,1024)) && !entry(port.flash,'C10000') && !entry(port.flash,'G255') &&
+    !entry(port.flash,'Z250') && !fields(port.flash,'packet').position,'clear damaged records');
+  await $('#read').onclick();
+  $('#defaults').click();
+  check($('#defaultProceed').disabled && $('#defaultWarning').hidden && $('#defaultStatus').textContent.includes('无需写入'),'skip identical data');
+  $('#defaultCancel').click();
+  await $('#close').onclick();
+  const erased=new MockPort(new Uint8Array(SIZE).fill(255));
+  navigator.serial.requestPort=async()=>erased;
+  await $('#read').onclick();
+  check(radio?.ready && $('#write').disabled && $('#notice').textContent.includes('默认写频配置'),'invalid settings recovery route');
+  erased.flash[SIZE-1]=1; // changed after the preview in a sector that would be skipped
+  await rejects(()=>radio.programDefaults(noop));
+  check(!erased.writes,'reject stale snapshot');
+  erased.flash[SIZE-1]=255;
+  await radio.readSnapshot(noop);
+  erased.damage=true;
+  await rejects(()=>radio.programDefaults(noop));
+  check(erased.writes===4,'default write stops on readback mismatch');
+  await $('#close').onclick();
+  show(original);
+  return port.flash;
+}
 async function tests() {
   const noop=()=>{};
   const original=project.base;
@@ -133,6 +190,12 @@ async function tests() {
   show(new Project(original,true));
   const csv=csvFor(visibleSlots());
   check(same(csvProject(csv,true).next.data,original),'CSV round trip');
+  check(csvFor([6]).includes('"APRS"'),'APRS export uses an independent mode');
+  const packetImport=csvProject('name,mode,rx,aprs\nAPRS,APRS,144.64,2',false);
+  const appended=fields(packetImport.next.data,9);
+  check(appended.mode==='APRS' && appended.listen==='1' && appended.aprs==='4','APRS append is RX only');
+  const legacyImport=csvProject('name,mode,rx,aprs\nData,FM,144.64,4',false);
+  check(fields(legacyImport.next.data,9).mode==='APRS','legacy FM packet import');
   const imported=csvProject('name,mode,rx,tx\r\n"A,""B",FM,438.1,433.1',false);
   check(fields(imported.next.data,9).name==='A,"B' && fields(imported.next.data,9).listen==='1','CSV quotes and RX-only');
   await rejects(()=>csvProject('name,mode,rx\nOne,FM,438.1\nBad,FM,4444',false));
@@ -303,6 +366,39 @@ async function tests() {
   check(record(convertedFm.data,6).slice(17,32).every(v=>!v),'clear YSF extension');
   $('#undo').click();
   check(same(project.data,fixture),'undo YSF');
+  const dvRecords=[];
+  for (const [mode,values,invalid] of [
+    ['NXDN',{ran:'63',radioId:'65535',targetId:'1234',individual:'1'},[{ran:'64'},{radioId:'65536'},{targetId:'0'}]],
+    ['P25',{nac:'293',radioId:'1193046',targetId:'65535'},[{nac:'1GG'},{radioId:'16777216'},{targetId:'65536'}]],
+    ['DSTAR',{myCall:'N0TEST/P',urCall:'CQCQCQ'},[{myCall:'TOO-LONG'},{urCall:''}]],
+    ['M17',{can:'15',myCall:'M17-TEST1',urCall:'@ALL'},[{can:'16'},{myCall:'@ALL'},{urCall:'0123456789'}]]
+  ]) {
+    switchMode(mode);
+    const inputs=$('form').elements;
+    check(inputs.listen.value==='1' && !inputs.signal && !inputs.contact && !inputs.ysfCall,mode+' editor');
+    $('#duplex').value='split';
+    $('#duplex').dispatchEvent(new Event('change'));
+    for(const [k,v] of Object.entries({...values,rx:'145.50000',tx:'146.10000',listen:'0',power:'1',txTimeout:'22'}))
+      inputs[k].value=v;
+    $('#save').click();
+    const item=fields(project.data,6), raw=record(project.data,6).slice();
+    check(item.mode===mode && item.listen==='0' && Object.keys(values).every(k=>item[k]===values[k]),
+      mode+' fields '+$('#error').textContent);
+    dvRecords.push(...raw);
+    check(same(raw,record(csvProject(csvFor([6]),true).next.data,6)),mode+' CSV round trip');
+    check(same(project.data,Project.open(project.export()).data),mode+' project round trip');
+    check(same(raw,record(project.rearrange(6,2).data,2)),mode+' move');
+    if (mode==='M17') {
+      const long=batchProject([6],{urCall:'M17-TEST2'});
+      check(fields(long.data,6).urCall==='M17-TEST2','M17 ninth UR character');
+    }
+    for (const bad of [...invalid,{tx:'438.5'}]) await rejects(()=>project.fork().save(6,{...item,...bad}));
+    raw[17]^=1;
+    check(channel(raw).mode==='锁定',mode+' CRC');
+    $('#undo').click();
+    check(same(project.data,fixture),'undo '+mode);
+  }
+
   $('tr[data-slot="1"]').click();
   const initialTx=$('form').elements.tx.value, initialListen=$('form').elements.listen.value;
   switchMode('YSF');
@@ -478,23 +574,26 @@ async function tests() {
   table();
   check($('tbody').rows.length===1 && $('tbody').textContent.includes('监听'),'APRS filter');
   $('tbody').rows[0].click();
+  check($('form').elements.mode.value==='APRS' && !$('form').elements.signal &&
+    !$('form').elements.rt && !$('form').elements.narrow && fields(project.data,6).mode==='APRS',
+    'APRS is a separate channel type');
+  check($('form').elements.aprsMode.value==='4' && $('.signal-info').textContent.includes('接收记录'),
+    'APRS RX-only round trip');
+  switchMode('FM');
   const signal=$('form').elements.signal;
-  const operation=$('form').elements.aprsMode;
-  check(Array.from(signal.options,o=>o.text).join('/')==='无/MDC1200/APRS','exclusive FM signaling');
-  check(signal.value==='2' && operation.value==='4' && !operation.parentElement.hidden &&
-    $('.signal-info').textContent.includes('接收记录'),'APRS RX-only round trip');
+  check(Array.from(signal.options,o=>o.text).join('/')==='无/MDC1200','FM signaling');
   signal.value='1';
   signal.dispatchEvent(new Event('change'));
-  check(operation.parentElement.hidden && $('.signal-info').textContent.includes('仅接收 MDC1200 ID') &&
-    !$('.signal-info').textContent.includes('接收记录'),'RX-only MDC summary excludes APRS');
-  signal.value='2';
-  signal.dispatchEvent(new Event('change'));
-  check(!operation.parentElement.hidden && operation.value==='4','APRS mode retained');
+  check(!$('form').elements.aprsMode && $('#inputs .signal-info:last-child').textContent.includes('仅接收 MDC1200 ID'),
+    'RX-only MDC summary excludes APRS');
+  switchMode('APRS');
+  const operation=$('form').elements.aprsMode;
+  check(operation.value==='4','APRS mode retained');
   operation.value='2';
   operation.dispatchEvent(new Event('change'));
   check($('.warning').textContent.includes('只收'),'PTT warning');
   $('form').elements.listen.value='0';
-  signal.dispatchEvent(new Event('change'));
+  operation.dispatchEvent(new Event('change'));
   check($('.warning').textContent.includes('呼号'),'missing callsign');
   $('.signal-info button').click();
   check(page==='packet' && fields(project.data,6).aprs==='2','jump to packet profile');
@@ -512,7 +611,7 @@ async function tests() {
   $('#save').click();
   check(fields(project.data,'packet').via2==='WIDE2-1','path');
   $('.channels button:last-child').click();
-  check(key===6 && $('form').elements.signal.value==='2','channel round trip');
+  check(key===6 && $('form').elements.mode.value==='APRS' && $('form').elements.aprsMode.value==='2','channel round trip');
   $('#filter').value='';
   project.save(8,{...fields(project.data,8),aprs:'3'});
   checkPackets(project);
@@ -521,7 +620,7 @@ async function tests() {
   view(panelMode).setUint16(MODE_LOG+2,crc16(panelMode.subarray(MODE_LOG,MODE_LOG+2)),true);
   check(fields(panelMode,6).aprs==='4','panel overrides mode');
   const linked=new Project(panelMode);
-  linked.save(6,{...fields(panelMode,6),mdcEnabled:'1',aprs:'0'});
+  linked.save(6,{...defaults('FM'),...fields(panelMode,6),mode:'FM',mdcEnabled:'1',aprs:'0'});
   check(fields(linked.data,6).mdcEnabled==='1' && fields(linked.data,8).aprs==='3','switch to MDC');
   linked.save(6,null);
   check(same(linked.data,panelMode),'restore panel journal');
@@ -805,8 +904,10 @@ async function tests() {
   $('#langToggle').click();
   check(LANG==='zh' && document.documentElement.lang==='zh-CN' && $('#langToggle').textContent==='English','switch back to Chinese');
 
+  const restored=await testDefaults();
   return btoa(String.fromCharCode(...port.flash.slice(0,0x204),...record(port.flash,2),
-    ...entryBytes(port.flash,'C3'),...entryBytes(port.flash,'G2'),...ysfRecord));
+    ...entryBytes(port.flash,'C3'),...entryBytes(port.flash,'G2'),...ysfRecord,...dvRecords,
+    ...restored.slice(0,SECTOR+4*48),...entryBytes(restored,'C1'),...entryBytes(restored,'G1'),...entryBytes(restored,'Z1')));
 }
-tests().then(profile=>document.body.textContent='PASS Web CPS · UI, FM, DMR, YSF, MDC, APRS, CRC, serial, write guards, readback, maintenance, HF6853 '+(hfFixtures.HF_STOCK?'with factory fixture':'guards')+'\nPROFILE '+profile)
+tests().then(profile=>document.body.textContent='PASS Web CPS · UI, FM, DMR, YSF, NXDN, P25, D-STAR, M17, MDC, APRS, CRC, serial, defaults, write guards, readback, maintenance, HF6853 '+(hfFixtures.HF_STOCK?'with factory fixture':'guards')+'\nPROFILE '+profile)
   .catch(e=>document.body.textContent='FAIL '+e.stack+' '+$('#notice').textContent);

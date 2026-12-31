@@ -11,6 +11,7 @@ typedef struct {
     uint16_t rssi;
     bool active;
     bool valid;
+    bool hf_aprs;
     bool rf_carrier;
     bool carrier;
     bool audio;

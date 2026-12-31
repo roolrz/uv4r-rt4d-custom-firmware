@@ -292,7 +292,13 @@ bool packet_ui_refresh(RadioView *view, PacketConfig *next)
     FmSettings *fm = fm_settings(view);
     if (view->memory_scan || fm->scan) {
         selected = false;
-        config.mode = PACKET_OFF;
+        /* Keep a stored data channel silent during scanning. No TX draft
+         * is loaded until the scan ends and PTT has been released. */
+        bool aprs = view->memory_scan && view->mode==RADIO_MEMORY_FM &&
+                    packet_mode(&channels,&mdc_channels,view->slot)>=APRS_POSITION;
+        config.mode = aprs ? APRS_LISTEN : PACKET_OFF;
+        fresh = popup_active = false;
+        blocked = NULL;
     } else if (!selected || view->mode!=selected_mode || view->slot!=selected_slot ||
                fm->receive_only!=selected_rx_only || view->side!=selected_side || fm->frequency_10hz!=selected_rx || fm->tx_10hz!=selected_tx) {
         PacketMode mode = view->mode == RADIO_MEMORY_FM ?
@@ -485,7 +491,7 @@ bool draw_packet_banner(unsigned y)
 
 const char *channel_signal(unsigned slot)
 {
-    static const char *const tags[]={"FM","MDC","POS","MSG","RX"};
+    static const char *const tags[]={"FM","MDC","APRS","APRS","APRS"};
     return tags[packet_mode(&channels,&mdc_channels,slot)];
 }
 
@@ -519,7 +525,7 @@ PacketMode packet_active_mode(void)
     return config.mode;
 }
 
-/* All APRS operations share a single signaling choice on the FM channel. */
+/* All APRS operations share one entry in the channel mode picker. */
 static PacketSection signaling_type(PacketMode mode)
 {
     return mode == PACKET_OFF ? PACKET_SECTION_ROOT :
@@ -1028,6 +1034,15 @@ bool packet_command(char *line)
         line_number(&out,st.words);
         line_text(&out," DECODED=");
         line_number(&out,st.decoded);
+        line_text(&out,st.hf_listening ? " HF_RX=1 HF_OK=" : " HF_RX=0 HF_OK=");
+        line_number(&out,st.hf_decoded);
+        line_text(&out,"\r\n");
+        console_write(out.text);
+        out=(Line){0};
+        line_text(&out,"HF_TUNED=");
+        line_number(&out,st.hf_ready);
+        line_text(&out," HF_FALLBACK=");
+        line_number(&out,st.hf_fallback);
         line_text(&out,"\r\n");
         console_write(out.text);
         return true;

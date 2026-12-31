@@ -10,10 +10,6 @@ function adapterName(info) {
   if (vid===undefined || pid===undefined) return t('串口','Serial');
   return [vid,pid].map(x=>x.toString(16).padStart(4,'0')).join(':');
 }
-const defaults = mode => ({
-  name:'',mode,rx:'438.50000',tx:'438.50000',power:'0',txTimeout:'6',listen:'1',skip:'0',
-  ...(mode==='YSF'?{ysfCall:'',rxDgid:'0',txDgid:'0'}:mode==='FM'?{rt:'',tt:'',narrow:'1'}:{color:'1',slot:'1',contact:'1',group:'0',id:''})
-});
 function example() {
   const data=new Uint8Array(ZONE_SIZE).fill(255);
   view(data).setUint16(12,0xabcd,true);
@@ -26,7 +22,7 @@ function example() {
     ['本地中继','FM','439.50000','434.50000',{tt:'88.5',power:'1'}],
     ['MMDVM','DMR','438.50000'],['U 段直频','FM','438.00000'],
     ['数字中继','DMR','439.62500','434.62500',{slot:'2',power:'1'}],
-    ['V 段直频','FM','145.50000'],['APRS 监听','FM','144.64000',undefined,{listen:'1',aprs:'4'}],
+    ['V 段直频','FM','145.50000'],['APRS 监听','APRS','144.64000',undefined,{listen:'1',aprs:'4'}],
     ['数字直频','DMR','438.25000'],['备用信道','FM','433.50000']
   ];
   rows.forEach(([name,mode,rx,tx=rx,opts],i)=>update(data,i+1,{...defaults(mode),name,rx,tx,listen:'0',...opts}));
@@ -35,7 +31,7 @@ function example() {
   return new Project(data,true);
 }
 let project=example(), page='channels', key=1, radio=null, pending=false, busy=false;
-const introText=()=>t('示例项目仅供预览。请在电台「设置」中选择「电脑写频」或「电脑备份」，再连接并读取。','Sample project for preview only. On the radio, open Settings -> PC programming or PC backup, then Connect & Read.');
+const introText=()=>t('示例项目仅供预览。电台进入「设置 → 电脑写频」后可连接读取。没有可用码表时，选择「默认写频配置」。','Preview only. Open Settings → PC programming, then Connect & Read. Use Default Codeplug to recover a missing or damaged configuration.');
 function notice(text,bad=false) {
   $('#notice').textContent=text;
   $('#notice').classList.toggle('bad',bad);
@@ -69,6 +65,9 @@ function timeoutChoices(off) {
 function refreshI18nTables() {
   kinds.splice(0,3,t('单呼','Private'),t('组呼','Group'),t('全呼','All Call'));
   Object.assign(labels,{
+    ran:'RAN · 0–63',nac:t('NAC · 三位十六进制','NAC · 3 hex digits'),can:'CAN · 0–15',
+    radioId:t('本机 ID · 十进制','Radio ID · decimal'),targetId:t('目的 ID · 十进制','Destination ID · decimal'),
+    individual:t('呼叫类型','Call type'),myCall:t('本机呼号 MY','MY callsign'),urCall:t('目的呼号 UR','UR callsign'),
     ysfCall:t('YSF 本机呼号 · 发射必填','YSF Callsign · Required for TX'),
     rxDgid:t('接收 DG-ID · 00 全收','RX DG-ID · 00 accepts all'),
     txDgid:t('发射 DG-ID','TX DG-ID'),
@@ -94,7 +93,7 @@ function refreshI18nTables() {
     options[name]=Array.from({length:max+1},(_,i)=>String(i));
   Object.assign(options,{
     kind:kinds,
-    signal:[t('无','None'),'MDC1200','APRS'],
+    signal:[t('无','None'),'MDC1200'],
     aprsMode:{2:t('按 PTT 发位置','Send Position on PTT'),3:t('按 PTT 发短信','Send Message on PTT'),4:t('仅接收','RX Only')},
     aprs:{0:t('关闭','Off'),2:t('APRS 位置','APRS Pos'),3:t('APRS 短信','APRS Msg'),4:t('APRS 监听','APRS RX')},
     compactPower:[t('保留记录','Keep Log'),t('整理并保留当前功率','Compact & Keep Current Power')],
@@ -105,7 +104,8 @@ function refreshI18nTables() {
     skip:[t('参与','Include'),t('跳过','Skip')],
     narrow:[t('宽带','Wide'),t('窄带','Narrow')],
     slot:{1:'TS 1',2:'TS 2'},
-    mode:{FM:t('模拟 FM','Analog FM'),DMR:t('数字 DMR','Digital DMR'),YSF:t('数字 YSF · DN','Digital YSF · DN')},
+    individual:[t('组呼','Group'),t('个呼','Private')],
+    mode:{APRS:'APRS',NXDN:'NXDN 4800',P25:'P25 Phase 1',DSTAR:'D-STAR DV',M17:'M17 · Codec 2',FM:t('模拟 FM','Analog FM'),DMR:t('数字 DMR','Digital DMR'),YSF:t('数字 YSF · DN','Digital YSF · DN')},
     backlight:[t('关闭','Off'),t('开启','On')],
     light:[t('0 · 熄灭','0 · Off'),t('1 · 最暗','1 · Dim'), '2', '3', t('4 · 最亮','4 · Bright')],
     txTimeout:timeoutChoices(t('关闭','Off')),
@@ -138,17 +138,19 @@ function group(title,parent=$('#inputs')) {
   parent.append(h);
 }
 function encodeSignaling(data) {
-  if (!('signal' in data)) return;
-  data.mdcEnabled=data.signal==='1'?'1':'0';
-  data.aprs=data.signal==='2'?data.aprsMode:'0';
-  delete data.signal;
-  delete data.aprsMode;
+  if (data.mode==='APRS') {
+    data.aprs=data.aprsMode;
+    delete data.aprsMode;
+  } else if ('signal' in data) {
+    data.mdcEnabled=data.signal;
+    data.aprs='0';
+    delete data.signal;
+  }
 }
 function signalEditor(data) {
-  const hasAprs=Object.hasOwn(options.aprsMode,data.aprs);
-  const mode=field('signal',data.mdcEnabled==='1'?'1':hasAprs?'2':'0');
-  const operation=field('aprsMode',hasAprs?data.aprs:'4');
-  operation.prepend(operation.querySelector('[value="4"]'));
+  const packet=data.mode==='APRS';
+  const operation=packet?field('aprsMode',data.aprs):field('signal',data.mdcEnabled);
+  if (packet) operation.prepend(operation.querySelector('[value="4"]'));
   const box=document.createElement('div'), summary=document.createElement('div'), link=document.createElement('button');
   box.className='wide signal-info';
   link.type='button';
@@ -156,16 +158,15 @@ function signalEditor(data) {
   link.onclick=()=>{
     if (!$('form').reportValidity()) return;
     $('form').requestSubmit();
-    if (!$('#error').textContent) $(mode.value==='1'?'[data-page=mdc]':'[data-page=packet]').click();
+    if (!$('#error').textContent) $(packet?'[data-page=packet]':'[data-page=mdc]').click();
   };
   box.append(summary,link);
   $('#inputs').append(box);
   function describeSignal() {
     const p=fields(project.data,'packet');
-    operation.parentElement.hidden=mode.value!=='2';
-    const selected=mode.value==='2'?operation.value:mode.value;
+    const selected=operation.value;
     const issue=packetIssue({aprs:selected,listen:$('form').elements.listen.value},p);
-    box.hidden=mode.value==='0';
+    box.hidden=selected==='0';
     box.classList.toggle('warning',!!issue);
     summary.textContent=issue || ({
       1:$('form').elements.listen.value==='1'?t('只收信道，仅接收 MDC1200 ID','RX-only channel. Receives MDC1200 IDs only.'):p?.mdc && p.mdc!=='0000'?t('本机 ID '+p.mdc+' · 发话前发送 ID','Local ID '+p.mdc+' · Sent before voice'):t('未设 ID，仅接收 MDC','No ID set; MDC RX only'),
@@ -174,7 +175,7 @@ function signalEditor(data) {
       4:t('接收位置和短信，PTT 禁发。按绿键进入「APRS → 接收记录」。','Receives positions & messages; PTT disabled. Press the green key and choose APRS → Received.')
     })[selected] || '';
   }
-  operation.onchange=mode.onchange=$('form').elements.listen.onchange=describeSignal;
+  operation.onchange=$('form').elements.listen.onchange=describeSignal;
   describeSignal();
 }
 
@@ -251,7 +252,7 @@ function mdcEditor(c) {
   field('mdc',c.mdc,mdc);
 }
 function relatedChannels() {
-  group(t('关联的 FM 信道  ·  点击返回信道','Linked FM Channels  ·  Click to Jump'));
+  group(t('关联信道  ·  点击返回信道','Linked Channels  ·  Click to Jump'));
   const modes=channelModes(project.data), bits=mdcMap(project.data);
   const links=document.createElement('div');
   links.className='wide channels';
@@ -276,7 +277,8 @@ function relatedChannels() {
     };
     links.append(button);
   }
-  if (!links.childElementCount) links.textContent=t('还没有关联信道。到信道管理选择 FM 信道，设置「信令」。','No linked channels yet. Select an FM channel and set Signaling.');
+  if (!links.childElementCount) links.textContent=page==='packet'?
+    t('还没有关联信道。到信道管理将「信道制式」设为「APRS」。','No linked channels yet. Select APRS in Channels.'):t('还没有关联信道。到信道管理选择 FM 信道，设置「信令」。','No linked channels yet. Select an FM channel and set Signaling.');
   $('#inputs').append(links);
 }
 const directoryPage=()=>page==='contacts'||page==='groups'||page==='zones';
@@ -382,9 +384,9 @@ function directoryEditor() {
   box.id='members';
   $('#inputs').append(search,box);
   if (zones) {
-    const available=new Map();
+    const available=new Map(), bits=mdcMap(project.data), modes=channelModes(project.data);
     for (let i=1;i<=CAPACITY;i++) {
-      const ch=channel(record(project.data,i));
+      const ch=fields(project.data,i,bits,null,modes);
       if (ch) available.set(i,ch);
     }
     const order=[...new Set([...selected,...available.keys()])];
@@ -495,13 +497,13 @@ function editor(draft=null,drafts={}) {
       const next=drafts[target]||defaults(target);
       if (!drafts[target] && c && target==='DMR') next.contact='';
       for (const k of ['name','rx','power','txTimeout','skip','joinZone']) if (k in old) next[k]=old[k];
-      // A temporary visit to the YSF editor must not erase the repeater
+      // A temporary visit to a digital voice editor must not erase the repeater
       // offset or change the TX permission of another mode's draft.
-      if (!drafts[target] || (data.mode!=='YSF' && target!=='YSF')) {
+      if (!drafts[target] || (!streamMode(data.mode) && !streamMode(target))) {
         next.tx=old.tx;
         next.listen=old.listen;
       }
-      if (target==='YSF' && !drafts[target]) next.listen='1';
+      if (streamMode(target) && !drafts[target]) next.listen='1';
       pending=true;
       editor(next,drafts);
       status();
@@ -509,7 +511,7 @@ function editor(draft=null,drafts={}) {
     if (native && data.mode===c.mode || c && data.mode!==c.mode) {
       const note=document.createElement('div');
       note.className='wide signal-info warning';
-      note.textContent=data.mode==='YSF'?
+      note.textContent=dvMode(data.mode)?t('应用后清除原制式参数。','Applying clears the previous mode parameters.'):data.mode==='YSF'?
         t('转为 YSF 后保留收发频率，默认只收。应用后清除原制式参数。','YSF retains both frequencies, defaults to RX only and clears previous mode settings on Apply.'):
         data.mode===c.mode?
         t('机身暂不支持 '+c.mode+' 解调。可保留原调制编辑基本信息，或切换为模拟 FM / 数字 DMR。','Radio firmware does not demodulate '+c.mode+' yet. Keep native modulation or convert to FM / DMR.'):
@@ -519,7 +521,27 @@ function editor(draft=null,drafts={}) {
     for (const k of Object.keys(data)) {
       if (['contact','group'].includes(k) && hasDirectory(project.data)) directoryChoice(k,data[k]);
       else if (!['mode','aprs','mdcEnabled','joinZone'].includes(k)) field(k,data[k]);
-      if (k==='tx' && editableModes.includes(data.mode)) duplexEditor(data.mode==='YSF');
+      if (k==='tx' && editableModes.includes(data.mode)) duplexEditor(streamMode(data.mode));
+    }
+    if (dvMode(data.mode)) {
+      const inputs=$('form').elements;
+      for (const k of Object.keys(dvDefaults[data.mode])) {
+        if (k==='individual') continue;
+        const el=inputs[k];
+        el.maxLength=({ran:2,can:2,nac:3,radioId:data.mode==='NXDN'?5:8,targetId:5})[k]||
+                     (data.mode==='M17'?9:8);
+        if (['myCall','urCall','nac'].includes(k)) el.oninput=()=>{el.value=el.value.toUpperCase();};
+        else el.inputMode='numeric';
+      }
+      const note=document.createElement('div');
+      note.className='wide signal-info warning';
+      note.textContent=({
+        NXDN:t('NXDN 4800 · 基带 2.0.1.11。本机和目的 ID 均为 1–65535。组呼填写通话组，个呼填写对方 ID。','NXDN 4800 · HF 2.0.1.11. Both IDs are 1–65535. Use a talkgroup for group calls or the peer ID for private calls.'),
+        P25:t('P25 Phase 1 · 基带 2.0.1.11。仅常规明文组呼。本机 ID 1–16777215，通话组 1–65535。机身 NAC 菜单输入十进制，右侧显示十六进制。','P25 Phase 1 · HF 2.0.1.11. Clear conventional groups only. Radio ID 1–16777215, talkgroup 1–65535. The radio accepts decimal NAC and shows hex alongside.'),
+        DSTAR:t('D-STAR DV · 基带 2.0.1.12。直通模式，普通呼叫填 CQCQCQ。呼号最多 8 位，支持字母、数字和 /。','D-STAR DV · HF 2.0.1.12. Direct DV, use CQCQCQ for general calls. Up to 8 letters, digits or /.'),
+        M17:t('M17 · 基带 2.0.1.13。Codec 2 3200 明文语音，广播填 @ALL。呼号最多 9 位。','M17 · HF 2.0.1.13. Clear Codec 2 3200 voice. Use @ALL for broadcast. Callsigns up to 9 characters.')
+      })[data.mode]+t(' 各实验基带需分别安装，转换信道默认只收。',' Install the matching experimental baseband. Converted channels default to RX only.');
+      $('#inputs').append(note);
     }
     if (data.mode==='YSF') {
       const {ysfCall,rxDgid,txDgid}=$('form').elements;
@@ -535,7 +557,7 @@ function editor(draft=null,drafts={}) {
       note.textContent=t('DN 直通选同频。接入中继时，接收填下行，发射填上行，按中继要求设置收发 DG-ID。发射需填写呼号并允许收发。请配套升级主控和基带。','Choose simplex or set repeater output as RX and input as TX. Match the repeater DG-IDs. TX requires a callsign and TX permission. Update both controller and baseband.');
       $('#inputs').append(note);
     }
-    if ('mdcEnabled' in data) signalEditor(data);
+    if (data.mode==='APRS'||'mdcEnabled' in data) signalEditor(data);
     if (!c && hasZones(project.data)) {
       const label=document.createElement('label'), zone=document.createElement('select');
       label.className='wide';
@@ -549,7 +571,7 @@ function editor(draft=null,drafts={}) {
     }
     const powers=powerMap(project.data);
     $('#hint').textContent=(powers?t('全局功率为「'+options.userPower[powers.user]+'」，可在设备设置修改。超低档输出待实测。','Global power is "'+options.userPower[powers.user]+'" (editable in Settings). Ultra-low output is experimental. '):t('功率扩展区受保护，仅能设置原厂高低档。','Power extension protected; stock Low/High only. '))+
-      (data.mode==='FM'?t('亚音可留空，或填写 88.5、D023N、D023I。','Tones: blank, 88.5, D023N, or D023I. ')+
+      (data.mode==='APRS'?t('使用支持 APRS 收发的基带。按住 PTT 发一包，发完自动接收。','Requires an APRS TX/RX baseband. Hold PTT for one packet, then RX resumes automatically. '):data.mode==='FM'?t('亚音可留空，或填写 88.5、D023N、D023I。','Tones: blank, 88.5, D023N, or D023I. ')+
       ('mdcEnabled' in data?'':t('信道数据扩展区未知或校验失败，已锁定。','Channel data extension locked. ')):data.mode==='DMR'?t('发射目标在数字联系人中管理。接收组只包含组呼。','Manage TX targets in Contacts. RX groups accept group calls only. '):'')+
       t('名称最多 16 个英文字符或 8 个汉字。','Name max 16 ASCII bytes (8 Chinese chars). ')+(!c?t('新信道默认只收。','New channels default to RX only.'):'');
   } else {
@@ -709,9 +731,8 @@ async function run(action) {
   }
 }
 $('#close').onclick=()=>run(async()=>{ await disconnect(); if (page==='maintenance') renderMaintenance(); notice(t('连接已断开，本地项目已保留。','Disconnected. Local project preserved.')); });
-$('#read').onclick=()=>run(async()=>{
+async function connectRadio() {
   check(localPort || navigator.serial,t('此环境无法使用 Web Serial，请用桌面 Chrome 或 Edge 在 localhost 打开。','Web Serial is unavailable here. Use desktop Chrome/Edge or run python3 web-cps/local.py.'));
-  if (!finishEditing()) return;
   if (!radio) {
     if (localPort) {
       const path=$('#adapter').value;
@@ -726,7 +747,16 @@ $('#read').onclick=()=>run(async()=>{
     notice(radio.adapter+t(' · 正在确认电台型号和写入权限…',' · Checking radio model and write permission…'));
     await radio.open();
   }
-  const result=await radio.readAll(report);
+}
+$('#read').onclick=()=>run(async()=>{
+  if (!finishEditing()) return;
+  await connectRadio();
+  const snapshot=await radio.readSnapshot(report);
+  if (!validSettings(snapshot)) {
+    notice(t('主设置区标记无效，当前项目未变。可打开「默认写频配置」备份原始数据并恢复。','Invalid settings marker. Project unchanged. Open Default Codeplug to save the raw data and recover.'),true);
+    return;
+  }
+  const result=new Project(snapshot.slice());
   if (project.edits.size && !project.demo) {
     const upgraded=project.withDirectory(result.base);
     if (upgraded!==project) show(upgraded);
@@ -740,8 +770,79 @@ $('#read').onclick=()=>run(async()=>{
     return;
   }
   show(result);
-  notice(radio.writable?t('已读取电台。修改保留在本地，写入前可核对差异。','Radio read complete. Review local edits before writing.'):t('已读取电台，当前为电脑备份模式，仅可导出和离线编辑。','Radio read complete (read-only PC Backup mode). Export or edit offline.'));
+  notice(radio.writable?t('已读取电台。修改保留在本地，写入前可核对差异。','Radio read complete. Review local edits before writing.'):t('已读取电台。当前连接为只读，可导出和离线编辑。','Radio read complete. This connection is read-only. Export or edit offline.'));
 });
+function defaultStatus(snapshot,count,needsPort) {
+  if (needsPort) return t('请先在右上角选择串口。','Select a serial port at the top first.');
+  if (!snapshot) return t('电台进入「设置 → 电脑写频」后连接。检查时只读取数据，即使原配置损坏也可继续。',
+    'Open Settings → PC programming on the radio. The check only reads data and accepts damaged settings.');
+  const prefix=radio.adapter+' · Web CPS v'+radio.version+' · '+(validSettings(snapshot)?'':t('主设置标记无效 · ','Invalid settings marker · '));
+  if (!radio.writable) return prefix+t('只读连接，无法写入。','Read-only connection.');
+  if (!count) return prefix+t('已经是默认配置，无需写入。','Defaults already installed. No write needed.');
+  return prefix+t('将改写 '+count+' 个扇区。建议先备份，写入期间请保持供电和连接。',
+    count+' sector(s) will change. Back up first and keep power and cable connected.');
+}
+function reviewDefaults() {
+  const dialog=$('#defaultDialog'), proceed=$('#defaultProceed'), ack=$('#defaultAck');
+  const snapshot=radio?.snapshot, target=defaultCodeplug(snapshot);
+  const count=snapshot?changedSectors(snapshot,target).length:0;
+  const scope=[t('设置和信道','settings and channels')];
+  if (hasDirectory(target)) scope.push(t('联系人和接收组','contacts and RX groups'));
+  if (hasZones(target)) scope.push(t('区域','zones'));
+  $('#defaultScope').textContent=t('恢复'+scope.join('、')+'。全部信道只收，DMR ID 为占位值 1。保留禁发频段、校准和字库。',
+    'Reset '+scope.join(', ')+'. All channels are RX only. DMR ID 1 is a placeholder. TX exclusions, calibration and fonts are preserved.');
+  const rows=[];
+  for (let i=1;i<=CAPACITY && !blank(record(target,i));i++) {
+    const c=fields(target,i);
+    rows.push(i+'  '+c.name.padEnd(12)+c.rx+' MHz');
+  }
+  $('#defaultChannels').textContent=rows.join('\n');
+  const backup=$('#defaultBackup');
+  backup.hidden=!snapshot;
+  const valid=snapshot && validSettings(snapshot);
+  backup.textContent=valid?t('导出原项目','Export original project'):t('保存原始写频数据 (.bin)','Save raw codeplug (.bin)');
+  backup.onclick=()=>valid?downloadBlob(new Project(snapshot).export(),'DM-UV4R-before-reset-'+Date.now()+'.json','application/json'):
+    downloadBlob(snapshot,'DM-UV4R-raw-v'+radio.version+'-'+Date.now()+'.bin');
+  $('#defaultDownload').textContent=t('下载默认项目','Download defaults');
+  $('#defaultDownload').onclick=()=>downloadBlob(new Project(defaultCodeplug(new Uint8Array(target.length).fill(255))).export(),
+    'DM-UV4R-default.json','application/json');
+  const needsPort=localPort && !snapshot && !$('#adapter').value;
+  $('#defaultStatus').textContent=defaultStatus(snapshot,count,needsPort);
+  $('#defaultWarning').hidden=!count || !radio.writable;
+  $('#defaultWarning span').textContent=t('我确认覆盖上述写频数据，包括锁定记录、个人 ID、APRS / MDC 参数和功率记录。此操作无法撤销。',
+    'Overwrite these data, including locked records, personal IDs, APRS / MDC settings and power history. This cannot be undone.');
+  ack.checked=false;
+  proceed.textContent=snapshot?t('写入默认配置','Write defaults'):t('连接并检查','Connect & check');
+  proceed.disabled=!!snapshot || needsPort;
+  ack.onchange=()=>{ proceed.disabled=!ack.checked || !count || !radio.writable; };
+  $('#defaultCancel').onclick=()=>dialog.close();
+  proceed.onclick=()=>{
+    if (!dialog.open || proceed.disabled || busy) return;
+    if (snapshot) {
+      if (!ack.checked || !count || !radio?.writable || radio.snapshot!==snapshot) return;
+      if ((pending || draftsByItem.size || project.edits.size) &&
+          !confirm(t('写入成功后将替换当前项目，未导出的编辑和草稿会丢失。仍要写入吗？',
+            'Writing defaults will replace this project and discard unsaved edits and drafts. Continue?'))) return;
+    }
+    dialog.close();
+    return run(async()=>{
+      if (!snapshot) {
+        await connectRadio();
+        await radio.readSnapshot(report);
+        if (page==='maintenance') renderMaintenance();
+        notice(t('已读取写频区，尚未写入。','Codeplug read. Nothing written.'));
+        reviewDefaults();
+        return;
+      }
+      const restored=await radio.programDefaults(report);
+      await disconnect();
+      show(restored);
+      notice(t('默认配置已写入并回读验证。请重启电台，发射前设置个人 ID 和收发权限。','Defaults written and verified. Restart the radio. Set your IDs and TX permissions before transmitting.'));
+    });
+  };
+  dialog.showModal();
+}
+$('#defaults').onclick=()=>{ if (!busy) reviewDefaults(); };
 $('#write').onclick=()=>{
   if (!finishEditing() || $('#write').disabled) return;
   try { checkPackets(project); validateDirectory(project); reviewChanges(); }

@@ -38,6 +38,7 @@ const STATIC_TEXT = {
   'btn.close': ['断开', 'Disconnect'],
   'btn.refreshPorts': ['刷新串口', 'Refresh Ports'],
   'btn.write': ['写入电台', 'Write to Radio'],
+  'btn.defaults': ['默认写频配置', 'Default Codeplug'],
   'btn.load': ['打开项目', 'Open Project'],
   'btn.download': ['导出项目', 'Export Project'],
   'btn.add': ['＋ 新建', '+ New'],

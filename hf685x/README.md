@@ -2,7 +2,9 @@
 
 [English](README.md) · [中文说明](README_ZH.md)
 
-The HF6853 digital baseband application was reconstructed from factory FM100B firmware and retains the original AMBE vocoder. It supports DMR and YSF DN, including experimental repeater access. Its source remains private. This repository provides [reader source](dumper/), a Flash map and a [binary delta](../web-cps/hf-delta.js). Web CPS uses your factory BIN to assemble and verify the update locally.
+The HF6853 digital baseband application was reconstructed from factory FM100B firmware and retains the original AMBE vocoder. Its source remains private. This repository provides [reader source](dumper/), a Flash map and a [binary delta](../web-cps/hf-delta.js). Web CPS uses your factory BIN to assemble and verify the update locally.
+
+HF6853 **2.1.0.0 Multimode** includes DMR, YSF DN, NXDN 4800, P25 Phase 1, D-STAR DV, M17 and APRS in one installation. Switch modes by changing channels. All modes except DMR are experimental. See [tested capabilities](../README.md#mode-support).
 
 **Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.** The factory BIN serves as input for local patching. PTT updates only the [AT32 controller](../firmware/README.md). Its [backup](../docs/flash-layout.md#english) contains the controller’s `spi-nor.bin` and excludes the baseband NOR.
 
@@ -21,7 +23,9 @@ We checked two identical reads from one DM-UV4R against the FM100B V1.2.0.32 upd
 | `0x000000–0x00FFFF` | 64 KiB | Bootloader, boot metadata and reserved space | Preserve |
 | `0x010000–0x010FFF` | 4 KiB | Device records labelled `RF Firmware` in the partition table | Preserve device contents |
 | `0x011000–0x185FFF` | 1,492 KiB | Application, AMBE vocoder, record checksums, padding and RBL metadata | Erase and program all 373 sectors on update |
-| `0x186000–0x1EFFFF` | 424 KiB | All `0xFF` on the sample, purpose unknown | Preserve |
+| `0x186000–0x186FFF` | 4 KiB | Blank on the sample | Preserve |
+| `0x187000–0x18EFFF` | 32 KiB | Multimode extension, 8 sectors | Write blank sectors only, skip matching sectors and stop on unknown data |
+| `0x18F000–0x1EFFFF` | 388 KiB | Blank on the sample | Preserve |
 | `0x1F0000–0x1FEFFF` | 60 KiB | Environment and configuration | Preserve device contents |
 | `0x1FF000–0x1FFFFF` | 4 KiB | Last environment sector, labelled `NET info` | Preserve device contents |
 
@@ -69,6 +73,8 @@ Backup temporarily installs a reader at `0x185000` and `0x011000`. After two mat
 When prompted, hold red BACK for two seconds to leave RX, then request the bridge again to complete restoration. If interrupted, return to Serial console and select **Resume backup** for two fresh reads or **Restore pre-backup version** to remove the reader. **Remove the reader even after cancellation or a failed read.** This procedure only handles recognized readers and known installation or removal states. It cannot roll back a regular update.
 
 ### Updating the application
+
+Install controller v1.0.0 first and choose 2.1.0.0 Multimode. If the wizard writes extension sectors, stay on Serial console, click Next and hold the four-dot MENU key again for two seconds. The wizard reconnects and verifies the extension before writing the application. A matching extension needs only one confirmation.
 
 The delta builds the image locally. Even on reinstall, the public wizard rewrites all 373 application sectors, including the unchanged vocoder. It checks the full application CRC before and after writing. Updating directly after an interrupted backup overwrites the reader and discards the unfinished capture.
 

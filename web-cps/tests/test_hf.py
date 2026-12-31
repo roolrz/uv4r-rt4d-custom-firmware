@@ -26,6 +26,7 @@ EARLY_RX = bytes.fromhex('0d 0a 48 4b 4c 46 42 4f 4f 54 2e 2e 2e 2e 2e 2e 0d 0a 
 class FakeHF:
     def __init__(self, image=b''):
         self.data = bytearray(image)
+        self.bank = bytearray([255])*hf.BANK_SIZE
         self.buf = bytearray()
         self.writes = []
         self.commands = []
@@ -65,6 +66,12 @@ class FakeHF:
                 self.buf.extend(b'OK HF BRIDGE FLASH 115200\r\n')
         elif b == hf.CONNECT:
             self.buf.extend(hf.ACK)
+        elif b.startswith(hf.CHECK[:5]) and b != hf.CHECK:
+            start,end = struct.unpack('<II',b[5:])
+            assert start in hf.BANK_PAGES and end < hf.BANK+hf.BANK_SIZE
+            assert end-start+1 in (hf.SECTOR,hf.BANK_SIZE)
+            part = self.bank[start-hf.BANK:end-hf.BANK+1]
+            self.buf.extend(self.crc_prefix + WORD.pack(zlib.crc32(part)^0xffffffff))
         elif b == hf.CHECK:
             crc = (zlib.crc32(self.data) ^ 0xffffffff) if self.data else hf.STOCK
             self.buf.extend(self.crc_prefix + WORD.pack(crc))
@@ -75,17 +82,22 @@ class FakeHF:
         elif b.startswith(hf.EXT):
             erase = len(b) == 13
             a = b[9:] if erase else b[8:12]
-            offset = WORD.unpack(a)[0]-hf.FIRST
-            assert 0 <= offset <= hf.SIZE-hf.SECTOR and offset % hf.SECTOR == 0
+            addr = WORD.unpack(a)[0]
+            if addr < hf.BANK and not self.data:
+                # Protocol-only tests have no factory fixture. Allocate on first write.
+                self.data = bytearray(hf.SIZE)
+            mem, base = (self.bank, hf.BANK) if addr >= hf.BANK else (self.data, hf.FIRST)
+            offset = addr-base
+            assert 0 <= offset <= len(mem)-hf.SECTOR and offset % hf.SECTOR == 0
             if erase:
                 assert b[5:9] == b'\x06\x00\x0f\x20'
-                self.data[offset:offset+4096] = b'\xff'*4096
+                mem[offset:offset+4096] = b'\xff'*4096
                 self.buf.extend(hf.REPLY+b'\x07\x00\x0f\x00\x20'+(bytes(4) if self.bad_ack else a))
             else:
                 assert b[5:8] == b'\x05\x10\x07' and len(b) == 4108
-                self.data[offset:offset+4096] = b[12:]
+                mem[offset:offset+4096] = b[12:]
                 self.buf.extend(hf.REPLY+b'\x06\x00\x07\x00'+a)
-                self.writes.append(offset+hf.FIRST)
+                self.writes.append(addr)
         else:
             raise AssertionError(b[:13])
 
@@ -105,6 +117,16 @@ class TestHF(unittest.TestCase):
     def connect(self):
         for action in ('open', 'request', 'grant', 'identify'):
             self.call(action)
+
+    def test_unknown_extension_and_invalid_mask(self):
+        self.connect()
+        with self.assertRaises(ValueError):
+            self.call('bank',bytes(hf.BANK_SIZE))
+        self.assertFalse(self.port.writes)
+        self.port.bank[0]=1
+        with self.assertRaisesRegex(ValueError,'unknown extension'):
+            hf.Session(self.port).bank_check(bytes(hf.BANK_SIZE))
+        self.assertFalse(self.port.writes)
 
     def test_readonly_versions(self):
         ro = local.Cable('mock', True)
@@ -306,6 +328,19 @@ class TestHF(unittest.TestCase):
         reader2 = patch_image(v2, 'reader2', hf.ENDPOINTS)
         pairs = ((stock, reader), (v2, reader2), (sync, reader_sync), (ysf, reader_ysf),
                  (dn, reader_dn), (drive, reader_drive), (reduced, reader_reduced))
+        extra = {}
+        for key, plan in {
+            'audio': (0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x42000, 0x43000, 0x44000, 0x48000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000),
+            'multi': (0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x42000, 0x43000, 0x44000, 0x48000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x7d000, 0x185000),
+            'digital': (0x2d000, 0x33000, 0x34000, 0x36000, 0x38000, 0x40000, 0x42000, 0x43000, 0x44000, 0x48000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x7b000, 0x7c000, 0x185000),
+            'conventional': (0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x41000, 0x42000, 0x43000, 0x44000, 0x48000, 0x49000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x59000, 0x5b000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x79000, 0x7b000, 0x7c000, 0x7d000, 0x185000),
+            'dstar': (0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x41000, 0x42000, 0x43000, 0x44000, 0x48000, 0x49000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5b000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x79000, 0x7b000, 0x7c000, 0x7d000, 0x185000),
+            'm17': (0x2d000, 0x2e000, 0x33000, 0x34000, 0x36000, 0x38000, 0x39000, 0x3a000, 0x40000, 0x41000, 0x42000, 0x43000, 0x44000, 0x48000, 0x49000, 0x4d000, 0x4e000, 0x4f000, 0x55000, 0x56000, 0x57000, 0x5b000, 0x5c000, 0x5d000, 0x5e000, 0x62000, 0x77000, 0x79000, 0x7b000, 0x7c000, 0x7d000, 0x185000),
+        }.items():
+            app = patch_image(sync, key, plan)
+            temp = patch_image(app, 'reader'+key.title(), hf.ENDPOINTS)
+            extra[key] = app
+            pairs += ((app, temp),)
         for parent, temp in pairs:
             for source, dest in ((parent,temp),(temp,parent)):
                 state = bytearray(source)
@@ -335,17 +370,36 @@ class TestHF(unittest.TestCase):
                 self.assertEqual(response.status, 200, data[:80])
                 return data
             try:
+                mask = gzip.decompress(base64.b64decode(delta['bank']))
+                bank = bytes(a ^ b for a,b in zip(stock,mask))
+                self.assertEqual(hashlib.sha256(bank).hexdigest(),hf.BANK_SHA)
+                self.port.data = bytearray(stock)
+                self.port.bank[:4096] = bank[:4096]  # resume an interrupted stage
+                for action in ('open','request','grant','identify'):
+                    post(action)
+                self.assertEqual(post('bank',bank),bytes(range(1,8)))
+                for i in range(7):
+                    post('sector',INDEX.pack(i))
+                self.assertEqual(self.port.writes,list(hf.BANK_PAGES[1:]))
+                self.assertEqual(post('verify'),WORD.pack(hf.STOCK))
+                post('finish')
+                post('close')
+                self.assertEqual(self.port.bank,bank)
+                self.assertEqual(self.port.data,stock)
                 # Each version supports a two-sector reader install/restore
                 # and full upgrade from either the application or its reader.
                 cases = [(src, dst, full) for app, temp in pairs
                          for src, dst, full in ((app, temp, False), (temp, app, False),
                                                (app, reduced, True), (temp, reduced, True))]
+                cases.extend((reduced, extra[k], True) for k in ('conventional','dstar','m17','multi'))
                 for source, image, upgrade in cases:
                     self.port.data = bytearray(source)
                     self.port.buf.extend(b'\xfd'*32)
                     self.port.writes.clear()
                     for action in ('open', 'request', 'grant', 'identify'):
                         post(action)
+                    if image == extra['multi'] and upgrade:
+                        self.assertEqual(post('bank',bank),b'')
                     post('update-full' if upgrade else 'target', image)
                     count = 373 if upgrade else 2
                     for i in range(count):

@@ -148,6 +148,12 @@ int main(void)
     path[31]=sum>>8;
     assert(packet_path_decode(&c,path) && !strcmp(c.via[1],"WIDE2-1"));
     assert(aprs_encode(&c,&b) && receive(&b,false,&r)==1 && !strcmp(r.text,c.text));
+    uint8_t ui[APRS_UI_MAX];
+    assert(aprs_ui(&c,ui)==108 && ui[28]==3 && ui[29]==0xf0);
+    assert(!memcmp(ui+41,c.text,APRS_TEXT));
+    c.mode=APRS_LISTEN;
+    assert(aprs_ui(&c,ui)==0);
+    c.mode=APRS_MESSAGE;
     path[8]^=1;
     assert(!packet_path_decode(&c,path));
     c.via[0][0]=0;

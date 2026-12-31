@@ -6,6 +6,12 @@ import zlib
 
 FIRST, LAST, SECTOR = 0x11000, 0x185000, 4096
 SIZE = LAST + SECTOR - FIRST
+BANK = 0x187000
+BANK_SIZE = 8 * SECTOR
+BANK_PAGES = tuple(range(BANK, BANK + BANK_SIZE, SECTOR))
+BANK_SHA = '1d85fd25443c6b308db74f37a0e9bb7544dc54db1bbe679050463d1794ffe317'
+BANK_CRC = 0x1bce58f2
+BLANK_CRC = zlib.crc32(b'\xff' * SECTOR) ^ 0xffffffff
 ENDPOINTS = (LAST, FIRST)
 # All 373 application sectors, with reset entry and RBL metadata last.
 UPDATE = (*range(FIRST + SECTOR, LAST, SECTOR), FIRST, LAST)
@@ -15,7 +21,26 @@ YSF, READER_YSF = 0x8bdc9bb2, 0x5a4faca0
 DN, READER_DN = 0xdaf5ab4b, 0x9912ae95
 DRIVE, READER_DRIVE = 0x67780608, 0x47d6b0fd
 REDUCED, READER_REDUCED = 0x5838d486, 0xc49b8a38
+DIGITAL, READER_DIGITAL = 0xcff636f3, 0xeacbdeea
+CONVENTIONAL, READER_CONVENTIONAL = 0x6ecf28e2, 0x83ea2bee
+DSTAR, READER_DSTAR = 0x64d76e79, 0xeb5cacbc
+M17, READER_M17 = 0x7ebaaf6d, 0x8b125e47
+MULTI, READER_MULTI = 0xf960fcf8, 0xd89233a8
+AUDIO, READER_AUDIO = 0xcd094946, 0x0c07b6c1
+UPDATE_TARGETS = (MULTI, REDUCED, CONVENTIONAL, DSTAR, M17)
 HASHES = {
+    MULTI: '4eb97550611fdec07a11a1f8bd183ef46ecc66e3c79e860efca4030b7fa5dea7',
+    READER_MULTI: 'c6830f49c272a843fce57355d079c8c7eb68b1a207698a59ac589ee69a00e43b',
+    AUDIO: '7017190af07e62876a171dc53a4e13df4b0a20292c5e472a0ed0df02062eb15f',
+    READER_AUDIO: '865d8bd133e025e99202d4d8bbe528e2e8567c24a16561c0f1dbd49e99967af9',
+    DIGITAL: '069c578367c3191fcdd02892740e11705715ff2819eaeb5ffe3c0f2a353fb0e5',
+    READER_DIGITAL: '2cfee8ae0ed5908ef0290670bb317199f6bef775658d3ee322eda3342b075167',
+    CONVENTIONAL: '097c4e7b9da7c5789c507d9c6ea8830815ee29ae36a6e013cc1437c5516cffbb',
+    READER_CONVENTIONAL: 'cc8f5a4dcd9a13a4435d9365599c8f9fef386a479b0b8b8f564ce62c685bb182',
+    DSTAR: '7f2db1284956be7fabf54ae11a0b13da2d2294395b275421514b3216db313fd8',
+    READER_DSTAR: '8e8545bbd21e14813a1cab115c60e96a659be8a18073223d2141af4b149a1176',
+    M17: '17eb0ff31b186bfce01e69f3d4e4a04bb830cc0abb7b50471e303b695e907681',
+    READER_M17: 'b84c42a0baea1432ce45f2723c67e36ffa0b46eedba0822a00aec6c229993bee',
     REDUCED: '591502249a51e292eff8985dc74133b5f17c937244bc26662d1f402acdf36e8d',
     READER_REDUCED: '996ba3543f4b49fa5ecdffd8b0d40558aad02f8ec10be62542614da88197801b',
     DRIVE: '9a7f05493225fb4b2671fd9c801b90caf16b7c1b32babcdfdb15a3ea732766b4',
@@ -31,7 +56,14 @@ HASHES = {
     READER: '4d2166e569187bbdc41dd3f35fa34101abe8fb1190bd18c10ad6da157ed0bfee',
     READER2: '9c0b36e1d62c6cc1606214df235aaa5b72da9a872f1e171ac24e8719c2710faa',
 }
-PLANS = {(REDUCED, READER_REDUCED): ENDPOINTS, (READER_REDUCED, REDUCED): ENDPOINTS,
+PLANS = {(MULTI, READER_MULTI): ENDPOINTS, (READER_MULTI, MULTI): ENDPOINTS,
+         (AUDIO, READER_AUDIO): ENDPOINTS, (READER_AUDIO, AUDIO): ENDPOINTS,
+
+         (DIGITAL, READER_DIGITAL): ENDPOINTS, (READER_DIGITAL, DIGITAL): ENDPOINTS,
+         (CONVENTIONAL, READER_CONVENTIONAL): ENDPOINTS, (READER_CONVENTIONAL, CONVENTIONAL): ENDPOINTS,
+         (DSTAR, READER_DSTAR): ENDPOINTS, (READER_DSTAR, DSTAR): ENDPOINTS,
+         (M17, READER_M17): ENDPOINTS, (READER_M17, M17): ENDPOINTS,
+         (REDUCED, READER_REDUCED): ENDPOINTS, (READER_REDUCED, REDUCED): ENDPOINTS,
          (DRIVE, READER_DRIVE): ENDPOINTS, (READER_DRIVE, DRIVE): ENDPOINTS,
          (DN, READER_DN): ENDPOINTS, (READER_DN, DN): ENDPOINTS,
          (YSF, READER_YSF): ENDPOINTS, (READER_YSF, YSF): ENDPOINTS,
@@ -42,7 +74,13 @@ PLANS = {(REDUCED, READER_REDUCED): ENDPOINTS, (READER_REDUCED, REDUCED): ENDPOI
 # from removal: READER_REDUCED -> REDUCED can mean a 2-sector restore or a 373-sector update.
 UPDATE_SOURCES = set(HASHES)
 # Exact CRC states at completed reader erase/write boundaries.
-for parent, states in [(STOCK, (0x59c1ea4b, 0xb84f45f8, 0xcbaad792, 0xb7aa0ef9, 0xecff4c90, 0x71713a48)),
+for parent, states in [(MULTI, (0x5cb57bb0, 0xe745ba33, 0x2d939831, 0x6362f22b, 0xc6b77563, 0x33b6defa)),
+                       (AUDIO, (0x3d77394b, 0x33d03f5a, 0xf9061d58, 0x02a0b0d0, 0xf2dec0dd, 0x07df6b44)),
+                       (STOCK, (0x59c1ea4b, 0xb84f45f8, 0xcbaad792, 0xb7aa0ef9, 0xecff4c90, 0x71713a48)),
+                       (DIGITAL, (0xd6f1391f, 0xd51c5771, 0x1fca7573, 0xe926b084, 0xf021bf68, 0x52014f1)),
+                       (CONVENTIONAL, (0xe3adc7fb, 0xbc3da275, 0x76eb8077, 0xdc7a4e60, 0x5118a179, 0xa4190ae0)),
+                       (DSTAR, (0x63ec4b68, 0xd48b2527, 0x1e5d0725, 0x5c3bc2f3, 0x5b00e7e2, 0xae014c7b)),
+                       (M17, (0x29b09599, 0xb4c5d7dc, 0x7e13f5de, 0x16671c02, 0x416d26f6, 0xb46c8d6f)),
                        (REDUCED, (0x40b1af4a, 0xfb4c03a3, 0x319a21a1, 0x7f6626d1, 0x67ef5d1d, 0x92eef684)),
                        (DRIVE, (0x3c3e28f9, 0x78013966, 0xb2d71b64, 0x03e9a162, 0x58af8f93, 0xadae240a)),
                        (DN, (0xdcc2f28e, 0xa6c5270e, 0x6c13050c, 0xe3157b15, 0xe52222d0, 0x10238949)),
@@ -60,7 +98,7 @@ PREFIX = bytes.fromhex('04 0e 08 01 e0 fc 10')
 EXT = bytes.fromhex('01 e0 fc ff f4')
 REPLY = bytes.fromhex('04 0e ff 01 e0 fc f4')
 CLOSED = b'\r\nOK HF BRIDGE CLOSED\r\n> '
-ACTIONS = ('hf-versions', 'hf-open', 'hf-resume', 'hf-request', 'hf-grant', 'hf-identify', 'hf-update-full', 'hf-target', 'hf-sector',
+ACTIONS = ('hf-versions', 'hf-open', 'hf-resume', 'hf-request', 'hf-grant', 'hf-identify', 'hf-bank', 'hf-update-full', 'hf-target', 'hf-sector',
            'hf-verify', 'hf-finish', 'hf-rx', 'hf-data', 'hf-close')
 
 
@@ -78,6 +116,7 @@ class Session:
         self.link = link
         self.phase = "console"
         self.target_crc = None
+        self.bank = False
 
     def send(self, data):
         self.link.send(data, time.monotonic()+4)
@@ -179,8 +218,8 @@ class Session:
         require(len(tail) <= 8*len(ACK) and tail == ACK * (len(tail)//len(ACK)),
                 '握手后有异常数据 / after CONNECT · RX '+tail[:32].hex(' '))
 
-    def crc(self):
-        self.send(CHECK)
+    def crc(self, start=FIRST, length=SIZE):
+        self.send(CHECK[:5]+struct.pack('<II',start,start+length-1))
         stage = '写后 CRC / final CRC' if self.phase == 'writing' else '擦写前 CRC / preflight CRC'
         self.expect(PREFIX, stage, 12)
         try:
@@ -188,13 +227,43 @@ class Session:
         except TimeoutError as exc:
             raise TimeoutError(f'HF6853 · {stage} · CRC 数据不完整 / truncated CRC') from exc
 
+    def bank_check(self, data):
+        observed = bytearray(data)
+        pending = []
+        for addr in BANK_PAGES:
+            off = addr - BANK
+            current = self.crc(addr, SECTOR)
+            if current == zlib.crc32(data[off:off+SECTOR]) ^ 0xffffffff:
+                continue
+            require(current == BLANK_CRC, f'未知扩展内容 / unknown extension data at {addr:#x}')
+            observed[off:off+SECTOR] = b'\xff' * SECTOR
+            pending.append(addr)
+        require(self.crc(BANK, BANK_SIZE) == zlib.crc32(observed) ^ 0xffffffff, 'extension CRC')
+        return tuple(pending)
+
+    def stage_bank(self, data):
+        require(self.current in UPDATE_SOURCES and time.monotonic() < self.start_by, 'invalid preflight')
+        require(len(data) == BANK_SIZE and hashlib.sha256(data).hexdigest() == BANK_SHA, 'extension SHA-256')
+        self.plan = self.bank_check(data)
+        self.start_by = time.monotonic()+2
+        if self.plan:
+            self.bank = True
+            self.image = data
+            self.index = 0
+            self.target_crc = self.current
+            self.phase = 'writing'
+        return bytes(BANK_PAGES.index(a) for a in self.plan)
+
     def target(self, data, update):
         self.target_crc = zlib.crc32(data) ^ 0xffffffff
         require(len(data) == SIZE and hashlib.sha256(data).hexdigest() == HASHES.get(self.target_crc),
                 '固件校验失败 / target SHA-256 mismatch')
         if update:
-            require(self.target_crc == REDUCED and self.current in UPDATE_SOURCES,
+            require(self.target_crc in UPDATE_TARGETS and self.current in UPDATE_SOURCES,
                     '禁止对该镜像升级 / unsupported update pair')
+            if self.target_crc == MULTI:
+                require(time.monotonic() < self.start_by and self.crc(BANK, BANK_SIZE) == BANK_CRC,
+                        '缺少配套扩展 / missing matching extension')
             self.plan = UPDATE
         else:
             self.plan = PLANS.get((self.current, self.target_crc))
@@ -206,9 +275,10 @@ class Session:
     def sector(self, index):
         require(self.index < len(self.plan) and index == struct.pack('<H', self.index), '扇区乱序 / wrong sector sequence')
         addr = self.plan[self.index]
-        require(FIRST <= addr <= LAST and not addr % SECTOR, 'invalid sector')
+        base = BANK if self.bank else FIRST
+        require(addr in (BANK_PAGES if self.bank else UPDATE), 'invalid sector')
         address = struct.pack('<I', addr)
-        payload = self.image[addr-FIRST:addr-FIRST+SECTOR]
+        payload = self.image[addr-base:addr-base+SECTOR]
         require(len(payload) == SECTOR, 'short sector')
         self.quiet()
         if self.index == 0:
@@ -247,7 +317,7 @@ class Session:
         self.phase = 'rx'
 
     def handle(self, action, data):
-        require(not data or action in ('hf-sector', 'hf-target', 'hf-update-full'), 'invalid request size')
+        require(not data or action in ('hf-sector', 'hf-target', 'hf-update-full', 'hf-bank'), 'invalid request size')
         if action == 'hf-versions' and self.phase == 'console':
             return self.versions()
         if action == 'hf-request' and self.phase == 'console':
@@ -261,6 +331,8 @@ class Session:
             self.start_by = time.monotonic()+2
             self.phase = 'checked'
             return struct.pack('<I', self.current)
+        elif action == 'hf-bank' and self.phase == 'checked':
+            return self.stage_bank(data)
         elif action in ('hf-target', 'hf-update-full') and self.phase == 'checked':
             self.target(data, action == 'hf-update-full')
         elif action == 'hf-sector' and self.phase == 'writing':
@@ -268,13 +340,18 @@ class Session:
         elif action == 'hf-verify' and self.phase == 'writing':
             require(self.index == len(self.plan), 'incomplete transfer')
             self.quiet()
+            if self.bank:
+                require(not self.bank_check(self.image), 'extension verify')
+            elif self.target_crc == MULTI and self.plan == UPDATE:
+                require(self.crc(BANK, BANK_SIZE) == BANK_CRC, 'extension changed')
             crc = self.crc()
             require(crc == self.target_crc, '写后 CRC 不符 / final CRC mismatch')
             self.phase = 'verified'
             return struct.pack('<I', crc)
         elif action == 'hf-finish' and self.phase in ('checked','verified'):
             self.finish()
-        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC, READER_YSF, READER_DN, READER_DRIVE, READER_REDUCED):
+        elif action == 'hf-rx' and self.phase == 'done' and self.target_crc in (READER, READER2, READER_SYNC, READER_YSF, READER_DN, READER_DRIVE, READER_REDUCED,
+                                                                 READER_DIGITAL, READER_CONVENTIONAL, READER_DSTAR, READER_M17, READER_MULTI, READER_AUDIO):
             self.listen()
         elif action == 'hf-resume' and self.phase == 'console':
             self.sync()

@@ -65,9 +65,73 @@ function record(bytes,slot) {
   return bytes.subarray(start,start+48);
 }
 // Reserved stock mode 2. Older main firmware rejects it before selecting RF.
-const editableModes=['FM','DMR','YSF'];
+// Experimental voice records share class 2 and the CRC used for YSF.
+// Tag D1..D4 selects a versioned payload. Byte 4 holds the ninth M17 UR character.
+const dvTags={NXDN:0xd1,P25:0xd2,DSTAR:0xd3,M17:0xd4};
+const dvMode=mode=>Object.hasOwn(dvTags,mode);
+const streamMode=mode=>mode==='YSF'||dvMode(mode);
+const editableModes=['FM','APRS','DMR','YSF',...Object.keys(dvTags)];
+const dvDefaults={
+  NXDN:{ran:'0',radioId:'',targetId:'1',individual:'0'},
+  P25:{nac:'293',radioId:'',targetId:'1'},
+  DSTAR:{myCall:'',urCall:'CQCQCQ'},
+  M17:{can:'0',myCall:'',urCall:'@ALL'}
+};
+function validDvCall(s,m17,destination) {
+  if (m17 && destination && s==='@ALL') return true;
+  return (m17?/^[A-Z0-9./-]{1,9}$/:/^[A-Z0-9/]{1,8}$/).test(s);
+}
+function readDv(r,d) {
+  const mode=Object.keys(dvTags).find(k=>dvTags[k]===r[1]);
+  const m17=mode==='M17';
+  if (!mode || (r[0]&0x2f) || (r[3]&0x70) || (!m17 && (r[4] || (r[3]&15))) ||
+      d.getUint16(30,true)!==crc16(r.subarray(0,30)) ||
+      !digitalPair(d.getUint32(5,true),d.getUint32(9,true))) return null;
+  if (mode==='NXDN' || mode==='P25') {
+    const nx=mode==='NXDN',access=d.getUint16(13,true),id=d.getUint32(15,true),target=d.getUint16(19,true);
+    if (!target || !id || id>(nx?65535:16777215) || access>(nx?63:4095) ||
+        r[21]>(nx?1:0) || r.subarray(22,30).some(Boolean)) return null;
+    return {mode,...(nx?{ran:String(access)}:{nac:access.toString(16).toUpperCase().padStart(3,'0')}),
+      radioId:String(id),targetId:String(target),...(nx?{individual:String(r[21])}:{})};
+  }
+  const width=m17?9:8;
+  const my=String.fromCharCode(...r.subarray(13,13+width));
+  const ur=String.fromCharCode(...r.subarray(13+width,21+width))+(m17?String.fromCharCode(r[4]):'');
+  const myCall=my.replace(/ +$/,''),urCall=ur.replace(/ +$/,'');
+  if ((!m17 && r[29]) || !validDvCall(myCall,m17,false) || !validDvCall(urCall,m17,true)) return null;
+  return {mode,...(m17?{can:String(r[3]&15)}:{}),myCall,urCall};
+}
+function writeDv(r,d,p) {
+  check(digitalPair(frequency(p.rx),frequency(p.tx)),t('数字收发频率必须在同一频段','Digital RX and TX must be in the same band'));
+  r[0]=128|(integer(p.listen,0,1)<<4);
+  r[1]=dvTags[p.mode];
+  r[3]&=128;
+  r[4]=0;
+  r.fill(0,13,30);
+  if (p.mode==='NXDN' || p.mode==='P25') {
+    const nx=p.mode==='NXDN';
+    if (!nx) check(/^[0-9A-Fa-f]{3}$/.test(p.nac||''),t('NAC 请填三位十六进制数','Use three hexadecimal digits for NAC'));
+    d.setUint16(13,nx?integer(p.ran,0,63):parseInt(p.nac,16),true);
+    d.setUint32(15,integer(p.radioId,1,nx?65535:16777215),true);
+    d.setUint16(19,integer(p.targetId,1,65535),true);
+    if (nx) r[21]=integer(p.individual,0,1);
+  } else {
+    const m17=p.mode==='M17', width=m17?9:8;
+    const my=(p.myCall||'').trim().toUpperCase(),ur=(p.urCall||'').trim().toUpperCase();
+    check(validDvCall(my,m17,false) && validDvCall(ur,m17,true),
+      t('需有效的本机和目的呼号，最长 '+width+' 位','Valid MY and UR callsigns required, max '+width+' characters'));
+    const calls=new TextEncoder().encode(my.padEnd(width)+ur.padEnd(width));
+    r.set(calls.subarray(0,17),13);
+    if (m17) {
+      r[3]|=integer(p.can,0,15);
+      r[4]=calls[17];
+    }
+  }
+  d.setUint16(30,crc16(r.subarray(0,30)),true);
+}
+
 const ysfTag=Uint8Array.of(89,83,70,1);
-function ysfPair(rx,tx) {
+function digitalPair(rx,tx) {
   return (rx>=13600000 && rx<=17400000 && tx>=13600000 && tx<=17400000) ||
          (rx>=40000000 && rx<=48000000 && tx>=40000000 && tx<=48000000);
 }
@@ -75,13 +139,13 @@ function readYsf(r,d) {
   const call=String.fromCharCode(...r.subarray(19,29));
   if ((r[0]&0x2f) || r[1] || (r[3]&127) || r[4] || r[29] ||
       !same(r.subarray(13,17),ysfTag) || d.getUint16(30,true)!==crc16(r.subarray(0,30)) ||
-      r[17]>99 || r[18]>99 || !ysfPair(d.getUint32(5,true),d.getUint32(9,true)) ||
+      r[17]>99 || r[18]>99 || !digitalPair(d.getUint32(5,true),d.getUint32(9,true)) ||
       !/^[A-Z0-9/-]* *$/.test(call) || (!(r[0]&16) && !call.trim())) return null;
   return {ysfCall:call.trimEnd(),rxDgid:String(r[17]),txDgid:String(r[18])};
 }
 function writeYsf(r,d,p) {
   const call=(p.ysfCall||'').trim();
-  check(ysfPair(frequency(p.rx),frequency(p.tx)),t('YSF 收发频率必须在同一频段','YSF RX and TX must be in the same band'));
+  check(digitalPair(frequency(p.rx),frequency(p.tx)),t('YSF 收发频率必须在同一频段','YSF RX and TX must be in the same band'));
   check(/^[A-Za-z0-9/-]{0,10}$/.test(call) && (p.listen==='1'||call),
     t('YSF 发射需要本机呼号，最多 10 位字母、数字、/ 或 -','Enter a YSF callsign for TX (up to 10 letters, digits, / or -)'));
   r[0]=128|(integer(p.listen,0,1)<<4);
@@ -96,17 +160,17 @@ function channel(r) {
   if (blank(r)) return null;
   const d=view(r), analog=(r[0]>>6)===1;
   // Match stock_channel_decode: byte 4 bits 4..5 select analog modulation.
-  const ysf=(r[0]>>6)===2;
-  const mode=ysf?'YSF':analog?['FM','AM','SSB'][(r[4]>>4)&3]:'DMR';
-  if (!ysf && (!mode || r[0]>=128 || (r[0]&48)>16 || (analog ? r[4]&8 : d.getUint16(20,true)))) return {mode:'锁定'};
+  const stream=(r[0]>>6)===2;
+  const mode=stream?'YSF':analog?['FM','AM','SSB'][(r[4]>>4)&3]:'DMR';
+  if (!stream && (!mode || r[0]>=128 || (r[0]&48)>16 || (analog ? r[4]&8 : d.getUint16(20,true)))) return {mode:'锁定'};
   const end = r.findIndex((x,i)=>i>=32 && (x===0 || x===255));
   const fields = {
     mode, name:decoder.decode(r.slice(32,end<0?48:end)),
     rx:(d.getUint32(5,true)/100000).toFixed(5), tx:(d.getUint32(9,true)/100000).toFixed(5),
     power:(r[2]>>6)===1?'1':'0', txTimeout:String(r[2]&63), listen:String((r[0]>>4)&1), skip:String(r[3]>>7)
   };
-  if (ysf) {
-    const config=readYsf(r,d);
+  if (stream) {
+    const config=r[1]?readDv(r,d):readYsf(r,d);
     return config?Object.assign(fields,config):{mode:'锁定'};
   }
   if (analog && mode!=='FM') return fields;
@@ -128,10 +192,10 @@ function setChannel(r,p) {
     frequency(p.tx);
     r[0]=(p.mode==='FM'?64:0)|(r[0]&0x30);
     r[1]=0;
-    const admit=(r[3]>>(old.mode==='DMR'?5:3))&3;
-    r[3]=(r[3]&0x87)|(admit<<(p.mode==='DMR'?5:3));
+    const admit=streamMode(old.mode)?0:(r[3]>>(old.mode==='DMR'?5:3))&3;
+    r[3]=(r[3]&(streamMode(old.mode)?0x80:0x87))|(admit<<(p.mode==='DMR'?5:3));
     r[4]=0;
-    r.fill(0,13,old.mode==='YSF'||p.mode==='YSF'?32:26);
+    r.fill(0,13,streamMode(old.mode)||streamMode(p.mode)?32:26);
   } else if (!old) {
     r.fill(0);
     r[0] = p.mode==='FM'?64:0;
@@ -150,7 +214,9 @@ function setChannel(r,p) {
   if (changed('skip')) bits(3,128,integer(p.skip,0,1)<<7);
   if (p.txTimeout!==undefined && changed('txTimeout')) bits(2,63,integer(p.txTimeout,0,63));
   if (changed('power')) bits(2,192,integer(p.power,0,1)<<6);
-  if (p.mode==='YSF') {
+  if (dvMode(p.mode)) {
+    writeDv(r,d,p);
+  } else if (p.mode==='YSF') {
     writeYsf(r,d,p);
   } else if (p.mode==='FM') {
     if (changed('narrow')) bits(4,192,integer(p.narrow,0,1)<<6);
@@ -266,8 +332,9 @@ function applyMap(data,base,edits) {
   let changed=false;
   for (const [key,p] of edits) {
     if (typeof key!=='number') continue;
-    const leavingAnalog=p.mode!=='FM' && (record(base,key)[0]>>6)===1;
-    if (p.mode!=='FM' && !leavingAnalog) continue;
+    const mapped=p.mode==='FM'||p.mode==='APRS';
+    const leavingAnalog=!mapped && (record(base,key)[0]>>6)===1;
+    if (!mapped && !leavingAnalog) continue;
     const i=key-1, mode=leavingAnalog?0:p.mdcEnabled==='1'?1:Number(p.aprs||0);
     if (mode===signalMode(bits,modes,i)) continue;
     changed=true;
@@ -368,7 +435,12 @@ function fields(data,key,map,powers=powerMap(data),modes=channelModes(data)) {
     if (map===undefined) map=mdcMap(data);
     if (map && modes) {
       const mode=signalMode(map,modes,key-1);
-      c.mdcEnabled=mode===1?'1':'0';
+      // Keep the stock frequency record and UV4A map on disk. A mapped
+      // channel is APRS throughout the editor, project and CSV layers.
+      if (mode>=2) {
+        c.mode='APRS';
+        delete c.rt; delete c.tt; delete c.narrow;
+      } else c.mdcEnabled=mode===1?'1':'0';
       c.aprs=mode>=2?String(mode):'0';
     }
   }
@@ -396,16 +468,20 @@ function update(data,key,p) {
       if (name in p && p[name]!==old[name]) data[offset]=integer(p[name],0,max);
     }
   } else {
+    if (p.mode==='APRS') {
+      check(['2','3','4'].includes(p.aprs) && (!p.mdcEnabled || p.mdcEnabled==='0'),
+        t('请选择 APRS 工作模式','Choose an APRS operation'));
+    }
     if (old && old.mode!==p.mode) {
       check(mdcMap(data) && channelModes(data),t('信道数据扩展区受保护，不能转换制式','Channel data extension is protected; cannot switch mode'));
       if (p.mode==='DMR') {
         check(p.contact,t('请选择发射联系人或通话组','Select a TX contact or talkgroup'));
       }
-      if (p.mode!=='FM') applyMap(data,data,[[key,p]]);
+      if (p.mode!=='FM' && p.mode!=='APRS') applyMap(data,data,[[key,p]]);
     }
-    if ('mdcEnabled' in p || 'aprs' in p) {
+    if ('mdcEnabled' in p || 'aprs' in p || (old?.mode==='APRS' && p.mode==='FM')) {
       const aprs=p.aprs??'0', mdcEnabled=p.mdcEnabled??'0';
-      check(p.mode==='FM' && ['0','1'].includes(mdcEnabled) && ['0','2','3','4'].includes(aprs) &&
+      check((p.mode==='FM'||p.mode==='APRS') && ['0','1'].includes(mdcEnabled) && ['0','2','3','4'].includes(aprs) &&
         (mdcEnabled==='0'||aprs==='0') && mdcMap(data) && channelModes(data),t('信道数据模式无效或受保护','Channel data mode is invalid or protected'));
       applyMap(data,data,[[key,{...p,mdcEnabled,aprs}]]);
     }
@@ -422,7 +498,10 @@ function update(data,key,p) {
     }
     // Do not rewrite a stock power bit for an unrelated edit or an extended mode.
     const power=changed && level<2?p.power:(stock?.power??'0');
-    setChannel(record(data,key),{...p,power});
+    // Hidden legacy tones are inert. Preserve them on an unrelated edit.
+    const raw=p.mode==='APRS' ? {...p,mode:'FM',narrow:stock?.narrow??'1',
+      rt:stock?.rt??'',tt:stock?.tt??''} : p;
+    setChannel(record(data,key),{...raw,power});
   }
 }
 
@@ -470,9 +549,16 @@ function reorderBase(base,origins) {
   applyMap(data,base,signals);
   return data;
 }
+function changedSectors(base,data) {
+  check(base.length===data.length,t('写频区大小不符','Codeplug size mismatch'));
+  return Array.from({length:base.length/SECTOR},(_,i)=>i).filter(i=>!same(sector(base,i),sector(data,i)));
+}
+function validSettings(data) {
+  return [0xabcd,0x1111,0x2222].includes(view(data).getUint16(12,true));
+}
 class Project {
   constructor(base,demo=false,origins=new Map()) {
-    check([SIZE,FULL_SIZE,ZONE_SIZE].includes(base.length) && [0xabcd,0x1111,0x2222].includes(view(base).getUint16(12,true)),
+    check([SIZE,FULL_SIZE,ZONE_SIZE].includes(base.length) && validSettings(base),
       t('主设置区无效或版本不兼容','Primary settings sector is invalid or incompatible'));
     this.base=base;
     this.demo=demo;
@@ -561,7 +647,7 @@ class Project {
     return next;
   }
   sectors() {
-    return Array.from({length:this.base.length/SECTOR},(_,i)=>i).filter(i=>!same(sector(this.base,i),sector(this.data,i)));
+    return changedSectors(this.base,this.data);
   }
   export() {
     let encoded='';
@@ -580,4 +666,42 @@ class Project {
     for (const [key,p] of obj.edits) project.save(key,p);
     return project;
   }
+}
+
+const defaults = mode => ({
+  name:'',mode,rx:'438.50000',tx:'438.50000',power:'0',txTimeout:'6',listen:'1',skip:'0',
+  ...(mode==='APRS'?{aprs:'4'}:dvMode(mode)?dvDefaults[mode]:mode==='YSF'?{ysfCall:'',rxDgid:'0',txDgid:'0'}:mode==='FM'?{rt:'',tt:'',narrow:'1'}:{color:'1',slot:'1',contact:'1',group:'0',id:''})
+});
+
+// Build only from the built-in profile. Never parse damaged records or take
+// replacement bytes from an imported project. Preserve opaque settings (notably
+// the four TX exclusion ranges at 0x8e) and the reserved tails of every table.
+function defaultCodeplug(snapshot=new Uint8Array(ZONE_SIZE).fill(255)) {
+  const base=snapshot.slice();
+  view(base).setUint16(12,0xabcd,true);
+  base.fill(255,PATH_OFFSET,SIZE); // UV4 extensions and all 1024 channel slots
+  for (const type of ['C','G','Z']) {
+    if (type==='Z'?!hasZones(base):!hasDirectory(base)) continue;
+    const first=entryBytes(base,type+'1'), last=entryBytes(base,type+limits[type]);
+    base.fill(255,first.byteOffset,last.byteOffset+last.length);
+  }
+  // Match load_radio_settings() fallback values in firmware/src/ui/channels.c.
+  base[0x63]=base[0x185]=base[0x186]=base[0x195]=base[0x196]=0;
+  base[0x187]=base[0x188]=17;
+  update(base,'settings',{dmr:'1',light:'4',sql:'4',backlight:'1',lightTime:'3',autoLock:'0',contrast:'8',
+    fmMic:'15',fmSpeaker:'55',glitch:'6',dmrSql:'4'});
+  const p=new Project(base);
+  const add=(i,name,mode,rx,extra={})=>p.save(i,{...defaults(mode),name,rx,tx:rx,listen:'1',...extra});
+  add(1,'FM VHF','FM','145.50000');
+  add(2,'FM UHF','FM','438.00000');
+  add(3,'APRS RX','APRS','144.64000');
+  if (hasDirectory(base)) {
+    p.save('C1',{name:'TG 9',number:'9',kind:'1'});
+    p.save('G1',{name:'Local',members:'1'});
+    add(4,'DMR TG 9','DMR','438.50000',{group:'1'});
+  }
+  if (hasZones(base)) p.save('Z1',{name:'Default',members:'1,2,3,4'});
+  checkPackets(p);
+  validateDirectory(p);
+  return p.data;
 }

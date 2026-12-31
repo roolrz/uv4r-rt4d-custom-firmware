@@ -23,6 +23,13 @@ enum {
 #define HF_STATUS_OK               0x00u
 #define HF_STATUS_UNSET            0xffu
 
+#define HF_CMD_APRS_RX                     0xd0u
+#define HF_CMD_APRS_SEND                   0xd1u
+#define HF_CMD_APRS_CANCEL                 0xd2u
+#define HF_APRS_SENT                       0x61u
+#define HF_APRS_ABORTED                    0x62u
+#define HF_CMD_APRS_FRAME                  0xd4u
+
 /* Command byte. Numeric suffixes identify opaque vendor settings. */
 #define HF_CMD_TX_LEVEL                    0x02u
 #define HF_CMD_RX_STATE                    0x04u
@@ -49,6 +56,14 @@ enum {
 #define HF_CMD_CHANNEL                     0x82u
 #define HF_CMD_RX_GROUP                    0x84u
 #define HF6853_RUNTIME_PA_BIAS             0xb8u
+
+/* Independent HF layouts. For these four modes the commands following
+ * CONFIG are KEY, RELEASE, KEEPALIVE and RX report, in that order. */
+enum {
+    HF_CMD_M17_CONFIG = 0xd8, HF_CMD_NXDN_CONFIG = 0xe6,
+    HF_CMD_P25_CONFIG = 0xf0, HF_CMD_DSTAR_CONFIG = 0xf5,
+    HF_DV_KEY = 1, HF_DV_RELEASE, HF_DV_KEEPALIVE, HF_DV_REPORT
+};
 
 /* Version suffix YSF1 supports RX only. YSF2 also supports KEY and RELEASE.
  * YSF3 accepts a five-character radio ID after the space-padded callsign.

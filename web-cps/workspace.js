@@ -50,7 +50,7 @@ function table() {
     const target=c.mode==='DMR' && hasDirectory(project.data) && +c.contact<=limits.C ?
       entry(project.data,'C'+c.contact):null;
     const destination=target && !target.locked ? ['ID ','TG ',t('全呼 ','All ')][target.kind]+target.number:'';
-    if (![number,c.name,c.rx,c.tx,c.mode,c.ysfCall,signal,target?.name,destination].join(' ').toLowerCase().includes(q)) continue;
+    if (![number,c.name,c.rx,c.tx,c.mode,c.ysfCall,c.myCall,c.urCall,c.radioId,c.targetId,c.nac,c.ran,c.can,signal,target?.name,destination].join(' ').toLowerCase().includes(q)) continue;
     const row=body.insertRow();
     row.dataset.slot=i;
     row.draggable=editableModes.includes(c.mode);
@@ -86,7 +86,7 @@ function table() {
     };
     const tag=document.createElement('span');
     tag.className=c.mode;
-    tag.textContent=c.mode==='锁定'?t('锁定','Locked'):c.mode;
+    tag.textContent=c.mode==='DSTAR'?'D-STAR':c.mode==='锁定'?t('锁定','Locked'):c.mode;
     const cellNumber=row.insertCell();
     if (editableModes.includes(c.mode)) {
       const pick=document.createElement('input');
@@ -101,6 +101,13 @@ function table() {
     cellNumber.append(number);
     const name=row.insertCell();
     name.textContent=c.name||'—';
+    if (dvMode(c.mode)) {
+      const info=document.createElement('small');
+      info.className='dmr-info';
+      info.textContent=c.myCall?(c.mode==='M17'?'CAN '+c.can+' · ':'')+c.myCall+' → '+c.urCall:
+        (c.mode==='NXDN'?'RAN '+c.ran:'NAC '+c.nac)+' · '+(c.individual==='1'?'ID ':'TG ')+c.targetId+' · '+c.radioId;
+      name.append(info);
+    }
     if (c.mode==='YSF') {
       const info=document.createElement('small');
       info.className='dmr-info';

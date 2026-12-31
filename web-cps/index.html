@@ -26,14 +26,14 @@
     <button data-page="packet" data-i18n="nav.packet">APRS</button><button data-page="mdc" data-i18n="nav.mdc">MDC1200</button>
     <small data-i18n="nav.device">电台</small>
     <button data-page="settings" data-i18n="nav.settings">设备设置</button><button data-page="maintenance" data-i18n="nav.maintenance">固件与备份</button>
-    <div class="actions"><button id="load" data-i18n="btn.load">打开项目</button><button id="download" data-i18n="btn.download">导出项目</button></div>
+    <div class="actions"><button id="defaults" data-i18n="btn.defaults">默认写频配置</button><button id="load" data-i18n="btn.load">打开项目</button><button id="download" data-i18n="btn.download">导出项目</button></div>
   </nav>
   <div id="notice" role="status"></div>
   <section>
     <article id="list">
       <div class="tools"><h2><span id="listTitle" data-i18n="list.title">信道</span> <small id="count"></small></h2>
         <input id="search" type="search" placeholder="搜索编号、名称、频率" aria-label="搜索信道">
-        <select id="filter" aria-label="筛选模式"><option value="" data-i18n="list.allModes">全部模式</option><option>FM</option><option>DMR</option><option>YSF</option><option>AM</option><option>SSB</option><option>APRS</option><option>MDC</option></select>
+        <select id="filter" aria-label="筛选模式"><option value="" data-i18n="list.allModes">全部模式</option><option>FM</option><option>DMR</option><option>YSF</option><option>NXDN</option><option>P25</option><option value="DSTAR">D-STAR</option><option>M17</option><option>AM</option><option>SSB</option><option>APRS</option><option>MDC</option></select>
         <button id="duplicate" data-i18n="btn.duplicate">复制为新信道</button><button id="add" data-i18n="btn.add">＋ 新建</button>
       </div>
       <div class="actions" id="organize">
@@ -69,6 +69,19 @@
 <input type="file" id="spiRestoreFile" accept=".bin" hidden>
 <dialog id="review"><h2 data-i18n="dlg.writeTitle">确认写入电台</h2><div id="summary"></div><div id="diff"></div><details><summary data-i18n="review.text">文本明细</summary><pre></pre></details><p data-i18n="dlg.writeNote">请保持供电和串口连接，写入期间不要操作电台。建议先导出项目备份。</p>
   <div class="actions"><button id="cancel" data-i18n="btn.cancel">取消</button><button id="confirm" class="primary" data-i18n="btn.confirm">确认写入</button></div></dialog>
+<dialog id="defaultDialog" aria-labelledby="defaultTitle">
+  <h2 id="defaultTitle" data-i18n="btn.defaults">默认写频配置</h2>
+  <p id="defaultScope"></p>
+  <pre id="defaultChannels"></pre>
+  <p id="defaultStatus"></p>
+  <button id="defaultBackup"></button>
+  <label id="defaultWarning"><input id="defaultAck" type="checkbox"> <span></span></label>
+  <div class="actions">
+    <button id="defaultCancel" autofocus data-i18n="btn.cancel">取消</button>
+    <button id="defaultDownload"></button>
+    <button id="defaultProceed" class="primary"></button>
+  </div>
+</dialog>
 <dialog id="flashDialog"><h2 id="flashDialogTitle" data-i18n="dlg.flashTitle">确认刷写固件</h2><pre id="flashDialogDetails"></pre>
   <p data-i18n="dlg.flashNote">请保持供电和串口连接，擦写期间切勿断电或拔线。</p>
   <div class="actions"><button id="flashCancel" data-i18n="btn.flashCancel">取消</button><button id="flashConfirm" class="primary" data-i18n="btn.flashConfirm">确认刷写</button></div></dialog>

@@ -47,7 +47,19 @@ enum {
     STOCK_ZONE_SIZE = 20 + 2 * STOCK_ZONE_MEMBERS
 };
 
-typedef enum { STOCK_DMR, STOCK_ANALOG, STOCK_YSF } StockMode;
+/* All continuous digital modes use record class 2. Only the decoded
+ * mode is extended. Existing FM/DMR/YSF bytes remain unchanged. */
+typedef enum {
+    STOCK_DMR, STOCK_ANALOG, STOCK_YSF, STOCK_NXDN, STOCK_P25, STOCK_DSTAR, STOCK_M17
+} StockMode;
+
+typedef struct {
+    uint16_t access; /* RAN, NAC or CAN */
+    union {
+        struct { uint32_t source; uint16_t target; bool individual; };
+        struct { char my[10], ur[10]; };
+    };
+} DvSettings;
 
 enum { YSF_CALL_LENGTH = 10, YSF_DG_MAX = 99 };
 typedef struct {
@@ -77,7 +89,7 @@ typedef struct {
     bool skip_scan;
     RadioTone rx_tone;
     RadioTone tx_tone;
-    YsfSettings ysf;
+    union { YsfSettings ysf; DvSettings dv; };
 } StockChannel;
 
 typedef struct {

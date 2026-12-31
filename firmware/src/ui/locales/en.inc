@@ -81,6 +81,8 @@
 [STR_INPUT_DIGITS]             = "# 123  * Delete",
 [STR_DATA_SCOPE]               = "Apply mode",
 [STR_YSF_RX_ONLY]              = "YSF RX ONLY",
+[STR_DV_REQUIRED]              = "HF unsupported",
+[STR_DV_TEMP]                  = "Temporary",
 [STR_YSF_REQUIRED]             = "No YSF support",
 [STR_YSF_TEMP]                 = "DG-ID temporary",
 [STR_PROGRAM_DMR]              = "Program (DMR)",

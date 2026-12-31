@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | PTT controller update or Dumper installation | AT32 application at `0x08002800–0x0803FFFF` | The controller Dumper reads the installed application and controller memories listed below |
 | Codeplug programming | Selected sectors on the controller SPI NOR | A CPS project contains codeplug data only |
-| HF6853 backup or update | Baseband NOR application at `0x011000–0x185FFF` | Separate HF6853 ZIP. Backup temporarily replaces two sectors. The public updater rewrites all 373 application sectors |
+| HF6853 backup or update | Baseband NOR application at `0x011000–0x185FFF` | Separate HF6853 ZIP. Backup temporarily replaces two sectors. Multimode updates check the extension at `0x187000–0x18EFFF` (write blank sectors only) and rewrite all 373 application sectors |
 
 The HF6853 ZIP contains a capture with the reader installed and a derived image with those two sectors replaced from a known reference. Neither file is an update package. The baseband boot region, RF records and environment are outside the write range.
 
@@ -35,7 +35,7 @@ The HF6853 ZIP contains a capture with the reader installed and a derived image 
 | --- | --- | ---: | --- |
 | AT32F423 Internal Flash | `0x08002800–0x0803FFFF` | 246 KiB (sectors 5–127) | Application area erased and written by the stock PTT upgrade bootloader (`0x39`/`0x57` protocol). Web CPS requires an 8-byte-aligned initial MSP with `0x20000000 < MSP < 0x2000C000`. |
 | External SPI NOR | `0x002000–0x002FFF` | 4 KiB | Primary settings sector (also holds Web CPS / firmware extension records UV4D/UV4A/UV4P/UV4M/UV4X in unused space). |
-| External SPI NOR | `0x004000–0x00FFFF` | 48 KiB | 1024 channel slots (48 bytes each). YSF DN uses mode 2 and a checked extension in bytes 13–31. |
+| External SPI NOR | `0x004000–0x00FFFF` | 48 KiB | 1024 channel slots (48 bytes each). Mode 2 covers YSF DN and experimental digital voice. Byte 1 tags 0xD1–0xD4 select NXDN, P25, D-STAR and M17 respectively. Bytes 30–31 store the little-endian CRC16 of bytes 0–29. |
 | External SPI NOR | `0x01C000–0x01CFFF` | 4 KiB | VFO A/B and radio state. Saved on the radio, outside Web CPS codeplug writes. |
 | External SPI NOR | `0x01E000–0x03DFFF` | 128 KiB | 250 zone records, 520 bytes each, plus reserved space (Web CPS v3). |
 | External SPI NOR | `0x05E000–0x091FFF` | 208 KiB | DMR contacts (Web CPS v2+). |
@@ -68,7 +68,7 @@ The controller Dumper reads the following regions when all are selected in Web C
 | --- | --- | --- |
 | PTT 升级主控或安装 Dumper | AT32 应用区 `0x08002800–0x0803FFFF` | 主控 Dumper 读取安装后的应用和下文列出的主控存储 |
 | 电脑写频 | 主控 SPI NOR 中选定的码表扇区 | CPS 项目仅含码表相关数据 |
-| HF6853 备份或升级 | 基带 NOR 应用区 `0x011000–0x185FFF` | 独立基带 ZIP。备份时临时替换两个扇区，公开向导升级时重写全部 373 个应用扇区 |
+| HF6853 备份或升级 | 基带 NOR 应用区 `0x011000–0x185FFF` | 独立基带 ZIP。备份时临时替换两个扇区，多模式升级先检查扩展区 `0x187000–0x18EFFF`（只写空白扇区），再重写全部 373 个应用扇区 |
 
 基带 ZIP 中的实读镜像包含临时读取程序，推导镜像用已知参考内容替换了这两个扇区。两者均不能作为升级包。基带引导区、RF 记录和环境区不在写入范围内。
 
@@ -90,7 +90,7 @@ The controller Dumper reads the following regions when all are selected in Web C
 | --- | --- | ---: | --- |
 | AT32F423 片内 Flash | `0x08002800–0x0803FFFF` | 246 KiB（扇区 5–127） | 主控应用区。普通 PTT 升级仅擦写此范围。Web CPS 要求应用初始 MSP 满足 `0x20000000 < MSP < 0x2000C000` 且 8 字节对齐。 |
 | 外置 SPI NOR | `0x002000–0x002FFF` | 4 KiB | 主设置扇区（空余区保存 Web CPS / 固件扩展功率与数据模式记录）。 |
-| 外置 SPI NOR | `0x004000–0x00FFFF` | 48 KiB | 1024 信道槽（每槽 48 字节）。YSF DN 使用模式 2，偏移 13–31 存储带校验的扩展。 |
+| 外置 SPI NOR | `0x004000–0x00FFFF` | 48 KiB | 1024 信道槽（每槽 48 字节）。模式 2 包含 YSF DN 和实验数字语音。偏移 1 的 0xD1–0xD4 依次表示 NXDN、P25、D-STAR、M17。偏移 30–31 保存前 30 字节的 CRC16（小端）。 |
 | 外置 SPI NOR | `0x01C000–0x01CFFF` | 4 KiB | VFO A/B 和工作状态。由机身保存，不在 Web CPS 写频范围内。 |
 | 外置 SPI NOR | `0x01E000–0x03DFFF` | 128 KiB | 250 个区域，每条 520 字节，保留尾部空余空间（Web CPS v3）。 |
 | 外置 SPI NOR | `0x05E000–0x091FFF` | 208 KiB | 数字联系人（Web CPS v2+）。 |

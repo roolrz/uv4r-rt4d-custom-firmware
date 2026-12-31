@@ -169,7 +169,7 @@ static bool read_signal_dbm(const RadioView *view, const FmSettings *settings,
         return false;
     }
     const FmStatus *fm = state->fm;
-    if (fm->active && fm->valid && !fm->transmitting && fm->frequency_10hz == settings->frequency_10hz) {
+    if (!fm->hf_aprs && fm->active && fm->valid && !fm->transmitting && fm->frequency_10hz == settings->frequency_10hz) {
         /* BK4819 REG 0x67 RSSI is 0.5 dB/LSB referenced to -160 dBm. */
         *out_dbm = (int)(fm->rssi / 2u) - 160;
         return true;
@@ -293,6 +293,8 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
     if (view->mode == RADIO_MEMORY_YSF) {
         line_text(&line, view->memory_dmr.channel.tx_10hz == view->memory_dmr.channel.rx_10hz ?
                   "YSF DN" : "YSF RPT");
+    } else if (radio_is_stream(view->mode)) {
+        line_text(&line, stream_name(view->mode));
     } else if (digital) {
         line_text(&line, "DMR T");
         line_number(&line, view->channel.stock.time_slot);
@@ -303,6 +305,8 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
             line_char(&line, '/');
             line_number(&line, view->channel.stock.color_code);
         }
+    } else if (packet_active_mode() >= APRS_POSITION) {
+        line_text(&line, "APRS");
     } else {
         RadioTone tone = settings->rx_tone.kind ? settings->rx_tone : settings->tx_tone;
         if (tone.kind) {
@@ -314,8 +318,8 @@ static void draw_channel_summary(const RadioView *view, const FmSettings *settin
     }
     if (lcd_text_width(line.text) > available) {
         line = (Line){0};
-        if (view->mode == RADIO_MEMORY_YSF) {
-            line_text(&line, "YSF");
+        if (radio_is_stream(view->mode)) {
+            line_text(&line, stream_name(view->mode));
         } else if (digital) {
             line_text(&line, "DMR T");
             line_number(&line, view->channel.stock.time_slot);
@@ -418,7 +422,9 @@ static void draw_call_screen(const RadioView *view, const FmSettings *settings,
     lcd_text(13, 33, incoming ? TR(STR_STATUS_RX) : TR(STR_STATUS_TX));
     RadioTone tone = incoming ? settings->rx_tone : settings->tx_tone;
     line = (Line){0};
-    if (tone.kind) {
+    if (packet_active_mode() >= APRS_POSITION) {
+        line_text(&line, "APRS");
+    } else if (tone.kind) {
         line_tone(&line, tone);
     } else if (incoming) {
         line_text(&line, settings->narrow ? "FM-N" : "FM-W");
@@ -447,7 +453,7 @@ void draw_home(const RadioView *view, const HomeViewState *state)
     bool vfo = radio_is_vfo(view->mode);
     bool digital = radio_is_hf(view->mode);
     const FmSettings *settings = vfo || digital ? &view->vfo : &view->memory_fm;
-    if (view->mode == RADIO_MEMORY_YSF && !*state->entry) {
+    if (radio_is_stream(view->mode) && !*state->entry) {
         draw_header(view, settings, state);
         draw_channel_summary(view, settings, true);
         lcd_rect(0, 48, 128, 1);
@@ -455,18 +461,35 @@ void draw_home(const RadioView *view, const HomeViewState *state)
         const YsfSettings *ysf = &view->memory_dmr.channel.ysf;
         const char *status = state->notice;
         if (!status) {
-            if (hf->ysf_unavailable) status = TR(STR_YSF_REQUIRED);
+            if (hf->stream_unavailable) status = view->mode == RADIO_MEMORY_YSF ? TR(STR_YSF_REQUIRED) : TR(STR_DV_REQUIRED);
             else if (hf->phase == DMR_ERROR) status = TR(STR_STATUS_RF_ERROR);
-            else if (hf->ptt_blocked) status = hf->ysf_rx_only ? TR(STR_YSF_RX_ONLY) : TR(STR_STATUS_TX_BLOCKED);
+            else if (hf->ptt_blocked) status = hf->stream_rx_only ? TR(STR_YSF_RX_ONLY) : TR(STR_STATUS_TX_BLOCKED);
             else if (hf->phase == DMR_TX) status = TR(STR_STATUS_TX);
             else if (hf->phase == DMR_KEYING) status = TR(STR_STATUS_KEYING);
             else if (hf->phase != DMR_LISTENING) status = TR(STR_STATUS_TUNING);
             else if (hf->call.state == HF_CALL_RX_START)
-                status = hf->ysf_source[0] ? hf->ysf_source : TR(STR_STATUS_RX);
+                status = hf->stream_source[0] ? hf->stream_source : TR(STR_STATUS_RX);
             else if (state->locked) status = TR(STR_HOLD_STAR_UNLOCK);
         }
         if (status) lcd_text(2, STATUS_Y, status);
-        else {
+        else if (view->mode != RADIO_MEMORY_YSF) {
+            const DvSettings *dv = &view->memory_dmr.channel.dv;
+            Line line = {0};
+            if (view->mode != RADIO_MEMORY_DSTAR) {
+                line_text(&line, access_name(view->mode));
+                if (view->mode == RADIO_MEMORY_P25) line_nac(&line, dv->access);
+                else line_number(&line, dv->access);
+                line_char(&line, ' ');
+            }
+            if (!view->memory_dmr.tx_permitted) line_text(&line, TR(STR_STATUS_RX_ONLY));
+            else if (view->mode == RADIO_MEMORY_M17 || view->mode == RADIO_MEMORY_DSTAR)
+                line_text(&line, dv->ur);
+            else {
+                line_text(&line, dv->individual ? "ID" : "TG");
+                line_number(&line, dv->target);
+            }
+            lcd_text(2, STATUS_Y, line.text);
+        } else {
             Line line = {0};
             line_text(&line, "DG R");
             if (ysf->rx_dg < 10u) line_char(&line, '0');

@@ -22,6 +22,7 @@ typedef struct {
     DmrProfile dmr;
     uint32_t dmr_revision;
     bool fm_enabled;
+    bool aprs_enabled;
     bool monitor;
     bool dmr_enabled;
     bool hf_live;

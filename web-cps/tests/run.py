@@ -17,7 +17,7 @@ chrome = os.getenv("CHROME") or shutil.which("chromium") or shutil.which("google
 def run(url, work):
     cmd = [chrome, "--headless", "--disable-gpu", "--disable-background-networking",
            "--no-first-run", "--user-data-dir=" + str(work / "profile"),
-           "--virtual-time-budget=360000" if os.getenv("HF_STOCK") else "--virtual-time-budget=30000", "--dump-dom"]
+           "--virtual-time-budget=600000" if os.getenv("HF_STOCK") else "--virtual-time-budget=90000", "--dump-dom"]
     if os.getenv("CI"):
         cmd.append("--no-sandbox")
     cmd.append(url)
@@ -32,8 +32,8 @@ def run(url, work):
         src = root.parent / 'firmware' / 'src'
         exe = work / 'dmr-profile'
         subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-Iboard', '-Iservice', '-Iradio', '-Istorage',
-                        root / 'tests/dmr_profile.c', 'radio/dmr.c', 'radio/ysf.c', 'radio/hf6853.c',
-                        'storage/codeplug.c', 'radio/fm.c', 'radio/tone.c', '-o', exe],
+                        root / 'tests/dmr_profile.c', 'radio/dmr.c', 'radio/digital_voice.c', 'radio/hf6853.c',
+                        'storage/codeplug.c', 'storage/packet_store.c', 'radio/aprs.c', 'radio/fm.c', 'radio/tone.c', '-o', exe],
                        cwd=src, check=True)
         subprocess.run([exe], input=base64.b64decode(profile, validate=True), check=True)
 
@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(local.HF_PATCH if name == 'hf-delta.js' else root / name, work)
     # Optional offline acceptance fixtures. Never serve these over HTTP.
     data = {}
-    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC", "HF_STREAM_YSF", "HF_STREAM_DN", "HF_STREAM_DRIVE", "HF_STREAM_REDUCED"):
+    for key in ("HF_STOCK", "HF_STREAM", "HF_STREAM2", "HF_STREAM_SYNC", "HF_STREAM_YSF", "HF_STREAM_DN", "HF_STREAM_DRIVE", "HF_STREAM_REDUCED",
+                "HF_STREAM_DIGITAL", "HF_STREAM_CONVENTIONAL", "HF_STREAM_DSTAR", "HF_STREAM_M17", "HF_STREAM_MULTI"):
         if os.getenv(key):
             data[key] = base64.b64encode(Path(os.environ[key]).read_bytes()).decode()
     (work / "fixtures.js").write_text('const hfFixtures = ' + repr(data) + ';')

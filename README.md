@@ -5,21 +5,25 @@
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
-The AT32F423 controller runs FreeRTOS and handles the panel, analog FM, signaling and programming. The HF6853 handles digital voice. Its firmware was reconstructed from factory FM100B firmware and retains the original AMBE vocoder.
+The AT32F423 controller runs FreeRTOS and handles the panel, analog FM, signaling and programming. The HF6853 handles digital voice and APRS. Its firmware was reconstructed from factory FM100B firmware and retains the original AMBE vocoder.
 
 ## Mode support
 
-| Mode | RX | TX | Scope |
-| --- | --- | --- | --- |
-| Analog FM | Supported | Supported | Memories and VFO, wide/narrow FM, CTCSS and DCS |
-| DMR | Supported | Supported | Simplex and repeater, memories and VFO, group and private calls |
-| YSF / C4FM | Supported | Supported | [DN simplex and repeater access](firmware/README.md#ysf-dn) on memory channels. Repeater access awaits field testing |
-| MDC1200 | Supported | Supported | Display incoming IDs and send a PTT ID over analog FM |
-| APRS | Supported | Supported | 1200-baud packets over analog FM, fixed positions and short messages |
+**Pair controller v1.0.0 with HF6853 multimode baseband 2.1.0.0.** All modes share one codeplug. Change channels to switch modes without reflashing. Every mode except DMR is experimental. Simplex results apply to the radios tested.
 
-**For YSF, update the controller and HF6853 separately, then program a channel with the bundled Web CPS.**
+| Mode | Status | RX, TX and limitations |
+| --- | --- | --- |
+| DMR | Supported | Simplex and repeater, group and private calls, memory and VFO |
+| YSF / C4FM DN | Experimental | Memory channels. Simplex voice and callsign display tested with an FTX-1. Split-frequency access implemented, live repeater testing pending. No VW or WIRES-X |
+| NXDN 4800 | Experimental | Simplex RX and TX tested. RAN, group and individual calls. Split frequencies configurable, repeater operation unverified |
+| D-STAR DV | Experimental | Simplex only. Two-way voice tested with Icom. MY / UR callsigns only, no RPT1, RPT2 or gateway routing |
+| P25 Phase 1 | Experimental | Conventional clear group calls. Offline RX and TX tests only, on-air interoperability unverified. No trunking or Phase 2 |
+| M17 | Experimental | Clear Codec 2 3200 voice, CAN and callsigns. Offline RX and TX tests only, on-air interoperability unverified. No gateway |
+| Analog FM | Experimental | Memory and VFO RX and TX with CTCSS / DCS |
+| MDC1200 | Experimental | ID signaling on FM, enabled per channel for TX and RX |
+| APRS | Experimental | Dedicated channel type. Baseband Bell 202 at 1200 baud for positions and messages |
 
-Each FM channel can use either MDC1200 or APRS. AM, SSB, P25 and NXDN are currently unsupported.
+Install the controller first. Follow the [baseband guide](hf685x/README.md#applying-a-binary-patch) to update the HF6853 separately using your factory BIN. Hold MENU again when prompted after extension installation. Set your identity and TX permissions in [Web CPS](web-cps/README.md#experimental-digital-voice). AM and SSB are unsupported.
 
 ## Components and installation
 
@@ -49,7 +53,8 @@ The reconstructed baseband uses tables recovered from the factory image and reta
 | --- | --- | --- |
 | DMR | Rebuilt from source with simplex and repeater support | Improve voice quality and long-term stability |
 | YSF DN | Simplex voice and callsign display | Verify split-frequency access on live repeaters and test more radios |
-| P25, NXDN and others | Feasibility research | Evaluate modulation, CPU time, memory and codec licensing. No release dates yet. |
+| NXDN 4800, D-STAR DV | Simplex voice tested | Test more radios and longer calls |
+| P25 Phase 1, M17 | Offline RX and TX tested | Verify interoperability on air |
 
 ## Using a Release Package (Recommended for End Users)
 
@@ -83,3 +88,4 @@ Third-party components fetched at build time remain under their respective licen
 - **FreeRTOS Kernel** — MIT License ([upstream LICENSE](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/9b777ae5c5b8e9e456065a00294d1e5f5f9facf5/LICENSE.md))
 - **Artery AT32F423 Firmware Library** — Clear BSD / Artery copyright notice ([upstream LICENSE](https://github.com/ArteryTek/AT32F423_Firmware_Library/blob/a60472b248c39034f111ac17e7b1286549594435/LICENSE))
 - Hardware pinout and protocol research cross-checked against public community documentation including [OpenRTX (RT-4D)](https://github.com/OpenRTX/OpenRTX), [uv-k5-firmware-custom](https://github.com/OneOfEleven/uv-k5-firmware-custom), and BK4819 register documentation.
+- [Third-party notice for D-STAR parameter maps](THIRD_PARTY_NOTICES.md)

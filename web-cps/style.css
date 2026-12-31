@@ -48,7 +48,7 @@ tr.modified td:first-child:after{content:" •";color:#cf7700}
 td:nth-child(2){font-weight:550;white-space:normal;overflow-wrap:anywhere}
 td span{font-size:12px;border-radius:5px;padding:4px 7px;background:#edf0f6}
 .FM{background:#dcf6ef;color:#05755c}
-.YSF{background:#d8efff;color:#145483}
+.APRS,.NXDN,.P25,.DSTAR,.M17,.YSF{background:#d8efff;color:#145483}
 .DMR{background:#ebe7ff;color:#5845b9}
 form{padding:20px}
 #inputs{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -229,3 +229,8 @@ summary{cursor:pointer;padding:6px;font-weight:560;overflow-wrap:anywhere}
 #hfWizard label,#hfWizard small,#hfWizard .actions,#hfStatus{margin-top:14px}
 #hfWizard #hfText,#hfStatus{white-space:pre-line}
 #hfWizard progress{width:100%;accent-color:var(--blue)}
+
+#defaultDialog p,#defaultWarning{line-height:1.55;font-size:14px}
+#defaultWarning:not([hidden]){display:block;margin:14px 0;padding:12px;color:#92340e;background:#fff3e7;border-radius:8px}
+#defaultWarning input{width:auto;vertical-align:middle}
+#defaultDialog .actions{margin-top:16px;flex-wrap:wrap}

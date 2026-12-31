@@ -1,7 +1,7 @@
 #include "app_tasks.h"
 #include "task.h"
 #include "hf_trace.h"
-#include "packet_radio.h"
+#include "aprs_hf.h"
 
 static StaticTask_t task_data;
 static StackType_t stack[480];
@@ -19,7 +19,7 @@ static volatile bool bridge_requested, bridge_owned;
 bool radio_bridge_acquire(void)
 {
     taskENTER_CRITICAL();
-    bool idle = !request.ptt_enabled && !request.fm_enabled && !request.dmr_enabled &&
+    bool idle = !request.ptt_enabled && !request.fm_enabled && !request.aprs_enabled && !request.dmr_enabled &&
                 !request.hf_live && !status.fm.active && !status.fm.transmitting &&
                 status.dmr.phase == DMR_IDLE && control == HF_CONTROL_NONE &&
                 !bridge_requested && !bridge_owned;
@@ -45,9 +45,96 @@ static bool hf_write(const uint8_t *frame, size_t size)
     return true;
 }
 
+/* Legacy .15 only. Native APRS never hands the radio to the MCU. */
+static struct {
+    enum { AFSK_OFF, AFSK_BOOT, AFSK_TUNING, AFSK_RX, AFSK_FALLBACK } phase;
+    uint16_t token;
+    uint32_t frequency, since, packet_at, ready_count, fallback_count;
+    bool seen, supported;
+} afsk;
+
+static bool afsk_capable(void)
+{
+    const uint8_t *v = modem.stats.version;
+    return modem.ysf_channel_tx && modem.stats.version_received &&
+           v[0]==2 && v[1]==0 && v[2]==1 && v[3]==15;
+}
+
+static void afsk_reply(const uint8_t *frame, size_t size)
+{
+    if (size < HF6853_FRAME_OVERHEAD + 2 || frame[HF_DIRECTION] != HF_DIRECTION_MODULE) return;
+    const uint8_t *p = frame + HF6853_HEADER_SIZE;
+    if (((unsigned)p[0] << 8 | p[1]) != afsk.token) return;
+    if (frame[HF_COMMAND] == HF_CMD_APRS_RX && afsk.phase == AFSK_TUNING &&
+        size == HF6853_FRAME_OVERHEAD + 2) {
+        if (frame[HF_STATUS] == HF_STATUS_OK) {
+            afsk.phase = AFSK_RX;
+            ++afsk.ready_count;
+        } else {
+            ++afsk.fallback_count;
+            afsk.phase = AFSK_FALLBACK;
+        }
+    } else if (frame[HF_COMMAND] == HF_CMD_APRS_FRAME && afsk.phase == AFSK_RX &&
+               frame[HF_STATUS] == HF_CALL_RX_START &&
+               packet_hf_frame(p+2, size-HF6853_FRAME_OVERHEAD-2)) {
+        afsk.seen = true;
+        afsk.packet_at = xTaskGetTickCount();
+    }
+}
+
+static bool afsk_select(DmrRadio *radio, bool wanted, uint32_t hz10, uint32_t now)
+{
+    /* Remember a known board across a power-down, but never send D0
+     * without a fresh matching capability reply on the current boot. */
+    if (modem.phase == HF6853_LISTEN) afsk.supported = afsk_capable();
+    if (!wanted || afsk.frequency != hz10) {
+        if (afsk.phase != AFSK_OFF && afsk.phase != AFSK_FALLBACK)
+            hf6853_recover(&modem, now);
+        afsk.phase = AFSK_OFF;
+        afsk.frequency = hz10;
+        afsk.seen = false;
+    }
+    if (!wanted || radio->status.phase != DMR_IDLE) return false;
+    if (afsk.phase == AFSK_OFF && afsk.supported) {
+        afsk.phase = AFSK_BOOT;
+        afsk.since = now;
+        if (radio->fm_released) hf6853_recover(&modem, now);
+        radio->fm_released = false;
+    }
+    if (afsk.phase == AFSK_OFF || afsk.phase == AFSK_FALLBACK) return false;
+    if ((afsk.phase == AFSK_BOOT && now-afsk.since >= 9000u) ||
+        (afsk.phase == AFSK_TUNING && now-afsk.since >= 600u) ||
+        (modem.phase == HF6853_LISTEN && !afsk_capable()) ||
+        (afsk.phase != AFSK_BOOT && (modem.phase != HF6853_LISTEN || modem.events.uart_loss))) {
+        ++afsk.fallback_count;
+        hf6853_recover(&modem, now);
+        afsk.phase = AFSK_FALLBACK;
+        return false;
+    }
+    return true;
+}
+
+static void afsk_tune(uint32_t now)
+{
+    if (afsk.phase != AFSK_BOOT || modem.phase != HF6853_LISTEN || !modem.stats.startup_sent ||
+        !afsk_capable()) return;
+    ++afsk.token;
+    uint32_t f = afsk.frequency;
+    uint8_t data[] = {afsk.token >> 8, afsk.token, f >> 24, f >> 16, f >> 8, f};
+    afsk.since = now;
+    afsk.phase = AFSK_TUNING;
+    if (!hf6853_command(&modem, HF_CMD_APRS_RX, HF_REQUEST, data, sizeof data, HF_COMPUTE_SUM)) {
+        ++afsk.fallback_count;
+        hf6853_recover(&modem, now);
+        afsk.phase = AFSK_FALLBACK;
+    }
+}
+
 static void hf_received(const uint8_t *frame, size_t size)
 {
     hf_trace_record(false, frame, size);
+    afsk_reply(frame, size);
+    aprs_hf_reply(frame, size, xTaskGetTickCount());
 }
 
 bool radio_hf_control(HfControl action)
@@ -77,7 +164,7 @@ bool radio_console_version(uint8_t version[4])
     uint32_t before = 0;
     while (xTaskGetTickCount() - start < wait) {
         taskENTER_CRITICAL();
-        bool safe = !request.ptt_enabled && !request.fm_enabled &&
+        bool safe = !request.ptt_enabled && !request.fm_enabled && !request.aprs_enabled &&
                     !bridge_requested && !bridge_owned;
         bool fresh = queued && status.hf_stats.version_replies != before;
         if (fresh && safe) {
@@ -132,6 +219,10 @@ void radio_read_packet_stats(PacketStats *out)
 {
     taskENTER_CRITICAL();
     *out = *packet_stats();
+    out->hf_listening = afsk.phase == AFSK_RX;
+    out->hf_ready = afsk.ready_count;
+    out->hf_fallback = afsk.fallback_count;
+    aprs_hf_stats(out);
     taskEXIT_CRITICAL();
 }
 
@@ -146,6 +237,8 @@ static void task_radio(void *argument)
     uint32_t active_revision = 0;
     TickType_t last_ptt_release = xTaskGetTickCount();
     bool ptt_armed = false;
+    bool packet_settling = false;
+    PacketMode handoff_mode = PACKET_OFF;
     bool dmr_tx_confirmed = false;
     bool own_activity = false;
     uint32_t own_activity_ms = 0;
@@ -184,7 +277,9 @@ static void task_radio(void *argument)
         taskENTER_CRITICAL();
         packet = request.packet;
         FmSettings fm = request.fm;
-        bool fm_enabled = request.fm_enabled;
+        bool native = request.aprs_enabled && !request.dmr_enabled && aprs_hf_native(&modem);
+        bool legacy = request.aprs_enabled && !native;
+        bool fm_enabled = request.fm_enabled || legacy;
         bool monitor = request.monitor;
         bool digital = request.dmr_enabled;
         HfControl action = control;
@@ -221,14 +316,55 @@ static void task_radio(void *argument)
             last_ptt_release = now;
         }
         ptt = ptt && ptt_armed && now - last_ptt_release >= pdMS_TO_TICKS(12);
-        bool analog = fm_enabled && !digital && dmr_prepare_fm(&dmr, &modem, now);
         uint32_t tx_frequency = fm.tx_10hz ? fm.tx_10hz : fm.frequency_10hz;
         bool fm_tx_allowed = tx_power_ok && !fm.receive_only &&
                              stock_tx_frequency_allowed(config.stock_settings, tx_frequency);
-        packet_radio_update(&receiver, config.calibration, &fm, analog, monitor, ptt,
-                            fm_tx_allowed, &packet, now);
+        bool aprs_send = packet.mode == APRS_POSITION || packet.mode == APRS_MESSAGE;
+        if (!native) aprs_hf_stop(&modem,now);
+        /* An unversioned boot can monitor but cannot key the fallback
+         * modulator while the native capability is still unknown. */
+        if (legacy && !modem.stats.version_received) fm_tx_allowed = false;
+        bool packet_key = legacy && aprs_send && ptt;
+        bool want_hf = legacy && !digital && !monitor && !fm.scan;
+        bool handoff = want_hf && packet_key && afsk.frequency == fm.frequency_10hz &&
+                       (afsk.phase == AFSK_RX || afsk.phase == AFSK_TUNING || afsk.phase == AFSK_BOOT);
+        bool hf_listen = afsk_select(&dmr, want_hf && !packet_key, fm.frequency_10hz, now);
+        bool analog = fm_enabled && !digital && !hf_listen && dmr_prepare_fm(&dmr, &modem, now);
+        if (handoff && analog) {
+            /* The fresh, debounced press caused this retune. Keep the PA off
+             * until a good readback and the normal detector settling time. */
+            fm_rx_update(&receiver, config.calibration, &fm, true, false, false, false);
+            packet_settling = receiver.status.valid && fm_tx_allowed && board_ptt_pressed();
+            handoff_mode = packet.mode;
+        } else {
+            if (packet_settling) {
+                bool same = packet_key && analog && want_hf && fm_tx_allowed &&
+                            packet.mode == handoff_mode && receiver.status.valid &&
+                            receiver.settings.frequency_10hz == fm.frequency_10hz &&
+                            receiver.settings.tx_10hz == fm.tx_10hz && receiver.settings.power == fm.power;
+                packet_settling = same && now - receiver.status.tuned_at < pdMS_TO_TICKS(40);
+                if (same && !packet_settling) receiver.ptt_latched = false;
+            }
+            if (!packet_settling)
+                packet_radio_update(&receiver, config.calibration, &fm, analog, monitor, ptt,
+                                    fm_tx_allowed, &packet, now);
+        }
+        /* LEAVE can be acknowledged while BK reads still fail. After the
+         * warm retry fails, isolate HF before the scheduled cold BK reset. */
+        if (analog && receiver.reset_on_retry && !receiver.status.valid &&
+            modem.phase == HF6853_LISTEN && dmr.fm_released) {
+            hf6853_recover(&modem, xTaskGetTickCount());
+            dmr.fm_released = false;
+        }
         if (!analog && !(selection == DMR_SELECTED && dmr.status.phase == DMR_ERROR)) {
             hf6853_tick(&modem, xTaskGetTickCount());
+        }
+        if (hf_listen) afsk_tune(now);
+        FmStatus packet_status = {0};
+        if (native) {
+            bool permitted = fm_tx_allowed && config.calibration->from_flash && !monitor && !fm.scan;
+            packet_status = aprs_hf_tick(&modem, &dmr, &fm, &packet, permitted,
+                                         ptt && board_ptt_pressed(), ptt_down, now);
         }
         bool was_keyed = dmr.status.phase >= DMR_KEYING && dmr.status.phase <= DMR_UNKEYING;
         dmr_tick(&dmr, &modem, &active_dmr, xTaskGetTickCount(), selection,
@@ -242,7 +378,7 @@ static void task_radio(void *argument)
          * event may keep the lamp on through the rest of the call. */
         bool access_pulse = dmr.status.phase == DMR_KEYING &&
                             xTaskGetTickCount() - dmr.tx_started < pdMS_TO_TICKS(180);
-        bool transmitting = receiver.status.transmitting || dmr_tx_confirmed || access_pulse;
+        bool transmitting = packet_status.transmitting || receiver.status.transmitting || dmr_tx_confirmed || access_pulse;
         /* An HF6853 activity report can outlive our PTT release. Do not
          * display our own burst as RX. Keep the busy/admission logic intact. */
         if (!modem.channel_busy || now - own_activity_ms >= 500u ||
@@ -257,12 +393,16 @@ static void task_radio(void *argument)
         bool split_ptt = ptt_down && active_dmr.channel.rx_10hz != active_dmr.channel.tx_10hz;
         bool dmr_carrier = dmr.status.busy && !split_ptt &&
                            (!own_activity || dmr.status.call.state == HF_CALL_RX_START);
-        bool carrier = (analog && receiver.status.rf_carrier) || dmr_carrier;
+        bool packet_rx = hf_listen && afsk.phase == AFSK_RX && afsk.seen && now-afsk.packet_at < 250u;
+        bool carrier = packet_status.carrier || (analog && receiver.status.rf_carrier) || dmr_carrier || packet_rx;
         device_set_led(!show_led ? BOARD_LED_OFF : transmitting ? BOARD_LED_TX :
                        carrier ? BOARD_LED_RX : BOARD_LED_OFF);
         taskENTER_CRITICAL();
         status = (RadioStatus){
-            .fm = receiver.status,
+            .fm = native ? packet_status : hf_listen ? (FmStatus){.active=afsk.phase==AFSK_RX, .valid=afsk.phase==AFSK_RX,
+                .hf_aprs=true,
+                .frequency_10hz=afsk.frequency, .tuned_at=afsk.since, .rf_carrier=packet_rx,
+                .carrier=packet_rx, .tx_blocked=ptt_down && !aprs_send} : receiver.status,
             .dmr = dmr.status,
             .dmr_revision = active_revision,
             .hf_stats = modem.stats,

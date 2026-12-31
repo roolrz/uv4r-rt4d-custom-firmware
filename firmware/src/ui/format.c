@@ -35,6 +35,12 @@ void line_hex(Line *line, uint8_t value)
     line_char(line, digits[value & 15u]);
 }
 
+void line_nac(Line *line, unsigned value)
+{
+    line_char(line, "0123456789ABCDEF"[(value >> 8) & 15u]);
+    line_hex(line, (uint8_t)value);
+}
+
 void line_frequency(Line *line, uint32_t frequency)
 {
     line_number(line, frequency / 100000u);

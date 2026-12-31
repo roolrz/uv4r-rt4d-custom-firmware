@@ -3,6 +3,7 @@ class BasebandPort {
   constructor(stock) {
     this.bytes=stock.slice();
     this.writes=[];
+    this.bank=new Uint8Array(32768).fill(255);
     this.requests=0;
     this.handshakes=0;
   }
@@ -36,6 +37,15 @@ class BasebandPort {
       this.handshakes++;
       return this.emit(Uint8Array.of(4,14,5,1,224,252,1,0));
     }
+    if(b.length===13 && same(b.subarray(0,5),[1,224,252,9,16])) {
+      const view=new DataView(b.buffer,b.byteOffset), off=view.getUint32(5,true)-0x187000;
+      if(off>=0) {
+        const end=view.getUint32(9,true)+1-0x187000;
+        check(off%4096===0 && end<=32768 && (end-off===4096 || end-off===32768),'extension CRC bounds');
+        const n=HF.deviceCRC(this.bank.subarray(off,end));
+        return this.emit(Uint8Array.of(4,14,8,1,224,252,16,n,n>>>8,n>>>16,n>>>24));
+      }
+    }
     if(same(b,[1,224,252,9,16,0,16,1,0,255,95,24,0])) {
       const n=HF.deviceCRC(this.bytes);
       // Actual trace from a reader that booted before the MCU closed FLASH.
@@ -46,17 +56,17 @@ class BasebandPort {
       return;
     }
     const address=b.slice(b.length===13?9:8,b.length===13?13:12);
-    const addr=new DataView(address.buffer).getUint32(0,true), pos=addr-0x11000;
-    check(pos>=0 && pos%4096===0 && pos+4096<=this.bytes.length,'app range');
+    const addr=new DataView(address.buffer).getUint32(0,true), mem=addr>=0x187000?this.bank:this.bytes, pos=addr-(mem===this.bank?0x187000:0x11000);
+    check(pos>=0 && pos%4096===0 && pos+4096<=mem.length,'app range');
     const prefix=[4,14,255,1,224,252,244];
     if(b.length===13 && same(b.subarray(0,9),[1,224,252,255,244,6,0,15,32])) {
       this.erased=addr;
-      this.bytes.fill(255,pos,pos+4096);
+      mem.fill(255,pos,pos+4096);
       return this.emit(Uint8Array.of(...prefix,7,0,15,0,32,...address));
     }
     check(b.length===4108 && same(b.subarray(0,8),[1,224,252,255,244,5,16,7]) && this.erased===addr,'write layout');
     this.erased=null;
-    this.bytes.set(b.subarray(12),pos);
+    mem.set(b.subarray(12),pos);
     this.writes.push(addr);
     this.final=true;
     this.emit(Uint8Array.of(...prefix,6,0,7,0,...address));
@@ -75,13 +85,15 @@ async function testHF() {
   await rejects(()=>HF.plan('backup',0x12345678,empty));
   await rejects(()=>HF.plan('restore',0x0294a822,empty));
   for(const addr of [0,0x10000,0x11001,0x185fff,0x186000,0x1f0000]) await rejects(()=>HF.frames(addr,bad));
-  const repeat=HF.plan('upgrade',0x5838d486,empty);
+  await rejects(()=>HF.plan('upgrade',0x0294a822,empty,'readerM17'));
+  check($('#hfVariant').value===HF.latest && $('#hfVariant').options.length===2,'baseband selector');
+  const repeat=HF.plan('upgrade',0xf960fcf8,empty);
   for(const [app,reader,id] of [[0x30f52eb6,0xd368a3e4,'v2'],[0x2b41a16d,0xea3859da,'sync'],[0x8bdc9bb2,0x5a4faca0,'ysf'],[0xdaf5ab4b,0x9912ae95,'dn'],[0x67780608,0x47d6b0fd,'drive'],[0x5838d486,0xc49b8a38,'reduced']]) {
-    check(HF.plan('upgrade',app,empty).target==='reduced','upgrade to current baseband');
+    check(HF.plan('upgrade',app,empty).target===HF.latest,'upgrade to current baseband');
     check(HF.plan('restore',reader,empty).target===id,'restore matching version');
     check(HF.original[HF.plan('backup',app,empty).target]===id,'matching reader');
   }
-  check(repeat.target==='reduced' && repeat.addresses.length===373 &&
+  check(repeat.target===HF.latest && repeat.addresses.length===373 &&
     same(repeat.addresses,HF.plan('upgrade',0x0294a822,empty).addresses),'same-version reinstall');
   const expected=Array.from({length:373},(_,i)=>0x11000+i*4096);
   check(same([...repeat.addresses].sort((a,b)=>a-b),expected),'complete application, no duplicates or protected sectors');
@@ -104,6 +116,8 @@ async function testHF() {
   await delay(1);
   check(!busy && !$('#hfWizard'),'HF cancel releases page');
   for(const [reply,controller,baseband] of [
+    ['OK FW=v1.0.0 HF=02010000','v1.0.0','2.1.0.0'],
+    ['OK FW=v0.5.1 HF=0200010D','v0.5.1','2.0.1.13'],
     ['OK FW=v0.5.1 HF=02000107','v0.5.1','2.0.1.7'],
     ['OK FW=v0.5.1-dev.2 HF=02000106','v0.5.1-dev.2','2.0.1.6'],
     ['OK FW=v0.5.0 HF=02000104','v0.5.0','2.0.1.4'],
@@ -127,7 +141,7 @@ async function testHF() {
   if(!hfFixtures.HF_STOCK) return;
   const stock=decodeBase64(hfFixtures.HF_STOCK), imgs=await HF.prepare(stock);
   const partial=HF.recovery(imgs);
-  check(partial.size===42,'partial reader states');
+  check(partial.size===78,'partial reader states');
   for(const [crc,plan] of partial) {
     check(HF.plan('restore',crc,partial)===plan,'restore state');
     check(HF.plan('upgrade',crc,partial).addresses.length===373,'reader interruption -> upgrade');
@@ -151,7 +165,9 @@ async function testHF() {
     check(before===port.handshakes,'no connect until Next');
     $('#hfNext').click();
   }
-  async function run(id,mode,stream) {
+  async function run(id,mode,stream,target=HF.latest) {
+    $('#hfVariant').value=target;
+    $('#hfVariant').onchange();
     const resume=mode==='Resume';
     port.bytes=imgs[resume?Object.keys(HF.original).find(key=>HF.original[key]===id):id].slice();
     port.writes=[];
@@ -166,6 +182,13 @@ async function testHF() {
       await wait(()=>$('#hfTitle').textContent.startsWith('2'));
       $('#hfNext').click();
     } else await grant();
+    if(id==='stock' && mode==='Upgrade') {
+      await wait(()=>$('#hfTitle').textContent.startsWith('2'));
+      check(same(port.bank,imgs.bank) && same(port.bytes,stock),'stage before activation');
+      check(same(port.writes,Array.from({length:8},(_,i)=>0x187000+i*4096)),'extension page order');
+      port.writes=[];
+      await grant();
+    }
     if(stream) {
       await wait(()=>$('#hfTitle').textContent.startsWith('6'));
       if(resume) check(port.writes.length===0,'resume must not reinstall');
@@ -174,23 +197,24 @@ async function testHF() {
       await grant();
     }
     await wait(()=>$('#hfStatus').className==='maint-ok' && !$('#hfCancel').hidden);
-    check(same(port.bytes,stream?imgs[id]:imgs.reduced),'final device image');
+    check(same(port.bytes,stream?imgs[id]:imgs[target]),'final device image');
     check(same(port.writes,resume?[0x185000,0x11000]:stream?[0x185000,0x11000,0x185000,0x11000]:
       [...expected.slice(1,-1),0x11000,0x185000]),'sector write order');
     $('#hfCancel').click();
     await delay(1);
   }
-  const sources=Object.keys(imgs);
-  check(sources.length===14,'all supported images');
+  const sources=Object.keys(imgs).filter(k=>k!=="bank");
+  check(sources.length===26,'all supported images');
   for(const id of sources) await run(id,'Upgrade');
+  for(const target of HF.upgrades.slice(1)) await run('reduced','Upgrade',null,target);
   if(hfFixtures.HF_STREAM && hfFixtures.HF_STREAM2) {
     const download=downloadBlob;
     downloadBlob=(bytes,name)=>check(bytes.length>4194304 && name.endsWith('.zip'),'ZIP saved');
     await run('stock','Backup',hfFixtures.HF_STREAM);
     await run('v2','Backup',hfFixtures.HF_STREAM2);
     await run('v2','Resume',hfFixtures.HF_STREAM2);
-    let confirmations=sources.length+5;
-    for(const id of ['sync','ysf','dn','drive','reduced']) {
+    let confirmations=sources.length+6+HF.upgrades.length-1;
+    for(const id of ['sync','ysf','dn','drive','reduced','digital','conventional','dstar','m17','multi']) {
       const stream=hfFixtures['HF_STREAM_'+id.toUpperCase()];
       if(!stream) continue;
       await run(id,'Backup',stream);

@@ -58,8 +58,8 @@ static void task_ui(void *argument)
     unsigned menu_cursor = 0;
     unsigned program_cursor = 0;
     Screen zones_return = MENU;
-    YsfEditor ysf_editor = {0};
-    unsigned quick_field[RADIO_MEMORY_YSF + 1] = {FM_EDIT_SQL, DMR_EDIT_TARGET, FM_EDIT_SQL, DMR_EDIT_TARGET};
+    StreamEditor stream_editor = {0};
+    unsigned quick_field[RADIO_MEMORY_M17 + 1] = {FM_EDIT_SQL, DMR_EDIT_TARGET, FM_EDIT_SQL, DMR_EDIT_TARGET};
     Hf6853Call recent = {0};
     uint32_t recent_revision = 0;
     TickType_t recent_at = 0;
@@ -208,16 +208,17 @@ static void task_ui(void *argument)
                     screen = PACKETS;
                 } else if (back && packet_popup_active()) {
                     packet_popup_dismiss();
-                } else if (view->mode == RADIO_MEMORY_YSF && (actions.quick_menu || (pressed & KEY_FUNCTION))) {
-                    ysf_editor = (YsfEditor){.previous = HOME};
-                    screen = YSF_OPTIONS;
+                } else if (radio_is_stream(view->mode) && (actions.quick_menu || (pressed & KEY_FUNCTION))) {
+                    stream_editor = (StreamEditor){.previous = HOME};
+                    screen = STREAM_OPTIONS;
                 } else if (actions.quick_menu) {
                     if (radio_is_dmr(view->mode)) {
                         dmr_editor = (DmrEditor){.quick = true, .cursor = quick_field[view->mode]};
                         dmr_options_return = HOME;
                         screen = DMR_OPTIONS;
                     } else {
-                        fm_editor = (FmEditor){.quick = true, .cursor = quick_field[view->mode]};
+                        bool data = view->mode==RADIO_MEMORY_FM && packet_active_mode()>=APRS_POSITION;
+                        fm_editor = (FmEditor){.quick=true, .cursor=data ? FM_EDIT_POWER : quick_field[view->mode]};
                         screen = FM_OPTIONS;
                     }
                 } else if (actions.zones) {
@@ -309,7 +310,7 @@ static void task_ui(void *argument)
                     view->memory_scan = false;
                     view->vfo.scan = false;
                     cycle_power(view);
-                    if (view->mode == RADIO_MEMORY_YSF) {
+                    if (radio_is_stream(view->mode)) {
                         notice = fm_power_label(dmr_power(view));
                         dmr = (DmrStatus){0};
                     } else if (radio_is_dmr(view->mode)) {
@@ -330,7 +331,7 @@ static void task_ui(void *argument)
                                                                TR(STR_GLOBAL_ULTRA_LOW);
                     }
                 } else if (pressed & KEY_STAR) {
-                    if (radio_is_hf(view->mode) && dmr.phase == DMR_ERROR && !dmr.ysf_unavailable) {
+                    if (radio_is_hf(view->mode) && dmr.phase == DMR_ERROR && !dmr.stream_unavailable) {
                         retry_dmr();
                         dmr = (DmrStatus){0};
                     } else if (view->mode == RADIO_VFO) {
@@ -423,7 +424,7 @@ static void task_ui(void *argument)
                     }
                 }
             } else if (screen == PROGRAM) {
-                unsigned count = program_item_count(view->mode);
+                unsigned count = program_item_count(view->mode, packet_active_mode());
                 if (program_cursor >= count) {
                     program_cursor = 0;
                 }
@@ -432,9 +433,9 @@ static void task_ui(void *argument)
                 } else if (move) {
                     program_cursor = move_selection(program_cursor, count, pressed);
                 } else if (confirm) {
-                    if (view->mode == RADIO_MEMORY_YSF) {
-                        ysf_editor = (YsfEditor){.previous = PROGRAM};
-                        screen = program_cursor ? DETAILS : YSF_OPTIONS;
+                    if (radio_is_stream(view->mode)) {
+                        stream_editor = (StreamEditor){.previous = PROGRAM};
+                        screen = program_cursor ? DETAILS : STREAM_OPTIONS;
                     } else if (view->mode == RADIO_MEMORY_DMR) {
                         if (program_cursor == 0) {
                             dmr_editor = (DmrEditor){0};
@@ -455,6 +456,14 @@ static void task_ui(void *argument)
                         } else {
                             screen = DETAILS;
                         }
+                    } else if (view->mode==RADIO_MEMORY_FM && packet_active_mode()>=APRS_POSITION) {
+                        if (program_cursor==0) {
+                            fm_editor = (FmEditor){.cursor=FM_EDIT_POWER};
+                            screen = FM_OPTIONS;
+                        } else if (program_cursor==1) {
+                            packet_menu_open(PROGRAM);
+                            screen = PACKETS;
+                        } else screen = DETAILS;
                     } else {
                         unsigned idx = program_cursor;
                         if (view->mode == RADIO_VFO) {
@@ -536,8 +545,8 @@ static void task_ui(void *argument)
                         }
                     }
                 }
-            } else if (screen == YSF_OPTIONS) {
-                if (!handle_ysf_editor(view, &ysf_editor, pressed)) screen = ysf_editor.previous;
+            } else if (screen == STREAM_OPTIONS) {
+                if (!handle_stream_editor(view, &stream_editor, pressed)) screen = stream_editor.previous;
             } else if (screen == REPLY) {
                 if (back) {
                     screen = HOME;
@@ -694,6 +703,7 @@ static void task_ui(void *argument)
         if ((screen == SERIAL_CONSOLE && !service_ready) || screen == CPS) {
             request.hf_live = false;
             request.fm_enabled = false;
+            request.aprs_enabled = false;
             request.dmr_enabled = false;
             request.ptt_enabled = false;
             uint32_t arrivals = radio_set_request(&request);
@@ -788,7 +798,8 @@ static void task_ui(void *argument)
             device_set_backlight(requested_level);
             light_level = requested_level;
         }
-        bool monitoring = screen == HOME && !radio_is_hf(view->mode) && (input.held & monitor_keys);
+        bool monitoring = screen == HOME && !radio_is_hf(view->mode) &&
+                          packet_active_mode()<APRS_POSITION && (input.held & monitor_keys);
         if (screen == HOME && view->mode == RADIO_VFO && view->vfo.scan && fm.active && fm.valid &&
             !fm.transmitting && fm.frequency_10hz == view->vfo.frequency_10hz) {
             if (fm.carrier) {
@@ -831,10 +842,11 @@ static void task_ui(void *argument)
             packet_popup_dismiss();
         }
         request.fm = *settings;
-        request.fm_enabled = radio_enabled && !radio_is_hf(view->mode);
+        request.aprs_enabled = radio_enabled && request.packet.mode >= APRS_POSITION;
+        request.fm_enabled = radio_enabled && !radio_is_hf(view->mode) && !request.aprs_enabled;
         request.monitor = monitoring;
         request.hf_live = screen == SERIAL_CONSOLE && service_ready && console.hf_live &&
-                          radio_is_dmr(view->mode);
+                          radio_is_hf(view->mode);
         request.dmr_enabled = request.hf_live || (radio_enabled && radio_is_hf(view->mode));
         request.ptt_enabled = screen == HOME && digits == 0 && !view->memory_scan && !view->vfo.scan;
         radio_set_request(&request);
@@ -849,7 +861,7 @@ static void task_ui(void *argument)
                 draw_home(view, &(HomeViewState){&fm, &dmr, entry, notice, locked, monitoring,
                     recent.source && !view->memory_scan && recent_revision == request.dmr_revision});
                 break;
-            case YSF_OPTIONS: draw_ysf_options(view, &ysf_editor); break;
+            case STREAM_OPTIONS: draw_stream_options(view, &stream_editor); break;
             case REPLY: draw_reply(&recent, reply_group); break;
             case PACKETS: draw_packets(view, notice); break;
             case MENU: draw_menu(menu_cursor, view->mode, packet_active_mode()); break;

@@ -180,10 +180,10 @@ enum {
     UNKEY_TIMEOUT_MS = 1000
 };
 
-static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
+bool digital_set_bias(Hf6853 *modem, uint32_t tx_10hz)
 {
     FmBand band;
-    if (!fm_band(profile->channel.tx_10hz, &band)) {
+    if (!fm_band(tx_10hz, &band)) {
         return false;
     }
     /* FM100B V1.2.0.32 0x7D5A8 writes the working PA bias in normal idle mode.
@@ -198,7 +198,7 @@ static bool set_runtime_bias(Hf6853 *modem, const DmrProfile *profile)
 
 bool digital_begin_bias(DmrRadio *radio, Hf6853 *hf, const DmrProfile *profile, uint32_t now)
 {
-    if (!set_runtime_bias(hf, profile)) return false;
+    if (!digital_set_bias(hf, profile->channel.tx_10hz)) return false;
     radio->started = now;
     radio->wake_seen = radio->wake_retried = false;
     radio->status.phase = DMR_TX_BIAS;
@@ -214,7 +214,7 @@ BiasResult digital_poll_bias(DmrRadio *radio, Hf6853 *hf, const DmrProfile *prof
     uint32_t elapsed = now - radio->started;
     radio->wake_seen |= woke;
     if (radio->wake_seen && !radio->wake_retried && elapsed >= BIAS_WAKE_RETRY_MS) {
-        if (!set_runtime_bias(hf, profile)) return BIAS_FAILED;
+        if (!digital_set_bias(hf, profile->channel.tx_10hz)) return BIAS_FAILED;
         radio->started = now;
         radio->wake_retried = true;
     } else if (elapsed >= BIAS_REPLY_MS) {
@@ -305,7 +305,7 @@ static bool configure(Hf6853 *modem, const DmrProfile *profile, size_t step)
     case STEP_CONFIG_81:
         return hf6853_command(modem, HF_CMD_CONFIG_81, HF_REQUEST, (uint8_t[]){0, 0}, 2, HF_COMPUTE_SUM);
     case STEP_BIAS:
-        return set_runtime_bias(modem, profile);
+        return digital_set_bias(modem, profile->channel.tx_10hz);
     default: return false;
     }
 }
@@ -436,11 +436,11 @@ static void sync_receive(DmrRadio *dmr, const Hf6853 *modem, uint32_t now)
 void dmr_tick(DmrRadio *dmr, Hf6853 *modem, const DmrProfile *profile, uint32_t now,
               DmrSelection selection, bool ptt, bool tx_allowed)
 {
-    /* The radio task owns a single HF bus. Never pass a YSF selection to
+    /* The radio task owns a single HF bus. Never pass a continuous digital selection to
      * the DMR channel or call builders, including during a profile change. */
-    if (profile->channel.mode == STOCK_YSF && dmr->status.phase != DMR_LEAVING &&
+    if (profile->channel.mode >= STOCK_YSF && dmr->status.phase != DMR_LEAVING &&
         (selection != DMR_OFF || dmr->status.phase != DMR_IDLE)) {
-        ysf_tick(dmr, modem, profile, now, selection, ptt, tx_allowed);
+        stream_tick(dmr, modem, profile, now, selection, ptt, tx_allowed);
         return;
     }
     bool enabled = selection == DMR_SELECTED;

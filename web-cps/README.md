@@ -12,7 +12,7 @@ The release embeds the [AT32 controller](../firmware/README.md) and controller D
 
 | 操作 / Operation | 电台入口 / Radio mode | 使用范围 / Scope |
 | --- | --- | --- |
-| 写频 / Codeplug | 电脑写频或电脑备份 / PC programming or PC backup | 设置、信道、区域和通讯录 / Settings, channels, zones and DMR directory |
+| 写频 / Codeplug | 电脑写频 / PC programming | 设置、信道、区域和通讯录 / Settings, channels, zones and DMR directory |
 | 读取当前固件版本 / Read current firmware versions | 串口调试 / Serial console | 主控和 HF6853，只读 / Both chips, read-only |
 | 主控维护 / Controller maintenance | 按 PTT 开机刷写，正常重启读 Dumper / PTT to flash, normal startup to read | 主控及主控 SPI NOR / Controller and its SPI NOR |
 | 基带备份与升级 / Baseband backup and update | 串口调试，按向导确认 / Serial console, follow wizard | HF6853 独立 NOR / Separate baseband NOR |
@@ -41,11 +41,25 @@ python3 -B web-cps/local.py
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web-cps
 ```
 
-1. 电台正常开机，在「设置 → 电脑写频」等待连接。只需读取可选「电脑备份」。关闭其他占用串口的程序。
+1. 电台正常开机，在「设置 → 电脑写频」等待连接。只需备份配置时，读取后导出项目即可。关闭其他占用串口的程序。
 2. 点「连接并读取」，在浏览器弹出的全部可用串口中选择电台编程线。连接后右上角显示设备型号和权限。读完后建议先导出原始项目。示例项目禁止写入。
 3. 切换信道或页面时，有效修改自动保存到当前页面内的本地项目，也可以手动点「应用到项目」。关闭页面前导出 JSON 留待下次打开。项目含设置、信道和可用的数字通讯录原始数据、修改记录，可能包含呼号、位置、短信等隐私。请勿公开。
 4. 点击「写入电台」核对差异。写入期间保持供电和连接，回读校验通过后重启。若中途报错，请重新读取核对，多个扇区之间没有断电回滚。
 5. 继续离线工作时，打开此前导出的项目再连接电台。只有读取的数据与项目原始数据完全一致时才能直接写入修改。JSON 不提供任意二进制覆盖或整机恢复。
+
+## 默认写频配置 / Default Codeplug
+
+没有可用码表或主设置区损坏时，在电台进入「设置 → 电脑写频」，在 CPS 选择「默认写频配置 → 连接并检查」。已经读取电台的用户可直接打开「默认写频配置」。核对串口、覆盖范围和变更扇区数，按需保存原数据，勾选确认后点「写入默认配置」。保持供电，待回读验证通过后重启。电台仍需能进入写频模式并可靠读写 SPI NOR。
+
+内置配置全部只收，含 VHF 和 UHF 模拟信道、APRS 监听。写频协议 v2 起另含 DMR TG 9、联系人和接收组，v3 增加 Default 区域。写入将替换对应表的全部记录，包括锁定条目，并重置设备设置、功率记录和 APRS / MDC 参数。DMR ID 1 仅为占位值。启用发射前请核对频率、身份和权限。保留禁发频段和表尾保留字节，不改 VFO、备用设置、字库、校准或固件。
+
+「下载默认项目」可离线获取不含本机数据的 JSON。直接恢复使用内置配置。普通 JSON 仍需匹配电台原始数据。主设置标记无效时可下载原始写频区 `.bin` 供排查，文件按 CPS 扇区顺序排列，不能作完整 SPI 备份导入。
+
+To recover missing or damaged settings, open Settings → PC programming on the radio and choose Default Codeplug → Connect & check. Review the port and affected sectors, save the current data if needed, then acknowledge the overwrite and choose Write defaults. Keep the radio powered until verification finishes and restart it. The radio must still support reliable programming reads and writes.
+
+All memories are RX only. The profile includes VHF and UHF FM and APRS reception. Protocol v2 adds DMR TG 9 with a contact and RX group. V3 adds the Default zone. Recovery replaces all records in the listed tables, including locked entries, and resets device settings, power history and APRS / MDC data. Replace placeholder DMR ID 1 and check frequencies and permissions before enabling TX. TX exclusions, reserved table tails, VFO, backup settings, fonts, calibration and firmware are preserved.
+
+Download defaults saves an offline JSON template without device data. Recovery always uses the built-in profile. Ordinary JSON files still require a matching radio baseline. With an invalid settings marker, the raw diagnostic download contains only the codeplug in CPS sector order. It cannot be imported as a full SPI backup.
 
 ## 读取当前固件版本 / Read current firmware versions
 
@@ -63,17 +77,17 @@ Step 1 replaces the controller application with the Dumper. Keep a complete appl
 
 [中文操作说明](../hf685x/README_ZH.md#如何使用差分补丁) · [English instructions](../hf685x/README.md#applying-a-binary-patch)
 
-断开写频连接，选择「固件与备份 → HF6853」并提供指定的原厂 BIN。正常开机进入「设置 → 串口调试」，按向导提示长按四点菜单键确认。备份会临时安装读取程序，即使中止也要按向导恢复。差分升级会重写整个基带应用区。只读代理无法执行这两项操作。
+断开写频连接，选择「固件与备份 → HF6853」并提供指定的原厂 BIN。正常开机进入「设置 → 串口调试」，按向导提示长按四点菜单键确认。备份会临时安装读取程序，即使中止也要按向导恢复。多模式升级先检查 8 个扩展扇区，仅写空白扇区，遇到未知内容会停止。写入扩展后按提示再次长按菜单键 2 秒，核验通过后重写整个应用区。只读代理无法执行这两项操作。
 
-Disconnect the programming session, choose Firmware & Backup → HF6853 and select the required factory BIN. Boot normally, open Settings → Serial console and hold MENU when prompted. Backup installs a temporary reader. Follow the restore prompts even if you cancel. Updates rewrite the whole baseband application. Both operations require write access.
+Disconnect the programming session, choose Firmware & Backup → HF6853 and select the required factory BIN. Boot normally, open Settings → Serial console and hold MENU when prompted. Backup installs a temporary reader. Follow the restore prompts even if you cancel. Multimode updates check eight extension sectors, write only blank sectors and stop on unknown contents. If any are written, hold MENU again for two seconds when prompted. CPS verifies the extension before rewriting the entire application. Both operations require write access.
 
 源码仓库以 `hf685x/patches/hf-delta.js` 为唯一差分源，`web-cps/hf-delta.js` 为相对符号链接。发行包会将其复制成普通文件。若 Git 未还原符号链接，请使用发行包或本机代理。
 
 ## 支持范围
 
 - 原厂 1024 个信道槽，每条 48 字节。名称使用 GBK，最多 16 字节。新建占用第一个全 FF 的空槽，默认只收。支持 136–174 MHz 和 400–480 MHz，步进精度 10 Hz。电台仍执行原有禁发限制。
-- FM 支持宽窄带、CTCSS 和正反 DCS。DMR 支持色码、时隙、信道 ID、数字联系人、接收组。写频协议 v1 只能填写已有的序号。已有信道可切换 FM / DMR / YSF。写频协议 v3 支持在「区域管理」页编辑 250 个原厂区域（`Z1–Z250`，每区最多 250 条成员信道，名称使用 GBK 最多 16 字节）。
-- 设备设置提供本机与功率、屏幕与按键、FM 模拟和 DMR 数字四组参数。FM 存储信道各自选择数据模式。扫描时暂停，结束扫描或切台后恢复。DMR、YSF 与 VFO 不套用存储信道的数据模式。
+- FM 支持宽窄带、CTCSS 和正反 DCS。DMR 支持色码、时隙、信道 ID、数字联系人、接收组。写频协议 v1 只能填写已有的序号。已有信道可切换到任一可编辑制式。写频协议 v3 支持在「区域管理」页编辑 250 个原厂区域（`Z1–Z250`，每区最多 250 条成员信道，名称使用 GBK 最多 16 字节）。
+- 设备设置提供本机与功率、屏幕与按键、FM 模拟和 DMR 数字四组参数。APRS 是独立的信道制式，MDC1200 是 FM 的信令选项。
 - v1 处理外置 NOR 主设置扇区 `0x002000–0x002FFF` 和信道区 `0x004000–0x00FFFF`。v2 增加联系人区 `0x05E000–0x091FFF` 和接收组区 `0x0C6000–0x0CAFFF`。v3 增加区域表 `0x01E000–0x03DFFF`（32 个扇区，128 块），保留尾部未用字节。常规写频不写主控程序、Bootloader、字库、校准区或备用设置。修改一个字段仍需擦写其所在的整个 4 KiB 扇区。
 - 主设置区的 `0x002EF8–0x002F7F` 存储 MDC 信道开关，`0x002F80–0x002FFF` 存储本机 ID 和 APRS 参数。前者为 UV4M v1，6 字节头后接 128 字节位图（信道 1 对应首字节最低位），末尾附小端 CRC-16/X.25。本机样本中这段为空，其他版本用途未知。仅允许初始化全 FF 或更新已识别的 UV4M v1 或 UV4X v1 记录。原厂 CPS 写回整块设置可能清除扩展。遇到未知格式或校验错误时，网页锁定并原样保留该段。
 
@@ -81,13 +95,13 @@ Disconnect the programming session, choose Firmware & Backup → HF6853 and sele
 
 在「信道管理」选中已有信道，修改右侧「信道制式」。在 FM 和 DMR 间切换保留名称、收发频率、功率、发射限时、收发权限和扫描标记。转为数字 DMR 时请选择发射联系人，检查色码、时隙和接收组。转为模拟 FM 时默认窄带、无亚音、普通语音。
 
-在应用前切换回原制式可以继续编辑该制式的草稿。应用后会清除原制式的专属参数，包括 FM 的 MDC/APRS 关联、DMR 的联系人、接收组和独立 ID，或 YSF 的呼号和 DG-ID。写入前可点「还原」撤销该信道的编辑。
+应用前可切回原制式继续编辑草稿。切换制式后检查工作模式、功率和收发权限，写入前可用「还原」撤销编辑。
 
-已有 AM / SSB 记录可以保留原调制并修改基本信息，也可以转为 FM、DMR 或 YSF。当前机身不支持 AM / SSB 解调。转为 YSF 默认只收。
+已有 AM / SSB 记录可以保留原调制并修改基本信息，也可以转为其他可编辑制式。当前机身不支持 AM / SSB 解调。转为 YSF 默认只收。
 
 ## 整理信道
 
-- 在「全部信道」选择信道，按上下方向键切换。选择 FM、DMR 或 YSF 后可点「复制为新信道」，在首个空槽生成只收草稿。复制时会将 APRS 发包模式转为监听。区域内新建或复制会默认加入当前区域，可以在编辑器改选其他区域或不加入。
+- 在「全部信道」选择信道，按上下方向键切换。选择可编辑信道后可点「复制为新信道」，在首个空槽生成只收草稿。复制时会将 APRS 发包模式转为监听。区域内新建或复制会默认加入当前区域，可以在编辑器改选其他区域或不加入。
 - 频率联动默认使用「独立收发」，保留项目原有的收发频率。需要联动时选择同频、正差或负差。例如接收 439.50000 MHz，选择负差并输入 5 MHz，发射频率会变为 434.50000 MHz。项目只保存计算后的频率，联动选择仅对本次编辑有效。
 - 在左侧选择区域，列表按区域成员顺序显示。「上移」「下移」只调整当前区域顺序。要添加或移除成员，请进入「区域管理」。
 - 在「全部信道」中使用「交换编号」会交换相邻信道的物理槽位，原始记录、功率和 MDC/APRS 选择一起移动。删除只清空选中编号。区域和开机记忆仍指向原编号。搜索或筛选时隐藏排序操作。
@@ -97,11 +111,28 @@ Disconnect the programming session, choose Firmware & Backup → HF6853 and sele
 
 - 未通过表单校验的内容保留为页面内草稿。点顶部「待修正」返回，修正后应用，或点「还原」丢弃当前草稿。仍有草稿时不能写入或导出。关闭或刷新页面会丢失未导出的内容。页面不会自动写电台。
 - 选中一行后按 F2 可改名，双击名称或收发频率可直接编辑，回车提交，Esc 取消。接收频率下有虚线表示可见列表中有相同频率。
-- 勾选 FM / DMR / YSF 信道可批量修改收发权限、功率、发射限时、扫描、带宽、亚音、色码及时隙，或加入已有区域。空值保持不变，各制式只应用适用字段。表头勾选框选择当前可见的可编辑信道。可将信道拖到左侧区域，或在未筛选的区域内拖到另一行之前。
-- 导出 CSV 优先使用勾选行，未勾选时导出当前列表所有 FM / DMR / YSF 信道。可用 Ctrl/Cmd + C 复制选中信道，再在信道页用 Ctrl/Cmd + V 打开导入预览。不要在输入框中使用这组信道快捷键。
+- 勾选 可编辑信道可批量修改收发权限、功率、发射限时、扫描、带宽、亚音、色码及时隙，或加入已有区域。空值保持不变，各制式只应用适用字段。表头勾选框选择当前可见的可编辑信道。可将信道拖到左侧区域，或在未筛选的区域内拖到另一行之前。
+- 导出 CSV 优先使用勾选行，未勾选时导出当前列表所有 可编辑信道。可用 Ctrl/Cmd + C 复制选中信道，再在信道页用 Ctrl/Cmd + V 打开导入预览。不要在输入框中使用这组信道快捷键。
 - 导入接受 UTF-8 逗号分隔文本，最多 1 MB、1024 条记录。首行至少包含 `name,mode,rx`，频率单位为 MHz。DMR 新信道还需要 `contact`。可先导出一份作为模板，列名与可选字段以导出文件为准。CSV 不包含区域、联系人或设备设置，跨项目导入时核实联系人和接收组编号。
 - 默认追加到空槽并设为只收，APRS 发包改为监听。勾选按原编号导入需要 `channel`，会覆盖对应槽位且采用 CSV 的收发权限。未提供 `listen` 时按只收处理，未提供 `tx` 时使用接收频率。导入前请检查频率和权限。任一行错误则整批不应用。
 - 写入前按类别审查新增、修改和删除的内容，展开项目可对照原值与新值。确认后仍会执行写前比对、分扇区写入和回读校验。
+
+## Experimental digital voice
+
+先刷 v1.0.0 主控。在「固件与备份 → HF6853」选用默认的 **2.1.0.0 多模式**，提供解压后的原厂 `FM100B_V1.2.0.32_20260130.bin`。CPS 校验并在本地合成镜像。下列制式与 DMR、YSF DN 和 APRS 共用同一基带。旧版选项仅供使用 DMR 和 YSF DN 的设备。
+
+Install controller v1.0.0 first. In Firmware & Backup → HF6853, keep the default **2.1.0.0 Multimode** target and select your extracted factory `FM100B_V1.2.0.32_20260130.bin`. CPS verifies and patches it locally. The modes below share one installation with DMR, YSF DN and APRS. The legacy option covers DMR and YSF DN only.
+
+| CSV `mode` | HF6853 | 信道参数 / Channel fields |
+| --- | --- | --- |
+| `NXDN` | 2.1.0.0 | 4800 · `ran` 0–63, `radioId` and `targetId` 1–65535, `individual` 0 组呼 / group or 1 单呼 / private |
+| `P25` | 2.1.0.0 | Phase 1 常规明文组呼 / conventional clear group only · `nac` 三位十六进制 / three hex digits (293), `radioId` 1–16777215, `targetId` 1–65535 |
+| `DSTAR` | 2.1.0.0 | DV 直通 / simplex · `myCall`, `urCall` 1–8 (A–Z, 0–9, /), 全呼 / general call `CQCQCQ` |
+| `M17` | 2.1.0.0 | Codec 2 3200 明文语音 / clear voice · `can` 0–15, `myCall`, `urCall` 1–9 (A–Z, 0–9, /, ., -), 全呼 / general call `@ALL` |
+
+四种存储信道可共存。收发频率须在同一频段。新建或转入这些模式默认只收，发射前检查本机身份、目的和收发权限。基带不匹配时主控禁止收发。详见[各模式验证范围](../README_ZH.md#模式支持)。
+
+All four modes can share a codeplug. Use the same band for RX and TX. New or converted channels default to RX only. Check identity, destination and TX permission before transmitting. The controller blocks RX and TX on incompatible builds. See [tested capabilities](../README.md#mode-support).
 
 ## YSF DN · C4FM
 
@@ -142,13 +173,15 @@ CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`. `txTimeou
 
 ## 配置 APRS 或 MDC1200
 
-1. 读出电台后，在「信道管理」选择 FM 信道。先核对收发频率、带宽和收发权限。在「信令」中选择无、MDC1200 或 APRS。每个模拟信道只能选一种。
+1. 读出电台后，在「信道管理 → 信道制式」选择「APRS」，核对收发频率、功率和收发权限。旧版 FM 下启用 APRS 的信道会自动显示为 APRS，无需重新写频。MDC1200 仍在 FM 的「信令」中选择。
 2. 选择 APRS 后会显示「APRS 工作模式」。只想收包时选「仅接收」，无需本机呼号，PTT 禁发。需要发位置或短信时选对应模式，使用「应用信道并设置通信参数」进入本机设置。
 3. 填写本机呼号及可选 SSID。转发路径留空为直发，最多配置两跳。位置可输入十进制度转换，南纬和西经为负，也可直接填写 APRS 位置与符号。短信需填写目标呼号与正文。呼号、路径、位置、短信内容是共用参数，修改会影响所有相应信道。
 4. 点击「应用到项目」，从关联信道返回检查。可在信道列表筛选 APRS 或 MDC。点击「写入电台」并核对更改，写入完成后重启配套固件。只收信道或缺少必要参数时不能写入 APRS 发射配置。
-5. FM 主屏收到标准 1200 baud Bell 202 APRS 数据包会自动弹出八重洲风格提示窗（支持未压缩位置、Mic-E 坐标解析、APRS 短信与通用 UI 帧）；按主菜单「APRS 列表」可查看去重「台站列表」与「消息列表」，按「短消息」直达消息列表，按绿键进入「信令」切换协议，或从「APRS → 接收记录」查看台站和消息。按住 PTT 发送一次，提前松开会截断。位置为手填固定值，不自动定位、不定时广播。MDC1200 与 APRS 互斥。选择 MDC1200 时，本机 ID 在「MDC1200」设置，0000 仅接收。
+5. 主屏收到有效报文会弹出提示。通过「APRS 列表」查看台站和消息，按绿键切换工作模式。按住 PTT 发一包，发射灯熄灭后即可松开，提前松开会中止。位置为手填固定值，不自动定位或定时广播。
 
-请先升级到支持信道数据模式的固件。旧版固件可能把 APRS 信道当作普通话音信道。1200 baud Bell 202 APRS 发射与接收已在 DM-UV4R 实机与八重洲电台之间完成空口双向互通验证。
+配套主控和 HF6853 多模式基带可在发包后直接回到接收。空口继续使用 FM 上的 Bell 202，速率 1200 波特。旧版基带仍由主控发包。CSV 使用 `mode=APRS`，`aprs` 取 2、3、4，依次对应位置、短信、仅收。旧版 FM 数据模式仍可导入。
+
+Select **APRS** in Channels. Existing APRS entries load automatically. Choose RX only, Position or Message, and configure the station profile before enabling TX. With the multimode baseband, hold PTT for one packet. RX resumes automatically.
 
 扩展格式在主设置区。可选路径 UV4D 位于 `0x002400–0x00241F`。UV4A 位于 `0x002420–0x0027FF`，前 520 字节含 6 字节头、每信道 4 位的模式表与小端 CRC-16/X.25。0 沿用 UV4M，其余 1–5 依次表示普通话音、MDC、发位置、发短信、仅收 APRS。后续 118 条记录供机身追加模式变更。CPS 修改任一信道的数据模式后写回会合并记录。设备只会向已确认为空白的记录追加数据。
 
@@ -166,7 +199,7 @@ CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`. `txTimeou
 
 在仓库根目录运行 `python3 web-cps/tests/run.py`，可用环境变量 `CHROME` 指定浏览器可执行文件。测试在临时目录打开同一页面，用模拟串口检查交互、写入保护和回读异常，无需连接电台。
 
-运行 `python3 -B -m unittest discover -s web-cps/tests` 检查本机代理。给两套测试设置环境变量 `HF_STOCK` 指向本地原厂 BIN 后，可验证差分和模拟升级。浏览器测试可另外设置 `HF_STREAM` 和 `HF_STREAM2`，分别指向两个版本读取程序的双遍模拟串口记录，验证备份和恢复。测试不需要实机，勿提交这些文件。
+运行 `python3 -B -m unittest discover -s web-cps/tests` 检查本机代理。给两套测试设置环境变量 `HF_STOCK` 指向本地原厂 BIN 后，可验证差分和模拟升级。浏览器测试可另外设置 `HF_STREAM`、`HF_STREAM2` 和 `HF_STREAM_MULTI`，分别指向原厂版、2.0.0.0 和多模式版读取程序的双遍模拟串口记录，验证备份和恢复。测试不需要实机，勿提交这些文件。
 
 ## 排查连接
 
@@ -176,7 +209,7 @@ CSV 字段 / CSV fields — `mode=YSF`, `ysfCall`, `rxDgid`, `txDgid`. `txTimeou
 
 网页仅在读取一个块、800 毫秒内完全没收到回复时才重发同一读取请求，最多四次。已收到部分数据、校验错误、握手或写入失败时停止。网页会显示失败的阶段、块号或已接收字节数。
 
-核对实机链路时，使用带 UVRX 诊断功能的固件。断开网页，电台进「电脑备份」，运行下面的命令。检测程序不重试，不写入电台，也不保存或打印信道内容。
+核对实机链路时，使用带 UVRX 诊断功能的固件。断开网页，电台进入「设置 → 电脑写频」，运行下面的命令。检测程序不重试，不写入电台，也不保存或打印信道内容。
 
 ```sh
 python3 firmware/tools/cps_check.py --port /dev/cu.usbserial-2010 --rounds 2 --burst

@@ -392,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get('Origin') != 'http://'+self.server.host or len(owner) != 36):
             return self.send_error(403)
         size = self.headers.get('Content-Length', '')
-        max_size = hf_local.SIZE if action in ('hf-target','hf-update-full') else 1028
+        max_size = hf_local.BANK_SIZE if action == 'hf-bank' else hf_local.SIZE if action in ('hf-target','hf-update-full') else 1028
         min_size = 4 if action == 'frame' else 0
         if not size.isdigit() or not min_size <= int(size) <= max_size:
             return self.send_error(400)

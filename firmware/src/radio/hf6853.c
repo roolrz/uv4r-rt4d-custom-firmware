@@ -162,6 +162,47 @@ static void handle_notification(Hf6853 *modem, uint8_t command, uint8_t status,
     }
 }
 
+static void stream_report(Hf6853 *hf, uint8_t status, const uint8_t *p, size_t n, uint32_t now)
+{
+    if (status == HF_CALL_RX_END && n == 2) {
+        hf->stream_source[0] = 0;
+        return;
+    }
+    if (hf->stream_config == HF_CMD_DSTAR_CONFIG && status == 0x61 && n == 5) {
+        hf->stream_rx_ms = now; /* Slow data accompanies each voice word. */
+        return;
+    }
+    if (status != HF_CALL_RX_START) return;
+    char source[HF_YSF_CALL_SIZE + 1] = {0};
+    if (hf->stream_config == HF_CMD_DSTAR_CONFIG && n == 43) {
+        /* MY starts 27 bytes into the validated DV header. */
+        for (unsigned i = 0; i < 8 && p[29 + i] != ' '; i++) {
+            if (p[29 + i] < 33 || p[29 + i] > 126) return;
+            source[i] = p[29 + i];
+        }
+    } else if (hf->stream_config == HF_CMD_M17_CONFIG && n == 32) {
+        static const char digits[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
+        uint64_t id = 0;
+        for (unsigned i = 8; i < 14; i++) id = (id << 8) | p[i];
+        for (unsigned i = 0; i < 9 && id; i++, id /= 40) source[i] = digits[id % 40];
+        if (id) return;
+    } else if ((hf->stream_config == HF_CMD_NXDN_CONFIG || hf->stream_config == HF_CMD_P25_CONFIG) &&
+               n == 10) {
+        unsigned id = ((unsigned)p[4] << 16) | ((unsigned)p[5] << 8) | p[6];
+        unsigned digits = 0;
+        for (unsigned v = id; v; v /= 10) ++digits;
+        while (digits) {
+            source[--digits] = '0' + id % 10;
+            id /= 10;
+        }
+    } else
+        return;
+    /* P25 HDU opens audio before LDU1 supplies the caller ID. */
+    if (!source[0]) memcpy(source, "RX", 3);
+    memcpy(hf->stream_source, source, sizeof source);
+    hf->stream_rx_ms = now;
+}
+
 static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
 {
     const uint8_t *frame = modem->rx;
@@ -191,14 +232,25 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
     if (modem->phase != HF6853_LISTEN) {
         return;
     }
+    uint8_t base = modem->stream_config;
+    if (base && base != HF_CMD_YSF_CONFIG && command >= base && command <= base+HF_DV_REPORT) {
+        const uint8_t *p = frame + HF6853_HEADER_SIZE;
+        if (frame[HF_DIRECTION] != HF_DIRECTION_MODULE || length < 2 ||
+            p[0] != (modem->stream_generation >> 8) || p[1] != (uint8_t)modem->stream_generation) return;
+        if (command == base+HF_DV_REPORT) {
+            stream_report(modem, status, p, length, now_ms);
+            return;
+        }
+        if (length != 2) return;
+    }
     if ((command >= HF_CMD_YSF_CONFIG && command <= HF_CMD_YSF_RX) || command == HF_CMD_YSF_KEEPALIVE) {
         const uint8_t *payload = frame + HF6853_HEADER_SIZE;
-        if (!modem->ysf_capable || frame[HF_DIRECTION] != HF_DIRECTION_MODULE ||
-            length < HF_YSF_TOKEN_SIZE || payload[0] != (modem->ysf_generation >> 8) ||
-            payload[1] != (uint8_t)modem->ysf_generation) return;
+        if ((base && base != HF_CMD_YSF_CONFIG) || !modem->ysf_capable || frame[HF_DIRECTION] != HF_DIRECTION_MODULE ||
+            length < HF_YSF_TOKEN_SIZE || payload[0] != (modem->stream_generation >> 8) ||
+            payload[1] != (uint8_t)modem->stream_generation) return;
         if (command == HF_CMD_YSF_RX) {
             if (status == HF_CALL_RX_END && length == HF_YSF_TOKEN_SIZE) {
-                modem->ysf_source[0] = 0;
+                modem->stream_source[0] = 0;
             } else if (status == HF_CALL_RX_START && length == 3 + HF_YSF_CALL_SIZE && payload[2] <= 99) {
                 unsigned n = 0;
                 for (unsigned i = 0; i < HF_YSF_CALL_SIZE; ++i) {
@@ -207,10 +259,10 @@ static void accept_frame(Hf6853 *modem, size_t length, uint32_t now_ms)
                     if (n != i || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' || c == '-')) return;
                     ++n;
                 }
-                memcpy(modem->ysf_source, payload + 3, n);
-                modem->ysf_source[n] = 0;
+                memcpy(modem->stream_source, payload + 3, n);
+                modem->stream_source[n] = 0;
                 modem->ysf_dg = payload[2];
-                modem->ysf_rx_ms = now_ms;
+                modem->stream_rx_ms = now_ms;
             }
             return;
         }
@@ -299,11 +351,12 @@ void hf6853_recover(Hf6853 *modem, uint32_t now_ms)
     modem->quality_valid = false;
     modem->asleep = false;
     modem->rx_slot = 0;
+    modem->stream_config = 0;
     modem->ysf_capable = false;
     modem->ysf_tx_capable = false;
     modem->ysf_radio_id = false;
     modem->ysf_channel_tx = false;
-    modem->ysf_source[0] = 0;
+    modem->stream_source[0] = 0;
     modem->stats.startup_sent = false;
     modem->call = (Hf6853Call){0};
     modem->events = (Hf6853Events){0};

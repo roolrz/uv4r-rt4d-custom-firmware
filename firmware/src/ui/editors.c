@@ -225,10 +225,10 @@ void draw_fm_options(const RadioView *view, const FmEditor *editor)
         }
         return;
     }
-    unsigned first = vfo ? 0u : 1u;
+    unsigned first = vfo ? 0u : packet_active_mode()>=APRS_POSITION ? FM_EDIT_POWER : 1u;
     unsigned count = FM_EDIT_COUNT - first;
     unsigned pages = (count + LIST_ROWS - 1u) / LIST_ROWS;
-    draw_header_bar(TR(STR_FM_SETTINGS), (selected - first) / LIST_ROWS + 1u, pages);
+    draw_header_bar(first==FM_EDIT_POWER ? "APRS" : TR(STR_FM_SETTINGS), (selected - first) / LIST_ROWS + 1u, pages);
     unsigned start = first + ((selected - first) / LIST_ROWS) * LIST_ROWS;
     for (unsigned i = 0; i < LIST_ROWS && start + i < FM_EDIT_COUNT; ++i) {
         unsigned field = start + i;
@@ -328,7 +328,7 @@ bool handle_fm_editor(FmEditor *editor, RadioView *view, uint32_t pressed)
         return true;
     }
     if (!editor->editing) {
-        unsigned first = vfo ? 0u : 1u;
+        unsigned first = vfo ? 0u : packet_active_mode()>=APRS_POSITION ? FM_EDIT_POWER : 1u;
         if (move) {
             editor->cursor = first + move_selection(field - first, FM_EDIT_COUNT - first, pressed);
         } else if (pressed & KEY_MENU) {
@@ -906,10 +906,111 @@ bool confirm_entry(RadioView *view, const char *entry, unsigned count, const cha
     return true;
 }
 
+/* The stored identity and TX permission are immutable here. A call destination
+ * can switch between the programmed value and the protocol's general call. */
+static const char *general_call(RadioMode mode)
+{
+    return mode == RADIO_MEMORY_M17 ? "@ALL" : "CQCQCQ";
+}
+
+static unsigned dv_max(RadioMode mode, unsigned cursor)
+{
+    if (mode == RADIO_MEMORY_DSTAR) return 1;
+    if (mode == RADIO_MEMORY_M17) return cursor ? 1 : 15;
+    return cursor ? 65535 : mode == RADIO_MEMORY_P25 ? 4095 : 63;
+}
+
+static bool edit_dv(RadioView *view, StreamEditor *e, uint32_t keys)
+{
+    RadioMode mode = view->mode;
+    DvSettings *dv = &view->memory_dmr.channel.dv;
+    const char *stored = view->channel.stock.dv.ur;
+    bool calls = mode == RADIO_MEMORY_M17 || mode == RADIO_MEMORY_DSTAR;
+    bool ur = calls && (e->cursor || mode == RADIO_MEMORY_DSTAR);
+    unsigned max = dv_max(mode, e->cursor);
+    int digit = key_digit(keys);
+    if (!e->editing) {
+        if (keys & KEY_BACK) return false;
+        if ((keys & (KEY_UP | KEY_DOWN)) && mode != RADIO_MEMORY_DSTAR) e->cursor ^= 1;
+        if (!(keys & KEY_MENU) && (digit < 0 || ur)) return true;
+        e->editing = true;
+        e->digits = 0;
+        e->value = ur ? (unsigned)(strcmp(stored, dv->ur) != 0) : e->cursor ? dv->target : dv->access;
+    } else if (keys & KEY_BACK) {
+        e->editing = false;
+    } else if (keys & KEY_MENU) {
+        if (!ur && (e->value > max || (e->cursor && !e->value))) return true;
+        if (ur) {
+            const char *target = e->value ? general_call(mode) : stored;
+            memset(dv->ur, 0, sizeof dv->ur);
+            memcpy(dv->ur, target, strlen(target));
+        } else if (e->cursor)
+            dv->target = (uint16_t)e->value;
+        else
+            dv->access = (uint16_t)e->value;
+        request_dmr_profile(&view->memory_dmr);
+        e->editing = false;
+    } else if (keys & (KEY_UP | KEY_DOWN)) {
+        e->value = (e->value + ((keys & KEY_UP) ? 1u : max)) % (max + 1u);
+        e->digits = 0;
+    } else if ((keys & KEY_STAR) && e->digits) {
+        e->value /= 10;
+        --e->digits;
+    }
+    if (!ur && digit >= 0 && e->editing) {
+        unsigned value = e->digits ? e->value * 10u + (unsigned)digit : (unsigned)digit;
+        if (e->digits < 6) {
+            e->value = value;
+            ++e->digits;
+        }
+    }
+    return true;
+}
+
+static void draw_dv(const RadioView *view, const StreamEditor *e)
+{
+    const DvSettings *dv = &view->memory_dmr.channel.dv;
+    bool calls = view->mode == RADIO_MEMORY_DSTAR || view->mode == RADIO_MEMORY_M17;
+    draw_header_bar(TR(STR_DV_TEMP), 1, 1);
+    for (unsigned i = 0; i < (view->mode == RADIO_MEMORY_DSTAR ? 1u : 2u); i++) {
+        Line line = {0};
+        bool edit = e->editing && e->cursor == i;
+        bool ur = calls && (i || view->mode == RADIO_MEMORY_DSTAR);
+        line_text(&line, ur ? "UR" : i ? (dv->individual ? "ID" : "TG") : access_name(view->mode));
+        line_char(&line, edit ? '<' : ' ');
+        if (ur)
+            line_text(&line, !edit      ? dv->ur
+                             : e->value ? general_call(view->mode)
+                                        : view->channel.stock.dv.ur);
+        else
+            line_number(&line, edit ? e->value : i ? dv->target : dv->access);
+        if (edit) line_char(&line, '>');
+        if (!ur) {
+            unsigned value = edit ? e->value : i ? dv->target : dv->access;
+            if ((i && !value) || value > dv_max(view->mode, i))
+                line_text(&line, " !");
+            else if (!i && view->mode == RADIO_MEMORY_P25) {
+                line_text(&line, " 0x");
+                line_nac(&line, value);
+            }
+        }
+        draw_line(16 + i * 16, &line);
+        if (e->cursor == i) lcd_highlight(16 + i * 16);
+    }
+    Line identity = {0};
+    line_text(&identity, "MY ");
+    if (calls)
+        line_text(&identity, dv->my);
+    else
+        line_number(&identity, dv->source);
+    draw_line(48, &identity);
+}
+
 /* Per-side overrides last until reloading the channel. CPS owns the callsign
  * and RX-only policy. A menu change must never enable TX. */
-bool handle_ysf_editor(RadioView *view, YsfEditor *editor, uint32_t pressed)
+bool handle_stream_editor(RadioView *view, StreamEditor *editor, uint32_t pressed)
 {
+    if (view->mode != RADIO_MEMORY_YSF) return edit_dv(view, editor, pressed);
     YsfSettings *ysf = &view->memory_dmr.channel.ysf;
     uint8_t *dg = editor->cursor ? &ysf->tx_dg : &ysf->rx_dg;
     int digit = key_digit(pressed);
@@ -940,8 +1041,9 @@ bool handle_ysf_editor(RadioView *view, YsfEditor *editor, uint32_t pressed)
     return true;
 }
 
-void draw_ysf_options(const RadioView *view, const YsfEditor *editor)
+void draw_stream_options(const RadioView *view, const StreamEditor *editor)
 {
+    if (view->mode != RADIO_MEMORY_YSF) { draw_dv(view, editor); return; }
     const YsfSettings *ysf = &view->memory_dmr.channel.ysf;
     draw_header_bar(TR(STR_YSF_TEMP), 1, 1);
     for (unsigned i = 0; i < 2; ++i) {

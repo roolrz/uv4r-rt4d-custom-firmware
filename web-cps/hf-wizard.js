@@ -16,13 +16,22 @@ function mountHF(blocked) {
   const card=document.createElement('div');
   card.className='maint-card hf-card';
   card.innerHTML='<h3>HF6853 · '+t('数字基带','Digital baseband')+'</h3>'+
-    '<div>'+t('使用原厂 FM100B 1.2.0.32 BIN 在本机合成重构版基带（DMR 和 YSF DN）。升级将重写全部 373 个基带应用扇区。电台正常开机，进入串口调试。','Supply the factory FM100B 1.2.0.32 BIN to assemble the DMR and YSF DN baseband locally. Updates rewrite all 373 application sectors. Start normally and open Serial console.')+'</div>'+
+    '<div>'+t('使用原厂 FM100B 1.2.0.32 BIN 在本机合成所选基带。升级将重写全部 373 个基带应用扇区。电台正常开机，进入串口调试。','Supply the factory FM100B 1.2.0.32 BIN to assemble the selected baseband locally. Updates rewrite all 373 application sectors. Start normally and open Serial console.')+'</div>'+
+    '<label>'+t('升级目标','Upgrade target')+'<select id="hfVariant"></select></label>'+
+    '<div>'+t('多模式版含 DMR 和实验性 YSF DN、NXDN、P25、D-STAR、M17、APRS。请先更新主控。','Update the controller first. The combined build includes DMR and experimental YSF DN, NXDN, P25, D-STAR, M17 and APRS.')+'</div>'+
     '<div class="actions"><button id="hfBackup">'+t('备份基带','Back up baseband')+'</button>'+
     '<button id="hfResume">'+t('继续备份','Resume backup')+'</button>'+
     '<button class="primary" id="hfUpgrade">'+t('差分升级至 ','Update to ')+HF.name(HF.latest)+'</button>'+
     '<button id="hfRestore">'+t('恢复备份前版本','Restore pre-backup version')+'</button>'+
     '<button id="hfDownload">'+t('重新下载基带备份','Download backup again')+'</button></div>'+
     '<small>'+t('实验功能。备份会临时改写基带两个扇区，读完须再次长按确认恢复。只支持已识别的基带镜像。','Experimental. Backup temporarily rewrites two baseband sectors. Confirm again on the radio to restore them. Only recognized baseband images are supported.')+'</small>';
+  const variant=card.querySelector('#hfVariant');
+  const names={multi:t('多模式','Multimode'),reduced:t('旧版 DMR + YSF DN','Legacy DMR + YSF DN')};
+  for(const id of HF.upgrades) {
+    const title=HF.name(id)+' · '+names[id];
+    variant.add(new Option(title,id));
+  }
+  variant.onchange=()=>{card.querySelector('#hfUpgrade').textContent=t('差分升级至 ','Update to ')+HF.name(variant.value);};
   if(localPort && $('#adapter').dataset.readonly==='true') {
     blocked=true;
     card.querySelector('small').textContent=t('本机代理为只读模式。基带备份需临时写入读取程序，已禁用。','Read-only local bridge. HF backup requires a temporary reader write and is disabled.');
@@ -31,21 +40,24 @@ function mountHF(blocked) {
   for(const mode of ['Backup','Resume','Upgrade','Restore']) {
     const button=$('#hf'+mode);
     button.disabled=blocked;
-    button.onclick=()=>runMaintTask(()=>hfWizard(mode.toLowerCase()));
+    button.onclick=()=>{
+      const selected=variant.value;
+      runMaintTask(()=>hfWizard(mode.toLowerCase(),selected));
+    };
   }
   $('#hfDownload').hidden=!hfArchive;
   $('#hfDownload').onclick=saveHFArchive;
 }
 
-async function hfWizard(initial) {
-  const titles={versions:t('读取当前固件版本','Read current firmware versions'),resume:t('继续备份','Resume backup'),backup:t('备份基带','Back up baseband'),upgrade:t('差分升级至 ','Update to ')+HF.name(HF.latest),
+async function hfWizard(initial, upgrade=HF.latest) {
+  const titles={versions:t('读取当前固件版本','Read current firmware versions'),resume:t('继续备份','Resume backup'),backup:t('备份基带','Back up baseband'),upgrade:t('差分升级至 ','Update to ')+HF.name(upgrade),
     restore:t('恢复备份前版本','Restore pre-backup version')};
   const risk={
     resume:t('仅用于已安装临时读取程序的电台。直接从头读取两遍，不重新安装。完成后需长按确认写回原来的两个扇区。',
       'For radios with the temporary reader already installed. Start two new passes without reinstalling. Confirm on the radio afterwards to restore both original sectors.'),
     backup:t('将临时写入 0x011000 和 0x185000 两个扇区。读两遍约需 7 分钟（2 MiB），之后必须恢复。重构版基带的读取程序仅经过离线验证。',
       'Temporarily writes sectors 0x011000 and 0x185000. Two reads take about 7 minutes for 2 MiB. Restore afterwards. Readers for reconstructed basebands have only been tested offline.'),
-    upgrade:t('全刷基带应用区 0x011000–0x185FFF（373 个扇区），同版本也会重刷。声码器会擦除并写回原内容。升级会移除临时读取程序。中断可能需要专用工具恢复。',
+    upgrade:(upgrade===HF.latest?t('请先刷 v1.0.0 主控。扩展区 0x187000–0x18EFFF 只写空白页（最多 8 页）。首次写入后须再次长按确认。','Install controller v1.0.0 first. Only blank pages at 0x187000–0x18EFFF are programmed (up to 8). Confirm again after staging. '):'')+t('全刷基带应用区 0x011000–0x185FFF（373 个扇区），同版本也会重刷。声码器会擦除并写回原内容。升级会移除临时读取程序。中断可能需要专用工具恢复。',
       'Rewrites all 373 application sectors at 0x011000–0x185FFF even on reinstall. Erases and rewrites the unchanged vocoder and removes the temporary reader. Recovery after interruption may require separate tools.'),
     restore:t('只用于移除临时读取程序，按设备 CRC 恢复原版本的一个或两个扇区。无法修复任意中断的升级。',
       'Removes the temporary reader only. Device CRC selects one or two original sectors. This cannot repair arbitrary interrupted upgrades.')
@@ -164,8 +176,9 @@ async function hfWizard(initial) {
     message.className=note?'maint-alert':'maint-ok';
     showResult=true;
   }
-  async function connect(mode) {
+  async function connect(mode,stagedCRC=null) {
     step(t('2 · 进入串口调试','2 · Enter Serial console'),
+      stagedCRC!==null?t('扩展区已写入并核验，应用区尚未更新。保持在串口调试页，点击下一步，再次长按菜单键确认应用区升级。','Extension verified. Application still unchanged. Stay on Serial console, click Next and hold MENU again to authorize the application update.'):
       mode==='resume'?t('请确认电台已回到「设置 → 串口调试」。若还在透传页，长按红色返回键 2 秒退出。松开按键，点下一步直接开始读取。','Return to Settings → Serial console. If the bridge is active, hold red BACK for 2 seconds to exit. Release all keys and click Next to start reading.'):
       t('正常开机，不按 PTT。按四点菜单键 → 设置 → 串口调试，停留在调试页。先松开所有按键，再点下一步发送升级请求。',
         'Start normally without PTT. Press four-dot MENU → Settings → Serial console. Stay there. Release all keys, then click Next to request the bridge.'),
@@ -190,7 +203,22 @@ async function hfWizard(initial) {
     step(t('4 · 握手并核对应用区 CRC','4 · Handshake and check application CRC'));
     const crc=await link.identify();
     if(installed) check(HF.known(crc)===installed,t('设备与刚安装的读取程序不匹配。','Device does not match the installed reader.'));
-    const plan=HF.plan(mode,crc,partial);
+    const plan=HF.plan(mode,crc,partial,upgrade);
+    if(plan.upgrade && plan.target===HF.latest) {
+      check(stagedCRC===null || stagedCRC===crc,t('设备应用已变化','Application changed between sessions'));
+      step(t('核对基带扩展区','Check baseband extension'),t('只写空白扇区，保持供电和连接。','Only blank sectors will be written. Keep the radio connected and powered.'));
+      const staged=await link.stageBank(images.bank,crc,(i,a)=>{
+        writing=true;
+        progress(t('写入扩展区','Writing extension')+' · '+hexWord(a),i,8);
+      });
+      if(staged) {
+        writing=false;
+        step(t('扩展已核验，等待退出透传','Extension verified. Waiting for bridge close'));
+        await link.finish();
+        await link.close();
+        return connect(mode,crc);
+      }
+    }
     const image=images[plan.target];
     HF.verify(plan.target,image);
     const result=HF.name(plan.target)+' · CRC '+hexWord(HF.deviceCRC(image));

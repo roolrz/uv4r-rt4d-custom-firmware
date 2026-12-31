@@ -81,6 +81,8 @@
 [STR_INPUT_DIGITS]             = "#数字  *删除",
 [STR_DATA_SCOPE]               = "应用范围",
 [STR_YSF_RX_ONLY]              = "基带仅支持接收",
+[STR_DV_REQUIRED]              = "基带不支持此模式",
+[STR_DV_TEMP]                  = "临时设置",
 [STR_YSF_REQUIRED]             = "基带不支持 YSF",
 [STR_YSF_TEMP]                 = "DG-ID 临时设置",
 [STR_PROGRAM_DMR]              = "编程 (数字)",

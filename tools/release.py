@@ -171,7 +171,7 @@ def main() -> None:
 
     # 3. Copy documentation, UI preview images & MITNC-1.0 license
     for rel in (
-        "LICENSE", "README.md", "README_ZH.md", "docs/flash-layout.md",
+        "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "README_ZH.md", "docs/flash-layout.md",
         "firmware/README.md", "firmware/README_ZH.md", "dumper-restorer/README.md",
         "hf685x/README.md", "hf685x/README_ZH.md",
         # Keep the HF reader source-only. Never copy the build or capture tree.

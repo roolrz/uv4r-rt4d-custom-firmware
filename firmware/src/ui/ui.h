@@ -21,22 +21,68 @@ typedef enum {
     MENU_CALL_LOG, MENU_PROGRAM, MENU_SETTINGS, MENU_ITEM_COUNT
 } MenuItem;
 
-typedef enum { RADIO_VFO, RADIO_VFO_DMR, RADIO_MEMORY_FM, RADIO_MEMORY_DMR, RADIO_MEMORY_YSF } RadioMode;
-static inline bool radio_is_vfo(RadioMode mode) { return mode == RADIO_VFO || mode == RADIO_VFO_DMR; }
-static inline bool radio_is_dmr(RadioMode mode) { return mode == RADIO_VFO_DMR || mode == RADIO_MEMORY_DMR; }
-static inline bool radio_is_hf(RadioMode mode) { return radio_is_dmr(mode) || mode == RADIO_MEMORY_YSF; }
-static inline bool radio_hf_memory(RadioMode mode) { return mode == RADIO_MEMORY_DMR || mode == RADIO_MEMORY_YSF; }
+typedef enum {
+    RADIO_VFO,
+    RADIO_VFO_DMR,
+    RADIO_MEMORY_FM,
+    RADIO_MEMORY_DMR,
+    RADIO_MEMORY_YSF,
+    RADIO_MEMORY_NXDN,
+    RADIO_MEMORY_P25,
+    RADIO_MEMORY_DSTAR,
+    RADIO_MEMORY_M17
+} RadioMode;
+static inline bool radio_is_stream(RadioMode mode)
+{
+    return mode >= RADIO_MEMORY_YSF && mode <= RADIO_MEMORY_M17;
+}
+static inline const char *stream_name(RadioMode mode)
+{
+    switch (mode) {
+    case RADIO_MEMORY_NXDN: return "NXDN";
+    case RADIO_MEMORY_P25: return "P25";
+    case RADIO_MEMORY_DSTAR: return "D-STAR";
+    case RADIO_MEMORY_M17: return "M17";
+    default: return "YSF";
+    }
+}
+static inline const char *access_name(RadioMode mode)
+{
+    return mode == RADIO_MEMORY_NXDN    ? "RAN"
+           : mode == RADIO_MEMORY_P25   ? "NAC"
+           : mode == RADIO_MEMORY_M17   ? "CAN"
+           : mode == RADIO_MEMORY_DSTAR ? "UR"
+                                        : "DG-ID";
+}
+static inline bool radio_is_vfo(RadioMode mode)
+{
+    return mode == RADIO_VFO || mode == RADIO_VFO_DMR;
+}
+static inline bool radio_is_dmr(RadioMode mode)
+{
+    return mode == RADIO_VFO_DMR || mode == RADIO_MEMORY_DMR;
+}
+static inline bool radio_is_hf(RadioMode mode)
+{
+    return radio_is_dmr(mode) || radio_is_stream(mode);
+}
+static inline bool radio_hf_memory(RadioMode mode)
+{
+    return mode == RADIO_MEMORY_DMR || radio_is_stream(mode);
+}
 static inline RadioMode memory_mode(StockMode mode)
 {
-    return mode == STOCK_YSF ? RADIO_MEMORY_YSF : mode == STOCK_DMR ? RADIO_MEMORY_DMR : RADIO_MEMORY_FM;
+    if (mode >= STOCK_YSF && mode <= STOCK_M17) return (RadioMode)(RADIO_MEMORY_YSF + (mode - STOCK_YSF));
+    return mode == STOCK_DMR ? RADIO_MEMORY_DMR : RADIO_MEMORY_FM;
 }
+
 typedef enum {
     CHANNEL_READY, CHANNEL_EMPTY, CHANNEL_UNSUPPORTED, CHANNEL_UNSUPPORTED_AM,
     CHANNEL_UNSUPPORTED_SSB, CHANNEL_READ_ERROR
 } ChannelResult;
 typedef enum {
     HOME, MENU, CHANNELS, FM_OPTIONS, SMS, TOOLS, INFO, CPS, DETAILS, ZONES, DMR_OPTIONS, DISPLAY_OPTIONS,
-    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS, PROGRAM, REPLY, YSF_OPTIONS
+    DMR_DIRECTORY, STORE_CHANNEL, SERIAL_CONSOLE, PACKETS, PROGRAM, REPLY, STREAM_OPTIONS
 } Screen;
 
 typedef struct {
@@ -189,6 +235,7 @@ void line_char(Line *line, char c);
 void line_text(Line *line, const char *text);
 void line_number(Line *line, uint32_t number);
 void line_hex(Line *line, uint8_t value);
+void line_nac(Line *line, unsigned value);
 void line_frequency(Line *line, uint32_t frequency);
 void line_tone(Line *line, RadioTone tone);
 void line_step(Line *line, unsigned step);
@@ -234,15 +281,15 @@ void draw_home(const RadioView *view, const HomeViewState *state);
 unsigned menu_item_count(RadioMode mode);
 MenuItem menu_item_at(RadioMode mode, unsigned index);
 void draw_menu(unsigned cursor, RadioMode mode, PacketMode packet_mode);
-unsigned program_item_count(RadioMode mode);
+unsigned program_item_count(RadioMode mode, PacketMode packet_mode);
 typedef struct {
     unsigned cursor, value, digits;
     bool editing;
     Screen previous;
-} YsfEditor;
+} StreamEditor;
 
-void draw_ysf_options(const RadioView *view, const YsfEditor *editor);
-bool handle_ysf_editor(RadioView *view, YsfEditor *editor, uint32_t pressed);
+void draw_stream_options(const RadioView *view, const StreamEditor *editor);
+bool handle_stream_editor(RadioView *view, StreamEditor *editor, uint32_t pressed);
 void draw_program(unsigned cursor, RadioMode mode, PacketMode packet_mode, const char *notice);
 void draw_tools(unsigned cursor, bool led_enabled, const char *notice);
 void draw_store_channel(const char *entry, const char *notice);

@@ -62,14 +62,68 @@ uint32_t stock_timeout_ms(uint8_t setting)
 
 /* Custom mode 2 has no stock contact, tone or slot fields. Reject unknown
  * revisions, cross-band splits and partial writes before the channel is indexed. */
+static bool dv_call(char *out, const uint8_t *p, unsigned width, bool m17, bool destination)
+{
+    if (destination && m17 && !memcmp(p, "@ALL     ", 9)) {
+        memcpy(out, "@ALL", 5);
+        return true;
+    }
+    for (unsigned i = 0; i < width; i++) {
+        unsigned c = p[i];
+        if (c == ' ') continue;
+        if ((i && !out[i - 1]) || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/' ||
+                                    (m17 && (c == '-' || c == '.'))))
+            return false;
+        out[i] = (char)c;
+    }
+    return out[0] != 0;
+}
+
+/* Versioned mode tags. M17 needs both nine-character calls, so UR[8]
+ * occupies byte 4. The lower four bits of byte 3 carry CAN. */
+static bool dv_decode(StockChannel *channel, const uint8_t *r, uint32_t rx, uint32_t tx)
+{
+    enum { NXDN_V1 = 0xd1, P25_V1, DSTAR_V1, M17_V1 };
+    if (r[1] < NXDN_V1 || r[1] > M17_V1 || (r[0] & 0x2f) || (r[3] & 0x70) ||
+        (r[1] != M17_V1 && (r[4] || (r[3] & 15))))
+        return false;
+    static const StockMode modes[] = {STOCK_NXDN, STOCK_P25, STOCK_DSTAR, STOCK_M17};
+    StockMode mode = modes[r[1] - NXDN_V1];
+    *channel = (StockChannel){.mode = mode,
+                              .rx_10hz = rx,
+                              .tx_10hz = tx,
+                              .tx_limit_ms = stock_timeout_ms(r[2] & 63),
+                              .power = (r[2] >> 6) == 1,
+                              .skip_scan = (r[3] & 128) != 0,
+                              .receive_only = (r[0] & 16) != 0};
+    DvSettings *dv = &channel->dv;
+    memset(dv, 0, sizeof *dv);
+    if (mode == STOCK_NXDN || mode == STOCK_P25) {
+        dv->access = stock_le16(r + 13);
+        dv->source = stock_le32(r + 15);
+        dv->target = stock_le16(r + 19);
+        dv->individual = r[21] != 0;
+        for (unsigned i = 22; i < 30; ++i)
+            if (r[i]) return false;
+        return dv->target && dv->source &&
+               (mode == STOCK_NXDN ? dv->access <= 63 && dv->source <= 65535 && r[21] <= 1
+                                   : dv->access <= 4095 && dv->source <= 0xffffff && !r[21]);
+    }
+    bool m17 = mode == STOCK_M17;
+    if (!m17 && r[29]) return false;
+    uint8_t ur[9];
+    memcpy(ur, r + (m17 ? 22 : 21), 8);
+    ur[8] = r[4];
+    dv->access = r[3] & 15;
+    return dv_call(dv->my, r + 13, m17 ? 9 : 8, m17, false) && dv_call(dv->ur, ur, m17 ? 9 : 8, m17, true);
+}
+
 static bool ysf_decode(StockChannel *channel, const uint8_t *record, uint32_t rx, uint32_t tx)
 {
     static const uint8_t tag[] = {'Y', 'S', 'F', 1};
     if ((record[0] & 0x2fu) || record[1] || (record[3] & 127u) || record[4] || record[29] ||
-        memcmp(record + 13, tag, sizeof tag) || stock_le16(record + 30) != packet_crc(record, 30, 0xffffu) ||
-        record[17] > YSF_DG_MAX || record[18] > YSF_DG_MAX ||
-        !((rx >= 13600000u && rx <= 17400000u && tx >= 13600000u && tx <= 17400000u) ||
-          (rx >= 40000000u && rx <= 48000000u && tx >= 40000000u && tx <= 48000000u))) return false;
+        memcmp(record + 13, tag, sizeof tag) ||
+        record[17] > YSF_DG_MAX || record[18] > YSF_DG_MAX) return false;
 
     YsfSettings ysf = {.rx_dg = record[17], .tx_dg = record[18]};
     for (unsigned i = 0; i < YSF_CALL_LENGTH; ++i) {
@@ -96,7 +150,12 @@ bool stock_channel_decode(StockChannel *channel, const uint8_t record[STOCK_RECO
     uint8_t mode = record[0] >> 6;
     uint32_t rx = stock_le32(record + 5);
     uint32_t tx = stock_le32(record + 9);
-    if (mode == STOCK_YSF) return ysf_decode(channel, record, rx, tx);
+    if (mode == STOCK_YSF) {
+        if (stock_le16(record + 30) != packet_crc(record, 30, 0xffffu) ||
+            !((rx >= 13600000u && rx <= 17400000u && tx >= 13600000u && tx <= 17400000u) ||
+              (rx >= 40000000u && rx <= 48000000u && tx >= 40000000u && tx <= 48000000u))) return false;
+        return record[1] ? dv_decode(channel, record, rx, tx) : ysf_decode(channel, record, rx, tx);
+    }
     if (mode > STOCK_ANALOG || !stock_frequency_valid(rx) || !stock_frequency_valid(tx)) {
         return false;
     }

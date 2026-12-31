@@ -3,6 +3,7 @@
 #include "dmr.h"
 #include "fm.h"
 #include "hf_trace.h"
+#include "hf_transfer.h"
 #include "keypad.h"
 #include "lcd.h"
 #include "sms.h"
@@ -53,8 +54,17 @@ static uint8_t written_channel[STOCK_RECORD_SIZE];
 static uint8_t hf_reply[HF6853_FRAME_OVERHEAD + 162];
 static size_t reply_at, reply_size;
 static bool reply_to_hf;
+static bool hf_aprs_build, hf_aprs_reject, hf_aprs_drop;
+static bool bk_conflict;
+static unsigned bad_bk_reads;
+static uint8_t hf_aprs_token[2];
+static unsigned hf_aprs_configs, hf_aprs_keys, hf_aprs_cancels;
+static unsigned hf_aprs_version=15;
 static bool ysf_fixture, ysf_supported, ysf_tx, ysf_deny, ysf_drop_release;
 static unsigned ysf_keys, ysf_configs;
+static unsigned dv_index, dv_keys, dv_configs;
+static const uint8_t dv_commands[] = {0,0xe6,0xf0,0xf5,0xd8};
+static const uint8_t multi_version[] = {2,1,0,0,'Y','S','F','4'};
 static uint8_t ysf_token[2];
 static bool powered;
 static volatile BoardBridgeMode bridge;
@@ -188,7 +198,7 @@ static void command(const char *text, const char *expected)
 
 static void queue_hf_reply(uint8_t command, uint8_t status, const uint8_t *payload, size_t size)
 {
-    uint8_t direction = (command == HF6853_RUNTIME_PA_BIAS || command == HF_CMD_VERSION || command >= HF_CMD_YSF_CONFIG)
+    uint8_t direction = (command == HF6853_RUNTIME_PA_BIAS || command == HF_CMD_VERSION || command >= HF_CMD_APRS_RX)
                         ? HF_DIRECTION_MODULE : 1;
     reply_size = hf6853_make_frame(hf_reply, sizeof hf_reply, command, direction, status, payload, size);
     CHECK(reply_size == HF6853_FRAME_OVERHEAD + size);
@@ -379,6 +389,162 @@ static void __attribute__((noinline)) verify_packets(void)
     tap(KEY_BACK);
     supply_voltage=false;
     vTaskDelay(550);
+}
+
+/* Avoid a stack slot for each by-value RadioStatus in the long UI scenario. */
+static __attribute__((noinline)) DmrPhase observed_phase(void)
+{
+    return radio_read_status().dmr.phase;
+}
+
+static __attribute__((noinline)) void verify_hf_aprs(void)
+{
+    hf_aprs_build=true;
+    queue_hf_reply(HF_CMD_VERSION,0,hf_aprs_version==16 ? multi_version : (const uint8_t[]){2,0,1,15,'Y','S','F','4'},8);
+    vTaskDelay(20);
+    tap(KEY_6); tap(KEY_MENU);
+    vTaskDelay(1700);
+    CHECK(packet_active_mode()==APRS_LISTEN);
+    CHECK(hf_aprs_configs==1 && radio_read_status().fm.hf_aprs && radio_read_status().fm.valid);
+    static uint8_t hf_data[]={0,0,0x82,0xa0,0xa4,0xa6,0x40,0x40,0x60,0x9c,0x60,0xa8,0x8a,0xa6,0xa8,0x63,0x3,0xf0,0x21,0x33,0x31,0x31,0x32,0x2e,0x30,0x30,0x4e,0x2f,0x31,0x32,0x31,0x33,0x30,0x2e,0x30,0x30,0x45,0x2d,0x48,0x46,0x36,0x38,0x35,0x33,0xeb,0x42};
+    PacketStats before_hf, after_hf;
+    radio_read_packet_stats(&before_hf);
+    queue_hf_reply(HF_CMD_APRS_FRAME,0x60,hf_data,sizeof hf_data);
+    vTaskDelay(20);
+    memcpy(hf_data,hf_aprs_token,2);
+    hf_data[19]^=1;
+    queue_hf_reply(HF_CMD_APRS_FRAME,0x60,hf_data,sizeof hf_data);
+    vTaskDelay(20);
+    radio_read_packet_stats(&after_hf);
+    CHECK(after_hf.hf_listening && after_hf.decoded==before_hf.decoded);
+    hf_data[19]^=1;
+    queue_hf_reply(HF_CMD_APRS_FRAME,0x60,hf_data,sizeof hf_data);
+    vTaskDelay(100);
+    radio_read_packet_stats(&after_hf);
+    CHECK(after_hf.hf_decoded==before_hf.hf_decoded+1 && led==BOARD_LED_RX);
+    PacketReport rx_hf;
+    radio_read_packet(&rx_hf);
+    CHECK(!strcmp(rx_hf.from,"N0TEST-1") && !strcmp(rx_hf.text,"3112.00N/12130.00E-"));
+    tap(KEY_PTT);
+    CHECK(!afsk_active && led!=BOARD_LED_TX);
+    supply_voltage=true;
+    detector=0;
+    vTaskDelay(550);
+    for (unsigned i=0; i<2; ++i) {
+        tap_front(FRONT_GREEN);
+        tap(KEY_MENU);
+        tap(KEY_MENU);
+        tap(KEY_DOWN);
+        tap(KEY_MENU);
+        tap(KEY_MENU);
+        CHECK(packet_active_mode()==(i ? APRS_MESSAGE : APRS_POSITION));
+        CHECK(radio_read_status().fm.hf_aprs && !analog_route);
+        keys=KEY_PTT;
+        vTaskDelay(35);
+        CHECK(!afsk_active && !(rf[0x36]&0x80));
+        vTaskDelay(150);
+        CHECK(!powered && analog_route);
+        CHECK(afsk_active && led==BOARD_LED_TX);
+        afsk_done=true;
+        vTaskDelay(110);
+        CHECK(!afsk_active && !(rf[0x36]&0x80) && led!=BOARD_LED_TX);
+        keys=0;
+        vTaskDelay(1550);
+        CHECK(powered && !analog_route && radio_read_status().fm.hf_aprs);
+        CHECK(hf_aprs_configs==2+i);
+        radio_read_packet_stats(&before_hf);
+        queue_hf_reply(HF_CMD_APRS_FRAME,0x60,hf_data,sizeof hf_data);
+        vTaskDelay(40);
+        radio_read_packet_stats(&after_hf);
+        CHECK(after_hf.hf_decoded==before_hf.hf_decoded);
+        memcpy(hf_data,hf_aprs_token,2);
+        queue_hf_reply(HF_CMD_APRS_FRAME,0x60,hf_data,sizeof hf_data);
+        vTaskDelay(80);
+        radio_read_packet_stats(&after_hf);
+        CHECK(after_hf.hf_decoded==before_hf.hf_decoded+1 && after_hf.hf_ready==2+i);
+        tap(KEY_BACK);
+    }
+    /* Releasing during radio handoff must not queue a later burst. */
+    keys=KEY_PTT;
+    vTaskDelay(30);
+    keys=0;
+    vTaskDelay(140);
+    CHECK(!afsk_active && !(rf[0x36]&0x80));
+    vTaskDelay(1500);
+    CHECK(hf_aprs_configs==4 && radio_read_status().fm.hf_aprs);
+    tap(KEY_7); tap(KEY_MENU);
+    vTaskDelay(220);
+    CHECK(analog_route && !radio_read_status().fm.hf_aprs);
+    hf_aprs_reject=true;
+    bk_conflict=true;
+    tap(KEY_6); tap(KEY_MENU);
+    vTaskDelay(2050);
+    CHECK(hf_aprs_configs==5 && analog_route && rf[0x5a]==0xfefe);
+    CHECK(bad_bk_reads>=4 && !powered && radio_read_status().fm.valid);
+    radio_read_packet_stats(&after_hf);
+    CHECK(after_hf.hf_fallback==1);
+    bk_conflict=false;
+    hf_aprs_reject=false;
+    hf_aprs_version=16;
+    tap(KEY_4); tap(KEY_3); tap(KEY_MENU);
+    vTaskDelay(1800);
+    tap(KEY_6); tap(KEY_MENU);
+    vTaskDelay(1800);
+    CHECK(radio_read_status().fm.hf_aprs && radio_read_status().fm.valid && !analog_route);
+    if (packet_active_mode()==APRS_LISTEN) {
+        tap_front(FRONT_GREEN);
+        tap(KEY_MENU); tap(KEY_MENU); tap(KEY_DOWN); tap(KEY_MENU); tap(KEY_MENU);
+        vTaskDelay(1800);
+    }
+    CHECK(packet_active_mode()==APRS_MESSAGE || packet_active_mode()==APRS_POSITION);
+    unsigned tunes=hf_aprs_configs, boots=version_requests;
+    keys=KEY_PTT;
+    vTaskDelay(90);
+    CHECK(hf_aprs_keys==1 && !afsk_active && powered && !analog_route && led==BOARD_LED_TX);
+    queue_hf_reply(HF_CMD_APRS_FRAME,HF_APRS_SENT,(uint8_t[]){0xff,0xff},2);
+    vTaskDelay(30);
+    CHECK(radio_read_status().fm.transmitting);
+    queue_hf_reply(HF_CMD_APRS_FRAME,HF_APRS_SENT,hf_aprs_token,2);
+    vTaskDelay(120);
+    CHECK(!radio_read_status().fm.transmitting && radio_read_status().fm.valid && led!=BOARD_LED_TX);
+    CHECK(hf_aprs_keys==1 && hf_aprs_configs==tunes && powered && !analog_route);
+    keys=0;
+    vTaskDelay(60);
+    keys=KEY_PTT;
+    vTaskDelay(90);
+    CHECK(hf_aprs_keys==2 && radio_read_status().fm.transmitting);
+    keys=0;
+    vTaskDelay(50);
+    CHECK(hf_aprs_cancels==1 && !radio_read_status().fm.transmitting);
+    CHECK(hf_aprs_configs==tunes && version_requests==boots && !analog_route);
+    radio_read_packet_stats(&before_hf);
+    memcpy(hf_data,hf_aprs_token,2);
+    queue_hf_reply(HF_CMD_APRS_FRAME,0x60,hf_data,sizeof hf_data);
+    vTaskDelay(90);
+    radio_read_packet_stats(&after_hf);
+    CHECK(after_hf.hf_decoded==before_hf.hf_decoded+1 && after_hf.hf_listening);
+    tap(KEY_BACK);
+    hf_aprs_reject=true;
+    keys=KEY_PTT;
+    vTaskDelay(120);
+    CHECK(hf_aprs_keys==3 && radio_read_status().fm.tx_blocked && !afsk_active && !analog_route);
+    keys=0;
+    hf_aprs_reject=false;
+    vTaskDelay(60);
+    hf_aprs_drop=true;
+    keys=KEY_PTT;
+    vTaskDelay(850);
+    CHECK(hf_aprs_keys==4 && hf_aprs_cancels==2 && !radio_read_status().fm.valid);
+    CHECK(!afsk_active && !analog_route && led!=BOARD_LED_TX);
+    keys=0;
+    hf_aprs_drop=false;
+    vTaskDelay(80);
+    semihost(4,"Native APRS single packet, stale completion, release, denial, ACK loss, RX without retune OK\n");
+    hf_aprs_build=false;
+    tap(KEY_4); tap(KEY_3); tap(KEY_MENU);
+    vTaskDelay(1700);
+    CHECK(observed_phase()==DMR_LISTENING);
+    semihost(4,"HF APRS RX/POS/MSG, PTT handoff, stale token, FCS and BK readback recovery OK (mocked HF)\n");
 }
 
 static void check_ui(void *argument)
@@ -663,14 +829,14 @@ static void check_ui(void *argument)
     tap(KEY_SIDE1);
     CHECK(power_glyph == 'L');
 
-    /* Confirm an FM channel follows user power, then check a fixed neighbour. */
+    /* Confirm an APRS channel follows user power, then check a fixed neighbour. */
     tap(KEY_MENU);
     tap(KEY_UP);
     tap(KEY_UP);
-    CHECK(strcmp(channel_title, "编程 (模拟)") == 0);
+    CHECK(strcmp(channel_title, "编程 (APRS)") == 0);
     tap(KEY_MENU);
     tap(KEY_MENU);
-    for (unsigned i = 1; i < FM_EDIT_POWER; ++i) tap(KEY_DOWN);
+    CHECK(strstr(lines[0],"APRS") && focus_y==16);
     tap(KEY_MENU);
     CHECK(strstr(lines[0], "信道功率"));
     tap(KEY_HASH);
@@ -838,7 +1004,7 @@ static void check_ui(void *argument)
     tap(KEY_MENU);
     vTaskDelay(220);
     CHECK(strstr(lines[33], "AVFO DMR") && strstr(lines[33], "T1C1") &&
-          radio_read_status().dmr.phase == DMR_LISTENING && hf_frequency_hz == 145506250u);
+          observed_phase() == DMR_LISTENING && hf_frequency_hz == 145506250u);
     tap(KEY_UP);
     vTaskDelay(220);
     CHECK(strcmp(large_frequency, "145.51250") == 0 && hf_frequency_hz == 145512500u);
@@ -946,12 +1112,12 @@ static void check_ui(void *argument)
     CHECK(version_requests == queries + 2 && bridge == BRIDGE_OFF);
     drop_version_reply = false;
     command("hf version\r", "ERR HF offline");
-    command("hf on\r", "ERR select a DMR");
+    command("hf on\r", "ERR select a digital channel first");
     command("channel select 4\r", "OK channel selected");
     command("hf clear\r", "OK trace cleared");
     command("hf on\r", "OK HF live RX only");
     vTaskDelay(160);
-    CHECK(cps_active && radio_read_status().dmr.phase == DMR_LISTENING && hf_frequency_hz == 438500000u);
+    CHECK(cps_active && observed_phase() == DMR_LISTENING && hf_frequency_hz == 438500000u);
     command("status\r", "RF=LIVE-RX");
     command("hf bridge probe\r", "ERR run hf off first");
     command("hf bridge lab\r", "ERR run hf off first");
@@ -964,12 +1130,12 @@ static void check_ui(void *argument)
     CHECK(strstr(serial_output, "RX 6825") && strstr(serial_output, "TX 6805"));
     command("channel select 43\r", "OK channel selected");
     vTaskDelay(150);
-    CHECK(hf_frequency_hz == 145500000u && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(hf_frequency_hz == 145500000u && observed_phase() == DMR_LISTENING);
     command("hf clear\r", "OK trace cleared");
     command("hf restart\r", "OK queued");
     command("hf quality\r", "ERR HF offline or busy");
     vTaskDelay(1300);
-    CHECK(cps_active && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(cps_active && observed_phase() == DMR_LISTENING);
     command("hf trace\r", "RX 681A");
     command("hf trace\r", "TX 6849010185B30002010010");
     command("hf stats\r", "OK VER=");
@@ -994,7 +1160,7 @@ static void check_ui(void *argument)
     CHECK(dmr_audio);
     command("hf off\r", "OK HF live off");
     vTaskDelay(80);
-    CHECK(!dmr_audio && radio_read_status().dmr.phase == DMR_IDLE);
+    CHECK(!dmr_audio && observed_phase() == DMR_IDLE);
     command("hf bridge bogus\r", "ERR usage");
 #ifdef HF_BRIDGE_LAB
     command("hf bridge info\r", "OK HF LAB 1");
@@ -1111,7 +1277,28 @@ static void check_ui(void *argument)
             if (i == 2) {
                 vTaskDelay(4200);
                 CHECK(bridge == BRIDGE_DUPLEX);
-                bridge_phase = BRIDGE_CRC_REPLY;
+                /* Replay a sector check followed by the full extension CRC.
+                 * The second request must cancel the first idle deadline. */
+                HfTransfer transfer = {.phase = BRIDGE_TRANSFER};
+                const uint8_t reply[] = {4,14,8,1,0xe0,0xfc,16,0xf2,0x58,0xce,0x1b};
+                uint8_t request[] = {1,0xe0,0xfc,9,16,0,0x70,0x18,0,0xff,0x7f,0x18,0};
+                for (unsigned n = 0; n < 2; ++n) {
+                    for (unsigned j = 0; j < sizeof request; ++j)
+                        hf_transfer_host(&transfer, request[j]);
+                    bridge_host_count += sizeof request;
+                    bridge_phase = transfer.phase;
+                    CHECK(bridge_phase == BRIDGE_TRANSFER);
+                    if (n) {
+                        vTaskDelay(1500);
+                        CHECK(bridge == BRIDGE_DUPLEX);
+                    }
+                    for (unsigned j = 0; j < sizeof reply; ++j)
+                        hf_transfer_modem(&transfer, reply[j]);
+                    bridge_phase = transfer.phase;
+                    CHECK(bridge_phase == BRIDGE_CRC_REPLY);
+                    if (!n) vTaskDelay(2000);
+                    request[10] = 0xef;
+                }
             }
             vTaskDelay(3200);
         }
@@ -1209,12 +1396,12 @@ static void check_ui(void *argument)
     vTaskDelay(220);
     CHECK(radio_read_status().hf_stats.invalid_frames == bad_before_loss);
     CHECK(radio_read_status().hf_dropped == hf_losses);
-    CHECK(!dmr_audio && led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(!dmr_audio && led == BOARD_LED_OFF && observed_phase() == DMR_LISTENING);
     CHECK(power_ons == boots_before_switch && hf_frequency_hz == 438500000u);
     verify_dmr_call();
     queue_hf_reply(6, 0x6c, NULL, 0);
     vTaskDelay(220);
-    CHECK(!dmr_audio && power_ons == boots_before_switch && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(!dmr_audio && power_ons == boots_before_switch && observed_phase() == DMR_LISTENING);
     CHECK(strstr(lines[49], "回呼") && strstr(lines[49], "TG91"));
     tap_front(FRONT_GREEN);
     tap(KEY_UP);
@@ -1253,12 +1440,12 @@ static void check_ui(void *argument)
     CHECK(led == BOARD_LED_RX);
     keys = KEY_PTT;
     vTaskDelay(120);
-    CHECK(radio_read_status().dmr.phase == DMR_KEYING && led == BOARD_LED_TX);
+    CHECK(observed_phase() == DMR_KEYING && led == BOARD_LED_TX);
     vTaskDelay(120);
-    CHECK(radio_read_status().dmr.phase == DMR_KEYING && led == BOARD_LED_OFF);
+    CHECK(observed_phase() == DMR_KEYING && led == BOARD_LED_OFF);
     queue_hf_reply(6, 0x61, NULL, 0);
     vTaskDelay(40);
-    CHECK(radio_read_status().dmr.phase == DMR_TX && led == BOARD_LED_TX);
+    CHECK(observed_phase() == DMR_TX && led == BOARD_LED_TX);
     queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
     vTaskDelay(30);
     CHECK(led == BOARD_LED_TX);
@@ -1266,7 +1453,7 @@ static void check_ui(void *argument)
     vTaskDelay(50);
     queue_hf_reply(6, 0x62, NULL, 0);
     vTaskDelay(40);
-    CHECK(radio_read_status().dmr.phase == DMR_LISTENING && led == BOARD_LED_OFF);
+    CHECK(observed_phase() == DMR_LISTENING && led == BOARD_LED_OFF);
     queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
     vTaskDelay(30);
     CHECK(led == BOARD_LED_RX);
@@ -1278,7 +1465,7 @@ static void check_ui(void *argument)
     CHECK(led == BOARD_LED_TX);
     queue_hf_reply(6, 0x61, NULL, 0);
     vTaskDelay(40);
-    CHECK(radio_read_status().dmr.phase == DMR_TX && led == BOARD_LED_TX);
+    CHECK(observed_phase() == DMR_TX && led == BOARD_LED_TX);
     queue_hf_reply(6, 0x6e, NULL, 0);
     vTaskDelay(30);
     queue_hf_reply(0x59, 0, (uint8_t[]){1}, 1);
@@ -1294,7 +1481,7 @@ static void check_ui(void *argument)
     tap(KEY_4); tap(KEY_4); tap(KEY_MENU);
     vTaskDelay(1750);
     CHECK(strstr(lines[32], "YSF DN") && strstr(lines[49], "基带不支持"));
-    CHECK(!analog_route && !dmr_audio && radio_read_status().dmr.ysf_unavailable);
+    CHECK(!analog_route && !dmr_audio && radio_read_status().dmr.stream_unavailable);
     tap(KEY_PTT);
     CHECK(!ysf_keys && !ysf_configs && led == BOARD_LED_OFF);
     tap(KEY_MENU);
@@ -1308,7 +1495,7 @@ static void check_ui(void *argument)
     tap(KEY_4); tap(KEY_4); tap(KEY_MENU);
     keys = KEY_PTT;
     vTaskDelay(1750);
-    CHECK(!ysf_keys && ysf_configs == 1 && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(!ysf_keys && ysf_configs == 1 && observed_phase() == DMR_LISTENING);
     keys = 0;
     vTaskDelay(90);
     uint8_t rx_report[13] = {ysf_token[0], ysf_token[1], 16};
@@ -1329,7 +1516,7 @@ static void check_ui(void *argument)
     CHECK(!ysf_keys && powered && radio_read_status().dmr.ptt_blocked && led == BOARD_LED_OFF);
     keys = 0;
     vTaskDelay(80);
-    CHECK(radio_read_status().dmr.phase == DMR_LISTENING && !radio_read_status().dmr.ptt_blocked);
+    CHECK(observed_phase() == DMR_LISTENING && !radio_read_status().dmr.ptt_blocked);
     ysf_tx = true;
     tap(KEY_4); tap(KEY_3); tap(KEY_MENU);
     vTaskDelay(1750);
@@ -1339,25 +1526,59 @@ static void check_ui(void *argument)
     keys = KEY_PTT;
     vTaskDelay(110);
     CHECK(ysf_keys == 1 && powered && led == BOARD_LED_OFF && radio_read_status().dmr.ptt_blocked);
-    CHECK(radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(observed_phase() == DMR_LISTENING);
     keys = 0;
     vTaskDelay(90);
     ysf_deny = false;
     keys = KEY_PTT;
     vTaskDelay(100);
-    CHECK(ysf_keys == 2 && led == BOARD_LED_TX && radio_read_status().dmr.phase == DMR_TX);
+    CHECK(ysf_keys == 2 && led == BOARD_LED_TX && observed_phase() == DMR_TX);
     keys = 0;
     vTaskDelay(70);
-    CHECK(led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_LISTENING);
+    CHECK(led == BOARD_LED_OFF && observed_phase() == DMR_LISTENING);
     ysf_drop_release = true;
     tap(KEY_PTT);
     vTaskDelay(460);
-    CHECK(ysf_keys == 3 && !powered && led == BOARD_LED_OFF && radio_read_status().dmr.phase == DMR_ERROR);
+    CHECK(ysf_keys == 3 && !powered && led == BOARD_LED_OFF && observed_phase() == DMR_ERROR);
     ysf_supported = false;
+    /* Reselect the same physical slot with each experimental channel type.
+     * Exercise the real UI task, radio task, token checks and speaker gate. */
+    for (dv_index=1; dv_index<=4; dv_index++) {
+        static const char *const modes[] = {"","NXDN","P25","D-STAR","M17"};
+        tap(KEY_4); tap(KEY_4); tap(KEY_MENU);
+        vTaskDelay(1750);
+        CHECK(dv_configs==dv_index && observed_phase()==DMR_LISTENING);
+        CHECK(strstr(lines[32],modes[dv_index]));
+        tap(KEY_MENU);
+        CHECK(!strcmp(channel_title,modes[dv_index]));
+        tap(KEY_MENU); tap(KEY_MENU);
+        CHECK(strstr(lines[16],access_name(memory_mode(STOCK_NXDN+dv_index-1))));
+        tap(KEY_BACK); tap(KEY_BACK); tap(KEY_BACK);
+        uint8_t event[43]={ysf_token[0],ysf_token[1]};
+        if (dv_index<3) event[6]=42;
+        else if (dv_index==3) memcpy(event+29,"N0TEST  ",8);
+        else event[13]=81;
+        queue_hf_reply(dv_commands[dv_index]+4,0x60,event,dv_index<3?10:dv_index==3?43:32);
+        vTaskDelay(245);
+        CHECK(led==BOARD_LED_RX && dmr_audio && strstr(lines[49],dv_index<3?"42":dv_index==3?"N0TEST":"AB"));
+        queue_hf_reply(dv_commands[dv_index]+4,0x6f,event,2);
+        vTaskDelay(90);
+        CHECK(!dmr_audio && led==BOARD_LED_OFF);
+        keys=KEY_PTT;
+        vTaskDelay(120);
+        CHECK(dv_keys==dv_index && led==BOARD_LED_TX && observed_phase()==DMR_TX);
+        keys=0;
+        vTaskDelay(90);
+        CHECK(led==BOARD_LED_OFF && observed_phase()==DMR_LISTENING);
+    }
+    dv_index=0;
+    semihost(4,"NXDN/P25/D-STAR/M17 menus, channel selection, caller, LEDs and PTT OK (mocked HF)\n");
     tap(KEY_4); tap(KEY_3); tap(KEY_MENU);
     vTaskDelay(1750);
-    CHECK(radio_read_status().dmr.phase == DMR_LISTENING && strstr(lines[32], "DMR"));
+    CHECK(observed_phase() == DMR_LISTENING && strstr(lines[32], "DMR"));
     semihost(4, "YSF capability, menus, DG-ID filtering, RX/TX LEDs, PTT interlocks and DMR return OK (mocked HF)\n");
+
+    verify_hf_aprs();
 
     /* Settings -> Display & Keys -> Language (item 1 on page 1): wrap-around cycle, BACK revert, MENU commit & persist. */
     tap(KEY_MENU);
@@ -1398,13 +1619,13 @@ static void check_menu_layouts(void)
     view.vfo_dmr = (VfoDmr){.contact_id=16777214, .time_slot=2, .color_code=15};
     for (unsigned lang=0; lang<2; ++lang) {
         ui_i18n_init(true, lang ? UI_LANG_PREF_EN : UI_LANG_PREF_ZH);
-        for (unsigned mode=RADIO_VFO; mode<=RADIO_MEMORY_YSF; ++mode) {
+        for (unsigned mode=RADIO_VFO; mode<=RADIO_MEMORY_M17; ++mode) {
             view.mode = mode;
             for (unsigned i=0; i<menu_item_count(mode); ++i) {
                 lcd_begin();
                 draw_menu(i,mode,APRS_POSITION);
             }
-            for (unsigned i=0; i<program_item_count(mode); ++i) {
+            for (unsigned i=0; i<program_item_count(mode,MDC_ID); ++i) {
                 lcd_begin();
                 draw_program(i,mode,MDC_ID,NULL);
                 if (!i) {
@@ -1417,16 +1638,52 @@ static void check_menu_layouts(void)
                     }
                 }
             }
+            if (mode==RADIO_MEMORY_FM) {
+                CHECK(program_item_count(mode,APRS_POSITION)==3);
+                lcd_begin();
+                draw_program(0,mode,APRS_POSITION,NULL);
+                CHECK(strstr(lines[0],TR(STR_PROGRAM_APRS)) && strstr(lines[32],TR(STR_DATA_MODE)));
+            }
             lcd_begin();
             draw_details(&view);
-            if (mode == RADIO_MEMORY_YSF) {
-                YsfEditor editor = {0};
-                handle_ysf_editor(&view, &editor, KEY_9);
-                handle_ysf_editor(&view, &editor, KEY_9);
+            if (mode > RADIO_MEMORY_YSF) {
+                StreamEditor editor = {0};
+                DvSettings *dv = &view.memory_dmr.channel.dv;
+                *dv = (DvSettings){0};
+                if (mode==RADIO_MEMORY_DSTAR || mode==RADIO_MEMORY_M17) {
+                    memcpy(dv->ur,"N0TEST",7);
+                    view.channel.stock.dv = *dv;
+                    if (mode==RADIO_MEMORY_M17) handle_stream_editor(&view, &editor, KEY_DOWN);
+                    handle_stream_editor(&view, &editor, KEY_MENU);
+                    handle_stream_editor(&view, &editor, KEY_UP);
+                    handle_stream_editor(&view, &editor, KEY_MENU);
+                    CHECK(!strcmp(dv->ur,mode==RADIO_MEMORY_M17?"@ALL":"CQCQCQ"));
+                } else {
+                    handle_stream_editor(&view, &editor, KEY_3);
+                    handle_stream_editor(&view, &editor, KEY_2);
+                    handle_stream_editor(&view, &editor, KEY_MENU);
+                    CHECK(dv->access==32);
+                    for (unsigned i=0; i<4; ++i) handle_stream_editor(&view, &editor, KEY_9);
+                    handle_stream_editor(&view, &editor, KEY_MENU);
+                    CHECK(editor.editing && dv->access==32);
+                    handle_stream_editor(&view, &editor, KEY_BACK);
+                    handle_stream_editor(&view, &editor, KEY_DOWN);
+                    handle_stream_editor(&view, &editor, KEY_8);
+                    handle_stream_editor(&view, &editor, KEY_MENU);
+                    CHECK(dv->target==8);
+                }
                 lcd_begin();
-                draw_ysf_options(&view, &editor);
+                draw_stream_options(&view, &editor);
+                continue;
+            }
+            if (mode == RADIO_MEMORY_YSF) {
+                StreamEditor editor = {0};
+                handle_stream_editor(&view, &editor, KEY_9);
+                handle_stream_editor(&view, &editor, KEY_9);
+                lcd_begin();
+                draw_stream_options(&view, &editor);
                 CHECK(strstr(lines[16], "<99>"));
-                handle_ysf_editor(&view, &editor, KEY_MENU);
+                handle_stream_editor(&view, &editor, KEY_MENU);
                 CHECK(view.memory_dmr.channel.ysf.rx_dg == 99);
                 continue;
             }
@@ -1528,6 +1785,10 @@ void board_bk_bus_enable(void) {}
 void board_bk_write(uint8_t reg, uint16_t value) { rf[reg] = value; }
 uint16_t board_bk_read(uint8_t reg)
 {
+    if (bk_conflict && powered && (reg==0x38 || reg==0x39)) {
+        ++bad_bk_reads;
+        return 0;
+    }
     if (reg == 0x02) {
         uint16_t flags = radio_irq;
         radio_irq = 0;
@@ -1591,6 +1852,39 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     }
     CHECK(bridge == BRIDGE_OFF);
     CHECK(powered && size >= HF6853_FRAME_OVERHEAD);
+    if (bytes[1] == HF_CMD_APRS_RX) {
+        CHECK(hf_aprs_build && size==(hf_aprs_version==16 ? 24u : 15u) && !analog_route);
+        memcpy(hf_aprs_token,bytes+8,2);
+        ++hf_aprs_configs;
+        queue_hf_reply(HF_CMD_APRS_RX,hf_aprs_reject,hf_aprs_token,2);
+        return true;
+    }
+    if (bytes[1]==HF_CMD_APRS_SEND || bytes[1]==HF_CMD_APRS_CANCEL) {
+        CHECK(hf_aprs_version==16 && !analog_route && !afsk_active && !memcmp(bytes+8,hf_aprs_token,2));
+        if (bytes[1]==HF_CMD_APRS_SEND) {
+            CHECK(size>=28 && size<=119 && bytes[10]==0x82 && bytes[11]==0xa0);
+            ++hf_aprs_keys;
+        } else {
+            CHECK(size==11);
+            ++hf_aprs_cancels;
+        }
+        if (!hf_aprs_drop) queue_hf_reply(bytes[1],hf_aprs_reject,hf_aprs_token,2);
+        return true;
+    }
+    if (dv_index && bytes[1]>=dv_commands[dv_index] && bytes[1]<=dv_commands[dv_index]+3) {
+        const uint8_t *p = bytes+HF6853_HEADER_SIZE;
+        unsigned op = bytes[1]-dv_commands[dv_index];
+        if (!op) {
+            CHECK(size==HF6853_FRAME_OVERHEAD+(dv_index<3?22:dv_index==3?30:32));
+            memcpy(ysf_token,p,2);
+            ++dv_configs;
+        } else {
+            CHECK(size==HF6853_FRAME_OVERHEAD+2 && !memcmp(ysf_token,p,2));
+            if (op==1) ++dv_keys;
+        }
+        queue_hf_reply(bytes[1],0,ysf_token,2);
+        return true;
+    }
     if (bytes[1] >= HF_CMD_YSF_CONFIG && bytes[1] <= HF_CMD_YSF_RELEASE) {
         CHECK(ysf_supported);
         const uint8_t *p = bytes + HF6853_HEADER_SIZE;
@@ -1638,6 +1932,14 @@ bool board_hf_write(const uint8_t *bytes, size_t size)
     if (bytes[1] == HF_CMD_VERSION) {
         ++version_requests;
         if (drop_version_reply) return true;
+        if (hf_aprs_build) {
+            queue_hf_reply(HF_CMD_VERSION,0,hf_aprs_version==16 ? multi_version : (const uint8_t[]){2,0,1,15,'Y','S','F','4'},8);
+            return true;
+        }
+        if (dv_index) {
+            queue_hf_reply(HF_CMD_VERSION,0,multi_version,8);
+            return true;
+        }
         queue_hf_reply(HF_CMD_VERSION, 0, (const uint8_t[]){2,0,0,0,'Y','S','F',ysf_tx ? '3' : '1'}, ysf_supported ? 8 : 4);
         return true;
     }
@@ -1674,6 +1976,7 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
         memcpy(bytes, fm_factory_calibration.row[band], size);
         bytes[3] = 0x80;
         bytes[4] = 0x30;
+        if (band == FM_VHF) bytes[FM_CAL_PA_LOW+1] = 28;
         bytes[34] = 20;
     } else if (address == MODES_ADDRESS && size == MODES_SIZE) {
         memcpy(bytes+MODES_LOG,mode_flash,4);
@@ -1720,6 +2023,11 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
         CHECK(size == STOCK_RECORD_SIZE);
         if (slot != 4) {
             memcpy(bytes, vfo_b, size);
+            if (hf_aprs_build && slot == 5) {
+                uint32_t simplex = 14464000;
+                memcpy(bytes+5, &simplex, 4);
+                memcpy(bytes+9, &simplex, 4);
+            }
             bytes[0] = slot == 2 ? 0x20 : slot >= 5 ? 0x40 : 0;
             bytes[3] = slot == 3 ? 0x80 : 0;
             bytes[4] = slot == 8 ? 0x10 : 0;
@@ -1734,8 +2042,22 @@ bool board_flash_read(const uint8_t id[3], uint32_t address, uint8_t *bytes, siz
         memcpy(bytes, vfo_a, size);
         bytes[0] = 0x80;
         bytes[2] = 6;
-        memcpy(bytes + 13, (uint8_t[]){'Y','S','F',1,17,99}, 6);
-        memcpy(bytes + 19, "BG1ABC    ", 10);
+        if (dv_index) {
+            bytes[1]=0xd0+dv_index;
+            if (dv_index<3) {
+                bytes[13]=7;
+                bytes[15]=1;
+                bytes[19]=9;
+            } else if (dv_index==3) memcpy(bytes+13,"N0TEST  CQCQCQ  ",16);
+            else {
+                bytes[3]=7;
+                bytes[4]=' ';
+                memcpy(bytes+13,"N0TEST   @ALL    ",17);
+            }
+        } else {
+            memcpy(bytes + 13, (uint8_t[]){'Y','S','F',1,17,99}, 6);
+            memcpy(bytes + 19, "BG1ABC    ", 10);
+        }
         unsigned crc = packet_crc(bytes, 30, 0xffff);
         bytes[30] = crc;
         bytes[31] = crc >> 8;

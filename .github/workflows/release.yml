@@ -201,14 +201,14 @@ jobs:
           - **Web CPS** — bilingual codeplug editor, version query, controller and baseband maintenance, optional local serial bridge.
           - **AT32F423 主控 / Controller** — \`firmware/dmuv4r-firmware.bin\` and HEX. PTT updates only the controller. 按 PTT 开机刷主控，基带版本保持不变。
           - **主控转储器 / Controller Dumper** — \`dumper/dmuv4r-dumper.bin\` and HEX. Installing via PTT replaces the controller application. 主控备份不含安装前被覆盖的应用或 HF6853 基带。
-          - **HF6853 重构基带 / Reconstructed baseband (DMR + YSF DN)** — separate closed-source application distributed through \`web-cps/hf-delta.js\`. 自备原厂 \`FM100B_V1.2.0.32_20260130.bin\`，由 CPS 在本机合成。原厂 AMBE 声码器保持原样。
+          - **HF6853 重构基带 / Reconstructed multimode baseband** — separate closed-source application distributed through \`web-cps/hf-delta.js\`. 自备原厂 \`FM100B_V1.2.0.32_20260130.bin\`，由 CPS 在本机合成。原厂 AMBE 声码器保持原样。
           - **Guides / 操作说明** — \`README.md\`, \`README_ZH.md\`, \`hf685x/README.md\`, \`hf685x/README_ZH.md\`, \`docs/flash-layout.md\`.
 
           ### Before updating / 升级前
           - **从 0.4.0 版本开始，本项目不再保证主控固件与原厂 HF6853 基带固件兼容。** Starting with controller firmware 0.4.0, we no longer guarantee compatibility with the factory HF6853 baseband firmware.
           - Use the bundled Web CPS and controller together. Read both installed versions under Firmware & Backup with the radio on Serial console. 主控发行标签与基带版本相互独立。
           - Keep a complete controller application for recovery. Back up each chip separately. 主控和基带分别备份，基带备份会临时替换两个扇区，完成后需恢复。
-          - The HF6853 update rewrites all 373 application sectors, including the unchanged vocoder. 基带全刷中断后的恢复尚未验证。
+          - Multimode updates check eight extension sectors, write blank ones only and rewrite all 373 application sectors, including the unchanged vocoder. 写入扩展区后请按提示再次长按菜单键。 基带全刷中断后的恢复尚未验证。
           - **License / Disclaimer**: MITNC-1.0 (\`LicenseRef-MITNC-1.0\`, MIT + No Claude source-available license; see \`LICENSE\`), work-in-progress, provided AS IS without warranty.
 
           ### SHA-256 Checksums

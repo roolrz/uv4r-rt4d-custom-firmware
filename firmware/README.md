@@ -16,7 +16,7 @@ The firmware uses the Cortex‑M4F port of [FreeRTOS Kernel V11.3.0](https://git
 
 - `src/app/` contains startup code and the radio, device and input tasks.
 - `src/board/` contains board drivers, keypad and LCD code, startup assembly and the linker script.
-- `src/radio/` handles FM, CTCSS/DCS, MDC1200, APRS, DMR and YSF control, and the HF6853 serial link.
+- `src/radio/` handles FM, CTCSS/DCS, MDC1200, APRS, DMR, YSF and experimental digital voice control, and the HF6853 serial link.
 - `src/storage/` implements the codeplug format, SMS storage and VFO persistence.
 - `src/service/` parses CPS frames and console commands.
 - `src/ui/` contains the UI task, language catalogs (`i18n.c`, `locales/en.inc`, `locales/zh.inc`), channels, zones, icon menus, screens, editors, messages and serial services. Internal interfaces are in `ui.h`.
@@ -59,7 +59,7 @@ The LCD supports English ASCII and Chinese using the factory GBK font. If the Ch
 - **VFO mode.** The frequency appears in large type above A/B, `VFO S<squelch>` and the tuning step.
 - **Calls.** The status bar stays visible. DMR shows the caller or destination ID, direction and slot, plus group or private call type on TX. FM TX shows transmit frequency and tone. The four-dot `MENU` key still opens the menu during incoming calls.
 - **Footer.** The green key selects `Call` in DMR or `Sig.` in FM. The red key selects `A/B` or `Stop` while scanning. Numeric input changes these to `OK` and `Cancel`. The footer displays `Hold * unlock` when locked and `Release PTT` on TX. Monitor, RX-only status, faults, notices and MDC/APRS banners temporarily take priority.
-- **Menu.** Use the arrows to cycle through centered 24×24 icons with captions. Use 1–7 in FM and DMR or 1–4 in YSF. Hold MENU for about 0.65 seconds on the home screen to edit the current mode. The radio remembers the last parameter separately for FM and DMR in VFO and memory modes. Confirm to return home or press BACK to cancel. Power settings follow the persistence rules below.
+- **Menu.** Use the arrows to cycle through centered 24×24 icons with captions. Use 1–7 in FM and DMR or 1–4 in YSF and experimental digital modes. Hold MENU for about 0.65 seconds on the home screen to edit the current mode. The radio remembers the last parameter separately for FM and DMR in VFO and memory modes. Confirm to return home or press BACK to cancel. Power settings follow the persistence rules below.
 - **Idle display.** The center of the DMR footer shows TG for a group, ID for a private call or ALL for all-call. Scanning, lock and notices take priority. FM memory mode shows RX frequency and offset direction.
 
 YSF shows the DG-IDs or RX-only status in the footer. During reception it shows the caller’s callsign. Press green or hold MENU to adjust DG-ID.
@@ -74,14 +74,14 @@ FM and DMR use the following menu shortcuts.
 6. `Program (FM)` or `Program (DMR)` opens mode settings. BACK returns to the main menu when opened from there.
 7. `Settings` includes Display & keys, Global power, LED, Diagnostics, Serial console and PC programming.
 
-The green RX LED follows the FM carrier, DMR activity or an incoming YSF call matching the RX DG-ID. A mismatched FM tone keeps the speaker muted. PA13 drives TX and PA14 drives RX. While PTT is held on a split-frequency DMR channel, downlink activity cannot light the RX LED. Busy-channel lockout remains active. After a DMR PTT request the TX LED lights for up to 180 ms, then stays on once the baseband confirms TX. It goes out when TX ends. The initial flash alone does not confirm repeater access. SWD takes both pins while active. In GPIO mode both pins are driven low at idle.
+The green RX LED follows the FM carrier, DMR activity or an incoming YSF call matching the RX DG-ID. A mismatched FM tone keeps the speaker muted. PA13 drives TX and PA14 drives RX. While PTT is held on a split-frequency DMR channel, downlink activity cannot light the RX LED. Busy-channel lockout remains active. After a digital PTT request the TX LED lights for up to 180 ms, then stays on once the baseband confirms TX. It goes out when TX ends. The initial flash alone does not confirm repeater access. SWD takes both pins while active. In GPIO mode both pins are driven low at idle.
 
-The top knob controls power and volume. The separate four-dot key below the speaker is `MENU`/confirm. The green key to the left of `▲ ▼` opens the DMR dialer, FM signaling or YSF DG-ID settings. The red-orange key on the right is `BACK` and switches A/B when idle. Tap or hold the arrows to repeat. The side keys use factory short-press assignments for power cycling and hold-to-monitor in FM. See the [front panel photo](https://i.ebayimg.com/images/g/vqYAAeSwskloZJtE/s-l1200.jpg).
+The top knob controls power and volume. The separate four-dot key below the speaker is `MENU`/confirm. The green key to the left of `▲ ▼` opens the DMR dialer, FM signaling, YSF DG-ID or the active digital mode’s settings. The red-orange key on the right is `BACK` and switches A/B when idle. Tap or hold the arrows to repeat. The side keys use factory short-press assignments for power cycling and hold-to-monitor in FM. See the [front panel photo](https://i.ebayimg.com/images/g/vqYAAeSwskloZJtE/s-l1200.jpg).
 
 | Screen | Controls |
 | --- | --- |
 | FM VFO | Tune with the arrows. Eight digits confirm automatically, e.g. `14550625` selects 145.50625 MHz. MENU accepts six or seven digits. Tap `*` to start or stop scanning. |
-| FM, DMR or YSF memory | `▲` selects the next usable channel and `▼` the previous one. Enter the factory slot and press MENU, or enter four digits to confirm automatically. A slot outside the zone switches to all channels. A failed read keeps the current channel. Tap `*` to retry a digital RF error. |
+| Memory channel | `▲` selects the next usable channel and `▼` the previous one. Enter the factory slot and press MENU, or enter four digits to confirm automatically. A slot outside the zone switches to all channels. A failed read keeps the current channel. Tap `*` to retry a digital RF error. |
 | Any home screen | Tap `#` to toggle VFO/memory while retaining the zone. Hold `#` for about 0.65 seconds to select a zone. Tap MENU for the main menu or hold for parameters. Hold `*` to lock or unlock. Green opens Call (DMR), Signaling (FM) or DG-ID (YSF). Red cancels input, stops scanning or switches A/B when idle. |
 | DMR reply | During a call and for about 8 seconds afterward, press green when `Reply` appears. For group calls, select the talkgroup or the individual caller. Private calls offer the caller only. MENU sets the TX destination. Press PTT to transmit. Red cancels. Changing channel or configuration clears the shortcut. |
 | Main menu | Navigate with the arrows, confirm with MENU and return home with BACK. FM and DMR have shortcuts 1–7. YSF has four entries in order, Program, Zones, Channels and Settings. Reception continues while browsing. |
@@ -126,7 +126,7 @@ The development build covers 136–174 MHz and 400–480 MHz. Scanning wraps wit
 
 ## Experimental MDC1200 and APRS
 
-Open Program (FM) → Signaling or press green from FM home. A solid dot marks the active choice and a highlight marks the cursor. Use the arrows to move, MENU to enter and BACK to go up one level. Each channel can have one signaling protocol. Browsing settings leaves the active protocol unchanged.
+Select **APRS** in Web CPS or press green from FM home to change the local channel mode. Old APRS entries load automatically. On an APRS memory channel, Program (APRS) provides power, timeout, admission, RX-only, operating mode and radio information. Use MENU to enter and BACK to return.
 
 - **No signaling** restores analog voice and leaves CTCSS/DCS unchanged.
 - **MDC1200** lets you enter the local Radio ID and view the latest received ID. Select Enable to activate it.
@@ -134,7 +134,7 @@ Open Program (FM) → Signaling or press green from FM home. A solid dot marks t
 
 On a memory channel choose Use temporarily or Save to channel. Saving No signaling removes the association. VFO settings are temporary. Return home and press PTT to transmit.
 
-Boot, channel changes, switching A/B and stopping a scan reload the channel mode. The channel list shows FM, MDC, POS, MSG or RX for ordinary voice, MDC1200, APRS position, message or receive-only. APRS sends data without voice. Missing TX parameters force RX-only mode and a home-screen warning. APRS reception alone requires no callsign.
+The channel list shows FM, MDC or APRS. Selecting a channel or switching A/B reloads its mode. During a memory scan APRS channels only listen. Missing TX parameters force RX-only operation and a home-screen warning. APRS reception needs no callsign.
 
 **Use [Web CPS](../web-cps/) to persist station parameters.** Save to channel stores only the mode. Callsigns, coordinates, message text and IDs edited on the radio or console last until restart, when the CPS values return. Received history lives in RAM.
 
@@ -162,7 +162,9 @@ The following commands also work under Settings → Serial console. Replace the 
 
 - MDC1200 supports single-packet PTT ID, CRC, convolutional checks, interleaving and single-symbol error correction. Reception runs independently of the HF6853.
 - APRS uses AX.25 UI, HDLC, NRZI and FCS. It supports uncompressed positions, timestamped position reception, Mic-E decoding and plain ASCII messages up to 67 characters. A message matching the local callsign and SSID is marked `->ME`. Other messages can still appear. Compressed coordinates fall back to the raw information field. CPS supports direct transmission or up to two AX.25 hops. Messages have no sequence number, automatic acknowledgment or retry.
-- TMR7 switches the BK4819 tone generator at 1200 baud for Bell 202 APRS TX at 1200/2200 Hz. MDC1200 uses 1200/1800 Hz FFSK. Both receive through the BK4819 1200/1800 Hz FFSK setting with de-emphasis and Tone2 disabled. Only one mode can run at a time. Both retain the usual PTT, low-voltage, RX-only, busy-channel, calibration, band and TX timeout checks.
+- On the HF6853 multimode baseband, the controller submits an AX.25 UI frame. The baseband generates FCS, HDLC and NRZI, modulates Bell 202 at 1200/2200 Hz, and restores the receiver after the burst. Hold PTT until the TX lamp goes out. There is no power cycle between packets. A rejected request or missing acknowledgment never triggers analog retransmission.
+- Earlier basebands retain the controller TMR7 transmitter. The RX-only HF build hands RF control back to the controller before transmission, then restarts. Both paths enforce PTT, battery, calibration, band, RX-only, busy-channel and time limits. MDC1200 continues to use BK4819 FFSK.
+- Opening the console suspends reception, so `packet` normally shows `HF_RX=0` there. Check the counters since boot. `HF_TUNED` counts accepted APRS configurations, `HF_FALLBACK` counts setup or communication failures that switched RX back to the BK4819, and `HF_OK` counts baseband reports accepted by the controller.
 - Host tests cover encoding, Mic-E reception and malformed frames. QEMU models registers, FIFO, timer completion and keypresses. When testing another board, check tones, deviation, FIFO order, sync polarity, PTT release and interoperability with an independent receiver. See [MDC1200 bit order](https://github.com/OneOfEleven/uv-k5-firmware-custom/blob/main/mdc1200.c), [BK4819 registers](https://github.com/OneOfEleven/uv-k5-firmware-custom/blob/main/driver/bk4819-regs.h) and [TA1JS APRS compatibility notes](https://github.com/bcanata/uv-k5-firmware-ta1js).
 
 ## Serial console and SWD
@@ -251,7 +253,9 @@ python3 -B firmware/tools/console.py --port /dev/cu.usbserial-2110 --attach -c '
 
 During bidirectional forwarding, Enter, Ctrl-C and `exit` are binary data. Wait for the console page to return before using `--attach`. Keep CPS and the main controller flashing script closed while the bridge is active.
 
-Automatic completion detection supports the V1.0.16 frame format for FM100B .32. Hardware tests covered connection, CRC reads and automatic return after a two-sector update. Serial silence during erase or programming does not end the session. If the format is unknown, framing is lost or final verification never arrives, confirm that the updater has finished and the module has stopped writing. Wait for at least three seconds without host transmissions, then hold BACK for two seconds.
+The bridge recognizes FM100B .32 V1.0.16 CRC requests for the application (`0x011000–0x185FFF`) and extension (`0x187000–0x18EFFF`). Each request may cover a whole region or a single aligned 4 KiB sector. A complete reply starts a three-second idle timer. The next request cancels it. Silence during erase or programming never triggers automatic exit. This detection only controls the return to the console. The updater's write ranges stay the same.
+
+Use a fresh connection for each batch and finish all writes in that batch before verification. On the test radio, writes after a post-write CRC query received ACKs while the data stayed unchanged. Wait for `OK HF BRIDGE CLOSED` and the prompt before holding MENU for the next batch. If the format is unknown, framing is lost or verification never arrives, confirm that the updater has finished and the module has stopped writing. Wait for at least three seconds without host transmissions, then hold BACK for two seconds.
 
 **Write risk.** The bridge does not validate packages, addresses or CRC values. Check the result in the HF updater. Use the HF update protocol at 115200 throughout. Never send a raw BIN. The factory V1.0.16 updater may erase automatically after a handshake. Do not use it to test connectivity. A successful handshake does not establish recovery after application damage. See the [HF6853 Flash map](../hf685x/README.md).
 
@@ -288,6 +292,12 @@ Writes are verified by readback. Retry failed writes when prompted. Pending pres
 Analog reception begins after the HF6853 startup command phase. FM also works after an HF6853 readiness timeout and module power-off. Module restart waits while FM owns the analog path. Leaving FM releases the path. With no valid battery reading, RX remains available but TX is blocked. Low voltage inhibits TX at 6.0 V and clears at 6.4 V.
 
 FM transmission requires valid factory settings, PA calibration and frequency register readback. Scanning stays in receive mode. Physical PTT controls TX. Switching and actual power levels still need measurement. See the [BK4819 register table](https://alfaexploit.com/files/BK4819V3Registers_List_20201218.pdf).
+
+## Experimental digital voice
+
+Use [Web CPS](../web-cps/README.md#experimental-digital-voice) to install the single multimode baseband and program memory channels. An incompatible baseband blocks RX and TX. Set your ID or callsign, TX permission and permanent settings in CPS.
+
+Press green or hold MENU at home for temporary changes on the active side. Edit RAN and target on NXDN or NAC and talkgroup on P25. Enter NAC in decimal on the radio and check the hex display. For example, 659 corresponds to 293 in CPS. D-STAR and M17 can switch between the programmed destination and a general call (CQCQCQ or @ALL). M17 also offers CAN. Select with the arrows and press MENU to edit. Use arrows or digits, `*` to erase a digit, MENU to apply or BACK to cancel.
 
 ## YSF DN
 

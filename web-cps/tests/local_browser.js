@@ -10,6 +10,12 @@ async function localBrowserTest() {
   await $('#read').onclick();
   check(radio?.ready && !radio.writable && !project.demo && select.hidden,'local read');
   check(project.data.length===ZONE_SIZE && radio.version===3,'zone directory read');
+  $('#defaults').click();
+  check($('#defaultWarning').hidden && $('#defaultProceed').disabled && $('#defaultStatus').textContent.includes('只读'),'read-only default guard');
+  let blocked=false;
+  try { await radio.programDefaults(()=>{}); } catch { blocked=true; }
+  check(blocked,'read-only transport rejects defaults');
+  $('#defaultCancel').click();
   await $('#close').onclick();
   check(!radio && !select.hidden,'allow reselection');
   $('[data-page=maintenance]').click();

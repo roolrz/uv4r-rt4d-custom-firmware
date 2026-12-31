@@ -9,7 +9,12 @@ enum {
     HF_WRITE_BODY_SIZE = 4101,
     HF_ERASE_OPCODE = 15,
     HF_WRITE_OPCODE = 7,
-    HF_VERIFY_OPCODE = 16
+    HF_VERIFY_OPCODE = 16,
+    HF_SECTOR_BYTES = 4096,
+    HF_APP_FIRST = 0x011000,
+    HF_APP_LAST = 0x185fff,
+    HF_EXTENSION_FIRST = 0x187000,
+    HF_EXTENSION_LAST = 0x18efff
 };
 
 /* Passive observer for FM100B V1.0.16 at 115200. Never strip or inject
@@ -23,10 +28,29 @@ typedef struct {
     bool unknown;
 } HfTransfer;
 
+static inline uint32_t hf_transfer_address(const uint8_t *p)
+{
+    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* FM100B uses inclusive NOR addresses. Only recognize whole images and
+ * individual sectors in them. This affects idle exit only, never forwarding. */
+static inline bool hf_transfer_crc_request(const uint8_t *h)
+{
+    if (h[0] != 1 || h[1] != 0xe0 || h[2] != 0xfc || h[3] != 9 ||
+        h[4] != HF_VERIFY_OPCODE) return false;
+    uint32_t first = hf_transfer_address(h + 5);
+    uint32_t last = hf_transfer_address(h + 9);
+    if ((first == HF_APP_FIRST && last == HF_APP_LAST) ||
+        (first == HF_EXTENSION_FIRST && last == HF_EXTENSION_LAST)) return true;
+    return first % HF_SECTOR_BYTES == 0 && last - first == HF_SECTOR_BYTES - 1 &&
+           ((first >= HF_APP_FIRST && last <= HF_APP_LAST) ||
+            (first >= HF_EXTENSION_FIRST && last <= HF_EXTENSION_LAST));
+}
+
 static inline void hf_transfer_host(HfTransfer *t, uint8_t byte)
 {
     static const uint8_t connect[] = {1, 0xe0, 0xfc, 1, 0};
-    static const uint8_t verify[] = {1, 0xe0, 0xfc, 9, HF_VERIFY_OPCODE, 0, 0x10, 1, 0, 0xff, 0x5f, 0x18, 0};
     if (t->unknown) return;
     t->expect_crc = false;
     t->reply_size = 0;
@@ -52,12 +76,10 @@ static inline void hf_transfer_host(HfTransfer *t, uint8_t byte)
             return;
         }
     }
-    if (t->offset < sizeof verify) return;
-    for (unsigned n = 0; n < sizeof verify; ++n) {
-        if (h[n] != verify[n]) {
-            t->unknown = true;
-            return;
-        }
+    if (t->offset < sizeof t->header) return;
+    if (!hf_transfer_crc_request(h)) {
+        t->unknown = true;
+        return;
     }
     t->offset = 0;
     t->expect_crc = true;
@@ -65,8 +87,8 @@ static inline void hf_transfer_host(HfTransfer *t, uint8_t byte)
 
 static inline void hf_transfer_modem(HfTransfer *t, uint8_t byte)
 {
-    /* A CRC reply indicates end of transfer. Only the PC can validate
-     * the four CRC bytes against its image. */
+    /* Another host byte cancels idle exit after a preflight or intermediate
+     * CRC. Only the PC can validate the four CRC bytes against its image. */
     static const uint8_t prefix[] = {4, 14, 8, 1, 0xe0, 0xfc, HF_VERIFY_OPCODE};
     if (!t->expect_crc) return;
     if (t->reply_size < sizeof prefix && byte != prefix[t->reply_size]) {
